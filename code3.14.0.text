@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.13.0)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.14.0)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.13.0';
+const SYSTEM_VERSION = '3.14.0';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -963,22 +963,23 @@ function handleStudentOnboard(ss, body) {
         } else {
           // Per-Student First-Come Lock: Once registered, no 2nd browser can overwrite without Lecturer Reset
           auditOnboardReject_(ss, 'ERR_CREDENTIAL_MISMATCH', studentId);
+          markDeviceSeen_(cache, studentId);
           return jsonResponse({
             ok: false,
             code: 'ERR_CREDENTIAL_MISMATCH',
-            params: { id: studentId }
+            params: { id: studentId },
+            openClassId: findOpenClassIdForStudent_(ss, enrolledClasses) || undefined
           });
         }
       } else {
-        // Status was REVOKED by Lecturer -> allow re-bind
-        devSheet.getRange(existingStudentRow, 2, 1, 4).setValues([[canonicalName, credHash, nowIso, 'ACTIVE']]);
-        cache.put('DEV_HASH_' + studentId, credHash, 180);
+        // REVOKED by Lecturer: no auto-bind outside an open-session check-in
+        auditOnboardReject_(ss, 'ERR_CREDENTIAL_MISMATCH', studentId);
+        markDeviceSeen_(cache, studentId);
         return jsonResponse({
-          ok: true,
-          code: 'ONBOARD_CONFIRMED',
-          studentId: studentId,
-          fullName: canonicalName,
-          enrolledClasses: enrolledClasses
+          ok: false,
+          code: 'ERR_CREDENTIAL_MISMATCH',
+          params: { id: studentId },
+          openClassId: findOpenClassIdForStudent_(ss, enrolledClasses) || undefined
         });
       }
     }
@@ -1257,6 +1258,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
   }
 
+  let afterLock = null;
   try {
     // v3.7.6: authoritative re-check of the session row inside the lock (cache may say "open" after teacher closed)
     if (!isSessionRowStillOpen_(ss, activeSession, arrivalMs)) {
@@ -1265,10 +1267,24 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
       return jsonResponse({ ok: false, code: 'ERR_SESSION_CLOSED' });
     }
 
-    const credCheck = verifyStudentCredential(ss, studentId, clientCred, credHash, canonicalName);
+    const credCheck = verifyStudentCredential(ss, studentId, clientCred, credHash, canonicalName, { checkIn: true });
     if (!credCheck.ok) {
+      if (credCheck.code === 'ERR_CREDENTIAL_MISMATCH' && !(clientMeta && clientMeta.mockGpsSuspect)) {
+        const plan = planDevicePending_(cache, {
+          studentId: studentId, hash: credHash, classId: classId, sessionId: activeSession.sessionId,
+          lat: lat, lng: lng, firstMs: arrivalMs, uaLabel: uaLabel_(body.ua || clientMeta.ua),
+          fpName: findSameFpStudent_(cache, activeSession.sessionId, studentId, deviceFp, lat, lng, Date.now())
+        });
+        afterLock = () => { plan.commit(); logDeviceMismatch_(ss, cache, studentId, classId, plan); };
+        return jsonResponse({
+          ok: false, code: 'ERR_CREDENTIAL_MISMATCH', params: { id: studentId },
+          sessionId: activeSession.sessionId, pending: plan.bindable ? true : undefined
+        });
+      }
       return jsonResponse({ ok: false, code: credCheck.code, params: { id: studentId } });
     }
+    clearDevicePending_(cache, studentId);
+    try { cache.put('DEV_OK_' + studentId, classId + '|' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd'), 43200); } catch (e) {}
 
     // Suspect evaluation runs before the anchor logic: suspects must never become anchor samples
     const nowMs = Date.now();
@@ -1509,6 +1525,15 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     }
 
     // 6. Soft-flag labelling (suspects were evaluated before the anchor logic)
+    let recMs = nowMs;
+    const rebound = readDeviceRebound_(cache, studentId, credHash);
+    if (rebound && !existingRecord && suspectReasons.length === 0 &&
+        rebound.sessionId === activeSession.sessionId && Number(rebound.firstMs) > 0 && Number(rebound.firstMs) <= nowMs &&
+        calculateHaversineMeters(lat, lng, Number(rebound.lat), Number(rebound.lng)) <= 50) {
+      recMs = Number(rebound.firstMs);
+      sourceLabel = 'DEVICE_REBOUND';
+    }
+    if (rebound) { try { cache.remove('DEV_REBOUND_' + studentId); } catch (e) {} }
     if (suspectReasons.length > 0) {
       sourceLabel = suspectReasons[0];
     }
@@ -1525,8 +1550,8 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     if (recentList.length > 40) recentList = recentList.slice(-40);
     try { cache.put(recentKey, JSON.stringify(recentList), 600); } catch (e) {}
 
-    const status = isRound2CheckIn ? 'P' : (nowMs <= activeSession.presentUntilMs ? 'P' : 'L');
-    const timeStr = Utilities.formatDate(new Date(nowMs), TIMEZONE, 'HH:mm:ss');
+    const status = isRound2CheckIn ? 'P' : (recMs <= activeSession.presentUntilMs ? 'P' : 'L');
+    const timeStr = Utilities.formatDate(new Date(recMs), TIMEZONE, 'HH:mm:ss');
     const attendanceId = 'ATT_' + generateRandomToken(10);
 
     const attSheet = ss.getSheetByName(TAB_ATTEND);
@@ -1537,7 +1562,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
       classId,
       studentId,
       status,
-      formatIso(nowMs),
+      formatIso(recMs),
       rawDist,
       Math.round(accuracy),
       sourceLabel
@@ -1632,6 +1657,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
   } finally {
     try { cache.remove(spamKey); } catch (e) {}
     lock.releaseLock();
+    if (afterLock) { try { afterLock(); } catch (e) {} }
   }
 }
 
@@ -1828,10 +1854,12 @@ function handleTeacherGetState(ss, body) {
   let rosterSummary = [];
   let round2OpenedToday = false;
   let anchorStateForRoster = null;
+  let pendingDevices = {};
   const provisionalSet = {};
 
   if (selectedId) {
     const rosterMap = getClassRosterMap(ss, selectedId, false);
+    pendingDevices = getPendingDevicesFor_(Object.keys(rosterMap || {}));
     const classStatsMap = getClassAttendanceStatsMap_(ss, selectedId, false);
     const todayDayKey = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
     const todayBundle = getTodayClassSessionsBundle_(ss, selectedId, todayDayKey);
@@ -1935,6 +1963,7 @@ function handleTeacherGetState(ss, body) {
     round2OpenedToday: round2OpenedToday,
     activeSession: sessionInfo,
     activeGroupSplit: selectedId ? getActiveGroupSplitForClass_(selectedId) : null,
+    pendingDevices: pendingDevices,
     roster: rosterSummary
   });
 }
@@ -2787,7 +2816,14 @@ function getActiveGroupSplitForClass_(classId) {
 
 function handleTeacherResetDevice(ss, body) {
   const studentId = normalizeId(body.studentId);
-  const res = resetStudentCredentialInternal(studentId, 'TEACHER_APP');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(8000)) return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
+  let res;
+  try {
+    res = resetStudentCredentialInternal(studentId, 'TEACHER_APP', { bindPending: true });
+  } finally {
+    lock.releaseLock();
+  }
   return jsonResponse(res);
 }
 
@@ -3161,7 +3197,171 @@ function isForeignDeviceForStudent_(ss, studentId, credHash) {
   return false;
 }
 
-function verifyStudentCredential(ss, studentId, clientCred, precomputedHash, canonicalName) {
+const REVOKED_REBIND_WINDOW_MS_ = 15 * 60 * 1000;
+const REBOUND_BORROW_WINDOW_MS_ = 10 * 60 * 1000;
+
+function uaLabel_(ua) {
+  const s = String(ua || '').slice(0, 300);
+  if (!s) return 'UNKNOWN';
+  if (/Zalo/i.test(s)) return 'ZALO';
+  if (/Messenger|FB_IAB\/MESSENGER/i.test(s)) return 'MESSENGER';
+  if (/FBAN|FBAV|FB_IAB|Facebook/i.test(s)) return 'FACEBOOK';
+  if (/GSA\/|Lens/i.test(s)) return 'GOOGLE_APP';
+  if (/SamsungBrowser/i.test(s)) return 'SAMSUNG_INTERNET';
+  if (/EdgA|EdgiOS|Edg\//.test(s)) return 'EDGE';
+  if (/CriOS/.test(s)) return 'CHROME_IOS';
+  if (/FxiOS|Firefox/i.test(s)) return 'FIREFOX';
+  if (/Chrome/i.test(s)) return 'CHROME';
+  if (/Safari/i.test(s)) return 'SAFARI';
+  return 'OTHER';
+}
+
+function readDevicePending_(cache, studentId) {
+  try {
+    const raw = cache.get('DEV_PEND_' + studentId);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) { return null; }
+}
+
+function readDeviceRebound_(cache, studentId, credHash) {
+  try {
+    const raw = cache.get('DEV_REBOUND_' + studentId);
+    const r = raw ? JSON.parse(raw) : null;
+    return (r && r.hash === credHash) ? r : null;
+  } catch (e) { return null; }
+}
+
+function markDeviceSeen_(cache, studentId) {
+  try {
+    if (!cache.get('DEV_SEEN_' + studentId)) cache.put('DEV_SEEN_' + studentId, '1', 1800);
+  } catch (e) {}
+}
+
+function findOpenClassIdForStudent_(ss, enrolledClasses) {
+  try {
+    for (let i = 0; i < enrolledClasses.length; i++) {
+      if (getLatestOpenSession(ss, enrolledClasses[i].classId)) return enrolledClasses[i].classId;
+    }
+  } catch (e) {}
+  return '';
+}
+
+function findSameFpStudent_(cache, sessionId, studentId, deviceFp, lat, lng, nowMs) {
+  if (!deviceFp || deviceFp === 'FP_DEFAULT') return '';
+  try {
+    const raw = cache.get('RECENT_CHK_' + sessionId);
+    const list = raw ? JSON.parse(raw) : [];
+    for (let i = 0; i < list.length; i++) {
+      const prev = list[i];
+      if (prev.studentId === studentId || !prev.deviceFp || prev.deviceFp !== deviceFp) continue;
+      if (nowMs - prev.timeMs <= 60000 && calculateHaversineMeters(lat, lng, prev.lat, prev.lng) <= 5) {
+        return String(prev.fullName || prev.studentId);
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+
+function planDevicePending_(cache, p) {
+  const owner = cache.get('PEND_H_' + p.hash);
+  if (owner && owner !== p.studentId) return { bindable: false, entry: null, commit: function () {} };
+  const cur = readDevicePending_(cache, p.studentId);
+  const before = cur ? JSON.stringify(cur) : '';
+  let e;
+  if (cur && cur.sessionId === p.sessionId && cur.hash) {
+    e = cur;
+    if (!Array.isArray(e.hashes)) e.hashes = [e.hash];
+    if (e.hash !== p.hash) e.multi = true;
+    if (e.hashes.indexOf(p.hash) < 0 && e.hashes.length < 3) e.hashes.push(p.hash);
+  } else {
+    e = { hash: p.hash, firstMs: p.firstMs, lat: p.lat, lng: p.lng, classId: p.classId, sessionId: p.sessionId, uaLabel: p.uaLabel, fpMatch: '', hashes: [p.hash], multi: false };
+  }
+  if (p.fpName && !e.fpMatch) e.fpMatch = p.fpName;
+  const after = JSON.stringify(e);
+  return {
+    bindable: !e.multi && !e.fpMatch,
+    entry: e,
+    commit: function () {
+      if (after === before) return;
+      cache.put('DEV_PEND_' + p.studentId, after, 1800);
+      e.hashes.forEach(h => { cache.put('PEND_H_' + h, p.studentId, 1800); });
+    }
+  };
+}
+
+function logDeviceMismatch_(ss, cache, studentId, classId, plan) {
+  if (!plan || !plan.entry) return;
+  const limitKey = 'AUD_DEVMM_' + studentId;
+  if (cache.get(limitKey)) return;
+  cache.put(limitKey, '1', 600);
+  logAudit(ss, 'STUDENT_APP', 'DEVICE_MISMATCH', studentId,
+    'class=' + classId + '; ' + (plan.entry.uaLabel || 'UNKNOWN') +
+    (plan.entry.fpMatch ? '; same hardware as ' + plan.entry.fpMatch : '') + (plan.entry.multi ? '; multi' : ''));
+}
+
+function isHashTakenByOther_(cache, regData, studentId, hash) {
+  const owner = cache.get('PEND_H_' + hash);
+  if (owner && owner !== studentId) return true;
+  for (let i = 0; i < regData.length; i++) {
+    if (String(regData[i][4]) === 'ACTIVE' && String(regData[i][2]) === hash && normalizeId(regData[i][0]) !== studentId) return true;
+  }
+  return false;
+}
+
+function clearDevicePending_(cache, studentId) {
+  try {
+    const e = readDevicePending_(cache, studentId);
+    const keys = ['DEV_PEND_' + studentId, 'DEV_SEEN_' + studentId];
+    ((e && Array.isArray(e.hashes)) ? e.hashes : (e && e.hash ? [e.hash] : [])).forEach(h => {
+      if (cache.get('PEND_H_' + h) === studentId) keys.push('PEND_H_' + h);
+    });
+    cache.removeAll(keys);
+  } catch (err) {}
+}
+
+function usedTodayInClass_(cache, studentId, classId) {
+  try {
+    return cache.get('DEV_OK_' + studentId) === classId + '|' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+  } catch (e) { return false; }
+}
+
+function hasSuccessfulCheckIn_(ss, sessionId, studentId) {
+  if (!sessionId) return false;
+  try {
+    const rec = (getSessionAttendanceMap(ss, sessionId, false) || {})[studentId];
+    return Boolean(rec && (rec.status === 'P' || rec.status === 'L') && rec.source !== 'TEACHER_MANUAL');
+  } catch (e) { return false; }
+}
+
+function getPendingDevicesFor_(studentIds) {
+  const out = {};
+  try {
+    const cache = CacheService.getScriptCache();
+    const keys = [];
+    studentIds.forEach(id => { keys.push('DEV_PEND_' + id, 'DEV_SEEN_' + id); });
+    const got = {};
+    if (typeof cache.getAll === 'function') {
+      for (let i = 0; i < keys.length; i += 100) Object.assign(got, cache.getAll(keys.slice(i, i + 100)) || {});
+    } else {
+      keys.forEach(k => { const v = cache.get(k); if (v) got[k] = v; });
+    }
+    studentIds.forEach(id => {
+      const raw = got['DEV_PEND_' + id];
+      if (raw) {
+        try {
+          const e = JSON.parse(raw);
+          const suspect = Boolean(e.multi || e.fpMatch);
+          out[id] = { bindable: Boolean(e.hash) && !suspect, suspect: suspect };
+          return;
+        } catch (err) {}
+      }
+      if (got['DEV_SEEN_' + id]) out[id] = { bindable: false, suspect: false };
+    });
+  } catch (e) {}
+  return out;
+}
+
+function verifyStudentCredential(ss, studentId, clientCred, precomputedHash, canonicalName, opts) {
   const credHash = precomputedHash || sha256Hex(clientCred);
   const cache = CacheService.getScriptCache();
   const cachedHash = cache.get('DEV_HASH_' + studentId);
@@ -3171,7 +3371,7 @@ function verifyStudentCredential(ss, studentId, clientCred, precomputedHash, can
 
   const devSheet = ss.getSheetByName(TAB_DEVICES);
   const data = devSheet.getLastRow() >= 2
-    ? devSheet.getRange(2, 1, devSheet.getLastRow() - 1, 5).getValues()
+    ? devSheet.getRange(2, 1, devSheet.getLastRow() - 1, 7).getValues()
     : [];
 
   let existingStudentRow = -1;
@@ -3201,7 +3401,11 @@ function verifyStudentCredential(ss, studentId, clientCred, precomputedHash, can
       }
       return { ok: false, code: 'ERR_CREDENTIAL_MISMATCH' };
     }
-    // Device was REVOKED (unlocked by Lecturer) -> auto-rebind immediately on check-in!
+    // REVOKED (unlocked by Lecturer): re-bind only on an open-session check-in, within 15 min of the unlock
+    const revokedMs = parseSheetTimeMs(existingRowData[6]);
+    if (!(opts && opts.checkIn) || !(revokedMs > 0) || (Date.now() - revokedMs) > REVOKED_REBIND_WINDOW_MS_) {
+      return { ok: false, code: 'ERR_CREDENTIAL_MISMATCH' };
+    }
     const nameToSave = canonicalName || String(existingRowData[1] || studentId);
     devSheet.getRange(existingStudentRow, 2, 1, 4).setValues([[nameToSave, credHash, formatIsoNow(), 'ACTIVE']]);
     cache.put('DEV_HASH_' + studentId, credHash, 21600);
@@ -3214,7 +3418,7 @@ function verifyStudentCredential(ss, studentId, clientCred, precomputedHash, can
   return { ok: true };
 }
 
-function resetStudentCredentialInternal(studentId, actor) {
+function resetStudentCredentialInternal(studentId, actor, opts) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const devSheet = ss.getSheetByName(TAB_DEVICES);
   if (devSheet.getLastRow() < 2) {
@@ -3224,10 +3428,38 @@ function resetStudentCredentialInternal(studentId, actor) {
   for (let i = 0; i < data.length; i++) {
     if (normalizeId(data[i][0]) === studentId) {
       const resets = Number(data[i][5] || 0) + 1;
+      const cache = CacheService.getScriptCache();
+      const bindPending = Boolean(opts && opts.bindPending);
+      const pend = bindPending ? readDevicePending_(cache, studentId) : null;
+      let reason = bindPending ? 'NO_PENDING' : '';
+      if (pend && pend.hash) {
+        reason = '';
+        if (pend.multi || pend.fpMatch) reason = 'SUSPECT';
+        else if (isHashTakenByOther_(cache, data, studentId, pend.hash)) reason = 'HASH_TAKEN';
+        else if (hasSuccessfulCheckIn_(ss, pend.sessionId, studentId) || usedTodayInClass_(cache, studentId, pend.classId)) reason = 'OLD_DEVICE_USED';
+      }
+      if (bindPending) {
+        clearDevicePending_(cache, studentId);
+      }
+      if (pend && pend.hash && !reason) {
+        const nowIso = formatIsoNow();
+        devSheet.getRange(i + 2, 3, 1, 5).setValues([[pend.hash, nowIso, 'ACTIVE', resets, nowIso]]);
+        cache.put('DEV_HASH_' + studentId, pend.hash, 21600);
+        try { cache.remove('PEND_H_' + pend.hash); } catch (e) {}
+        if (Date.now() - Number(pend.firstMs) <= REBOUND_BORROW_WINDOW_MS_) {
+          cache.put('DEV_REBOUND_' + studentId, JSON.stringify({
+            hash: pend.hash, firstMs: pend.firstMs, lat: pend.lat, lng: pend.lng, sessionId: pend.sessionId
+          }), 1800);
+        }
+        logAudit(ss, actor, 'RESET_DEVICE_LOCK', studentId, 'Reset count: ' + resets + '; bound pending (' + (pend.uaLabel || 'UNKNOWN') + ')');
+        return { ok: true, code: 'DEVICE_RESET_OK', studentId: studentId, boundPending: true };
+      }
       devSheet.getRange(i + 2, 5, 1, 3).setValues([['REVOKED', resets, formatIsoNow()]]);
-      CacheService.getScriptCache().remove('DEV_HASH_' + studentId);
-      logAudit(ss, actor, 'RESET_DEVICE_LOCK', studentId, 'Reset count: ' + resets);
-      return { ok: true, code: 'DEVICE_RESET_OK', studentId: studentId };
+      cache.remove('DEV_HASH_' + studentId);
+      logAudit(ss, actor, 'RESET_DEVICE_LOCK', studentId, 'Reset count: ' + resets + (reason ? '; REVOKED (' + reason + ')' : ''));
+      const out = { ok: true, code: 'DEVICE_RESET_OK', studentId: studentId };
+      if (bindPending) { out.boundPending = false; out.reason = reason; }
+      return out;
     }
   }
   return { ok: false, code: 'ERR_STUDENT_NOT_REGISTERED', message: 'Student ID ' + studentId + ' not found in Device_Registry.' };

@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.13.0)
+ * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.14.0)
  * ============================================================================
  */
 const DEFAULT_LECTURER_API = 'https://script.google.com/macros/s/AKfycbyzXVAiaDpcvV4e8upgie6-yM_p7GOgjF5RhP3wmii6Hnx4s5xQZaPweZiPtbBYpO8q/exec';
@@ -671,7 +671,10 @@ const I18N = {
     ALREADY_RECORDED: "[ĐÃ GHI NHẬN] Bạn đã điểm danh buổi này rồi (Trạng thái: {status} lúc {time}).",
     ERR_NOT_ON_ROSTER: "[LỖI] Không tìm thấy mã số sinh viên {id} trong danh sách lớp.",
     ERR_DEVICE_BOUND_OTHER: "[KHÓA THIẾT BỊ] Trình duyệt này đã được gắn cố định với một MSSV khác.",
-    ERR_CREDENTIAL_MISMATCH: "[SAI THIẾT BỊ] Thiết bị/trình duyệt không khớp với đăng ký gốc của MSSV {id}. Vui lòng báo Giảng viên mở khóa nếu đổi điện thoại.",
+    ERR_CREDENTIAL_MISMATCH: "[SAI THIẾT BỊ] Thiết bị/trình duyệt không khớp với đăng ký gốc của MSSV {id}. Vui lòng báo Giảng viên mở khóa trong giờ học nếu đổi điện thoại.",
+    STU_PENDING_UNLOCK: "Chờ giảng viên mở khóa…",
+    STU_UNLOCKED_AUTO: "Đã được mở khóa, đang điểm danh…",
+    STU_USE_THIS_BROWSER: "Từ nay hãy dùng đúng trình duyệt này.",
     ERR_REG_LOCKED: "[ĐANG KHÓA] Giảng viên hiện đang khóa cổng đăng ký thiết bị mới.",
     ERR_SESSION_CLOSED: "[ĐANG ĐÓNG] Cổng điểm danh của lớp này hiện đang đóng.",
     ERR_INVALID_QR: "[LỖI] Mã phiên điểm danh không hợp lệ.",
@@ -791,7 +794,10 @@ const I18N = {
     ALREADY_RECORDED: "[RECORDED] Attendance already logged ({status} at {time}).",
     ERR_NOT_ON_ROSTER: "[ERROR] Student ID {id} was not found on the class roster.",
     ERR_DEVICE_BOUND_OTHER: "[DEVICE LOCKED] This browser is already bound to another Student ID.",
-    ERR_CREDENTIAL_MISMATCH: "[DEVICE MISMATCH] Browser does not match original registration for {id}. Ask your lecturer to unlock your device if you changed phones.",
+    ERR_CREDENTIAL_MISMATCH: "[DEVICE MISMATCH] Browser does not match original registration for {id}. Ask your lecturer to unlock your device during class if you changed phones.",
+    STU_PENDING_UNLOCK: "Waiting for the lecturer to unlock…",
+    STU_UNLOCKED_AUTO: "Unlocked, checking in…",
+    STU_USE_THIS_BROWSER: "From now on, use this same browser.",
     ERR_REG_LOCKED: "[LOCKED] New device registration is currently closed.",
     ERR_SESSION_CLOSED: "[CLOSED] Attendance session is currently closed.",
     ERR_INVALID_QR: "[INVALID] Invalid session token.",
@@ -1328,7 +1334,7 @@ function evaluateStudentAntiCheat() {
   const isIos =
     /iPhone|iPad|iPod/i.test(ua) ||
     (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
-  const isZaloOrSocial = /Zalo|FBAN|FBAV|Messenger|Instagram|BytedanceWebview|TikTok|Line\/|MicroMessenger/i.test(ua);
+  const isZaloOrSocial = /Zalo|FBAN|FBAV|Messenger|Instagram|BytedanceWebview|TikTok|Line\/|MicroMessenger|GSA\/|GoogleApp/i.test(ua);
   const isIosMainBrowser =
     /Version\/[\d.]+.*Safari\/|CriOS\/|FxiOS\/|EdgiOS\/|OPiOS\/|CocCoc|DuckDuckGo/i.test(ua) ||
     Boolean(window.navigator && window.navigator.standalone);
@@ -2240,8 +2246,8 @@ function checkIosStandaloneNotice() {
     } else {
       if (titleEl) {
         titleEl.textContent = isEn
-          ? 'Do not use Zalo / Messenger in-app browser'
-          : 'Không dùng trình duyệt trong Zalo / Messenger';
+          ? 'Open in Chrome/Safari, not the Zalo / Messenger / Google Lens in-app browser'
+          : 'Mở bằng Chrome/Safari, không dùng trình duyệt trong Zalo / Messenger / Google Lens';
       }
       if (step1El) {
         step1El.textContent = isEn

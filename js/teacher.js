@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * LECTURER CONTROLLER (js/teacher.js — v3.13.0)
+ * LECTURER CONTROLLER (js/teacher.js — v3.14.0)
  *  - Sheet-Based Rotating 6-Digit Session Code & Master Key Authentication
  *  - Zero-Flicker Session & Class Restoration on Browser Refresh (F5)
  *  - Real-Time Class Auto-Selection (Google Calendar + Period Slots 123/456/789/10-12/13-15)
@@ -943,58 +943,11 @@ function formatMetersLabel(m) {
   return v < 1000 ? `${Math.round(v)} m` : `${(v / 1000).toFixed(1)} km`;
 }
 
-function computeHeadcountExcess(markedCount, countedRaw) {
-  const raw = String(countedRaw === null || countedRaw === undefined ? '' : countedRaw).trim();
-  if (!/^\d+$/.test(raw)) return 0;
-  const counted = parseInt(raw, 10);
-  return counted < markedCount ? markedCount - counted : 0;
-}
-
-function headcountSuspectKey(st) {
-  const rs = Array.isArray(st && st.suspectReasons) ? st.suspectReasons : (st && st.suspectReasons ? [st.suspectReasons] : []);
-  const flagged = rs.some(r => /MOCK|SPOOF|FROZEN|ROUND_ACCURACY|GEO_OVERRIDE|DUPLICATE_COORDS/i.test(String(r)));
-  const dist = Number(st && st.distM);
-  return [flagged ? 1 : 0, st && st.provisional ? 1 : 0, isFinite(dist) ? dist : 0];
-}
-
-function rankHeadcountSuspects(roster, isMarked) {
-  const marked = [];
-  const rest = [];
-  (roster || []).forEach((st, i) => { (isMarked(st) ? marked : rest).push({ st: st, i: i, k: headcountSuspectKey(st) }); });
-  marked.sort((a, b) => {
-    for (let j = 0; j < 3; j++) if (b.k[j] !== a.k[j]) return b.k[j] - a.k[j];
-    return a.i - b.i;
-  });
-  return marked.concat(rest).map(x => x.st);
-}
-
 function getTeacherAnchorInfo() {
   if (!teacherState) return null;
   const ses = teacherState.activeSession;
   const ai = teacherState.anchorInfo || (ses && ses.anchorInfo) || null;
   return ai && typeof ai === 'object' ? ai : null;
-}
-
-function isFallbackHeadcountActive() {
-  const ai = getTeacherAnchorInfo();
-  return Boolean(ai && ai.source === 'STUDENT_CLUSTER' && teacherState && teacherState.activeSession);
-}
-
-function updateHeadcountBox(markedCount) {
-  const box = document.getElementById('tea-headcount-box');
-  if (!box) return 0;
-  const on = isFallbackHeadcountActive() && Boolean(selectedTeacherClassId);
-  box.classList.toggle('hidden', !on);
-  if (!on) return 0;
-  const isEn = currentLang === 'en';
-  const inp = document.getElementById('inp-headcount');
-  const excess = computeHeadcountExcess(markedCount, inp ? inp.value : '');
-  document.getElementById('tea-headcount-marked').textContent = isEn ? `Checked in: ${markedCount}` : `Đã điểm danh: ${markedCount}`;
-  document.getElementById('lbl-headcount').textContent = isEn ? 'People counted' : 'Số người đếm được';
-  const warn = document.getElementById('tea-headcount-warn');
-  warn.textContent = excess > 0 ? (isEn ? `${excess} extra` : `Dư ${excess} người`) : '';
-  warn.classList.toggle('hidden', excess <= 0);
-  return excess;
 }
 
 function anchorPendingLine(code, confirmedCount, isEn) {
@@ -1686,8 +1639,8 @@ async function teacherControlSession(subAction, extra = {}) {
         await applyTeacherState(res, false);
         showStatus(
           isEn
-            ? `Closed session & cleared marks, but your Google Sheet's Apps Script (Code.gs) is still on an older deployment (v3.6.0). Please paste the latest code3.13.0.text into Apps Script -> Deploy -> Manage deployments -> Edit -> New version to completely delete mistaken session rows.`
-            : `Đã dừng phiên và xóa điểm danh tạm thời, nhưng Apps Script (Code.gs) trên Google Sheet của bạn đang ở bản Deploy cũ (v3.6.0) chưa có lệnh xóa dòng phiên. Vui lòng dán bản code3.13.0.text mới vào Apps Script -> Deploy -> Manage deployments -> Edit -> New version!`,
+            ? `Closed session & cleared marks, but your Google Sheet's Apps Script (Code.gs) is still on an older deployment (v3.6.0). Please paste the latest code3.14.0.text into Apps Script -> Deploy -> Manage deployments -> Edit -> New version to completely delete mistaken session rows.`
+            : `Đã dừng phiên và xóa điểm danh tạm thời, nhưng Apps Script (Code.gs) trên Google Sheet của bạn đang ở bản Deploy cũ (v3.6.0) chưa có lệnh xóa dòng phiên. Vui lòng dán bản code3.14.0.text mới vào Apps Script -> Deploy -> Manage deployments -> Edit -> New version!`,
           'warn',
           'tea-session-inline-status'
         );
@@ -1897,7 +1850,6 @@ function renderTeacherRoster() {
 
   if (!selectedTeacherClassId) {
     if (suspectBanner) suspectBanner.classList.add('hidden');
-    updateHeadcountBox(0);
     container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${isEn ? 'Please select a class section to view the student roster.' : 'Vui lòng chọn một lớp học phần để xem danh sách sinh viên.'}</div>`;
     return;
   }
@@ -1934,11 +1886,6 @@ function renderTeacherRoster() {
   if (tabAbsent) tabAbsent.textContent = isEn ? `Absent (${countAbsent})` : `Vắng (${countAbsent})`;
   if (tabSuspect) tabSuspect.textContent = isEn ? `Suspect (${countSuspect})` : `Nghi vấn (${countSuspect})`;
 
-  const headcountExcess = updateHeadcountBox(countPresent);
-  const orderedList = headcountExcess > 0
-    ? rankHeadcountSuspects(list, s => { const c = getStudentStatusForRoundView(s, viewMode, p2Opened); return c === 'P' || c === 'L'; })
-    : list;
-
   if (!showRosterNames && !query) {
     if (suspectBanner) suspectBanner.classList.add('hidden');
     container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${isEn ? 'Student roster is hidden on projector (Type a name or Student ID in the search box above for quick attendance).' : 'Đã ẩn danh sách sinh viên trên màn hình chiếu (Gõ họ tên hoặc mã số sinh viên ở ô tìm kiếm phía trên để điểm danh nhanh).'}</div>`;
@@ -1954,7 +1901,7 @@ function renderTeacherRoster() {
     suspectBanner.classList.add('hidden');
   }
 
-  const filtered = orderedList.filter(s => {
+  const filtered = list.filter(s => {
     const matchesSearch = foldSearchText(s.studentId).includes(query) || foldSearchText(s.fullName).includes(query);
     if (!matchesSearch) return false;
     const stCode = getStudentStatusForRoundView(s, viewMode, p2Opened);
@@ -2108,7 +2055,7 @@ function renderTeacherRoster() {
           <button type="button" class="btn btn-outline btn-sm ${rowSt === 'L' ? 'btn-mark-active-L' : ''} ${readOnlyClass} ${pulseL}" ${disabledAttr} title="${isFinalReadOnly ? escapeHtml(readOnlyTitle) : (isEn ? 'Mark Late (L)' : 'Đánh dấu Đi trễ (L)')}" onclick="teacherManualMark('${jsSid}','L','${targetRoundArg}')">L</button>
           <button type="button" class="btn btn-outline btn-sm ${rowSt === 'E' ? 'btn-mark-active-E' : ''} ${readOnlyClass} ${pulseE}" ${disabledAttr} title="${isFinalReadOnly ? escapeHtml(readOnlyTitle) : (isEn ? 'Mark Excused (E)' : 'Đánh dấu Có phép (E)')}" onclick="teacherManualMark('${jsSid}','E','${targetRoundArg}')">E</button>
           <button type="button" class="btn btn-outline btn-sm ${rowSt === '-' && isFinalReadOnly ? 'btn-mark-active--' : ''} ${readOnlyClass} ${pulseDash}" ${disabledAttr} title="${isFinalReadOnly ? escapeHtml(readOnlyTitle) : (isEn ? 'Revoke attendance (-)' : 'Hủy điểm danh (-)')}" onclick="teacherManualMark('${jsSid}','-','${targetRoundArg}')">-</button>
-          <button type="button" id="btn-unlock-${safeSid}" class="btn btn-outline btn-sm" title="${isEn ? 'Reset device lock' : 'Đặt lại khóa thiết bị'}" onclick="teacherResetStudentDevice('${jsSid}', this)">${isEn ? 'Unlock' : 'Mở khóa'}</button>
+          <button type="button" id="btn-unlock-${safeSid}" class="btn btn-outline btn-sm${(teacherState && teacherState.pendingDevices && teacherState.pendingDevices[st.studentId]) ? ' btn-unlock-alert' : ''}" title="${isEn ? 'Reset device lock' : 'Đặt lại khóa thiết bị'}" onclick="teacherResetStudentDevice('${jsSid}', this)">${isEn ? 'Unlock' : 'Mở khóa'}</button>
         </div>
       </div>
     `;
@@ -3418,11 +3365,15 @@ function teacherResetStudentDevice(studentId, btnEl = null) {
   const st = roster.find(r => r && r.studentId === studentId);
   const stLabel = st && st.fullName ? `${st.fullName} (${studentId})` : studentId;
 
+  const pend = teacherState && teacherState.pendingDevices ? teacherState.pendingDevices[studentId] : null;
+  const suspectLine = pend && pend.suspect
+    ? (isEn ? '\nSuspected cheating — unlock the old way only.' : '\nNghi gian lận — chỉ mở khóa như cũ.')
+    : '';
   openConfirmModal(
     isEn ? 'Confirm Device Unlock' : 'Xác nhận Mở khóa Thiết bị',
-    isEn
+    (isEn
       ? `Clear the bound device for ${stLabel} so they can re-link on their phone?`
-      : `Gỡ liên kết thiết bị cũ cho sinh viên ${stLabel} để sinh viên đăng ký lại trên điện thoại?`,
+      : `Gỡ liên kết thiết bị cũ cho sinh viên ${stLabel} để sinh viên đăng ký lại trên điện thoại?`) + suspectLine,
     isEn ? 'Unlock Device' : 'Mở khóa thiết bị',
     async () => {
       await executeTeacherResetStudentDevice(studentId, btnEl);
@@ -3454,7 +3405,17 @@ async function executeTeacherResetStudentDevice(studentId, btnEl = null) {
       if (targetBtn && typeof pulseButtonConfirm === 'function') {
         pulseButtonConfirm(targetBtn, isEn ? 'UNLOCKED' : 'ĐÃ MỞ KHÓA', 'success', 1100);
       }
-      showStatus(formatServerMessage('DEVICE_RESET_OK', { id: studentId }), 'success', 'tea-session-inline-status');
+      let resetMsg = formatServerMessage('DEVICE_RESET_OK', { id: studentId });
+      if (res.boundPending === true) {
+        resetMsg += isEn ? ' Bound to the waiting device.' : ' Đã gắn đúng máy đang chờ.';
+      } else if (res.boundPending === false && res.reason) {
+        const reasonMap = isEn
+          ? { NO_PENDING: 'no waiting device', SUSPECT: 'suspected', OLD_DEVICE_USED: 'old device already checked in', HASH_TAKEN: 'device belongs to another student' }
+          : { NO_PENDING: 'không có máy đang chờ', SUSPECT: 'nghi vấn', OLD_DEVICE_USED: 'máy cũ đã điểm danh', HASH_TAKEN: 'máy thuộc sinh viên khác' };
+        resetMsg += (isEn ? ' Not auto-bound: ' : ' Chưa tự gắn: ') + (reasonMap[res.reason] || res.reason) + '.';
+      }
+      showStatus(resetMsg, 'success', 'tea-session-inline-status');
+      refreshTeacherState(true);
     } else {
       showStatus(
         res && (res.code || res.message) ? formatServerMessage(res.code, res.params, res.message) : (isEn ? 'Unable to unlock device.' : 'Không thể mở khóa thiết bị.'),

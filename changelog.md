@@ -2,6 +2,19 @@
 
 ## ENGLISH VERSION
 
+### Version `v3.14.0` — *Device Unlock Binds the Right Phone, Students Get Back In Automatically & Headcount Box Removed*
+* **Feature: Unlock binds the waiting device**: when a student's check-in is refused with `[DEVICE MISMATCH]` (after passing PIN/QR and GPS), the server remembers that device for 30 minutes (cache only, no new Sheet columns). The lecturer's `Unlock` button for that student turns blue (same as the sign-in button); pressing it binds exactly that device instead of "whichever device checks in first".
+* **Feature: Automatic check-in after unlock**: the waiting student's screen shows "Waiting for the lecturer to unlock…". The existing 5-second PING notices the unlock and submits one check-in with a fresh GPS fix (no new requests). Students who lost all local data re-register and queue the same way while a session is open.
+* **Fair arrival time**: if the lecturer unlocks within 10 minutes and the student is within 50 m of the first refused attempt, the arrival time is the first attempt (source `DEVICE_REBOUND`).
+* **Anti-cheat**: no automatic binding when two different devices try the same Student ID, when the device matches another student who just checked in, when the old device already checked in today in that class, or on mock-GPS suspicion — the button then unlocks the old way and the confirm box warns "Suspected cheating". Registration screen refusals never bind a device. A REVOKED unlock only re-binds through a check-in in an open session within 15 minutes. Browser type is logged to `Audit_Log` (`DEVICE_MISMATCH`) as a fixed label only.
+* **Hint**: pages opened inside Zalo, Messenger, Facebook or the Google app ask students to open in Chrome/Safari.
+* **Change: Headcount box removed** from the lecturer roster (GPS fallback mode).
+* **Note**: devices unlocked before this version more than 15 minutes ago need one more `Unlock`.
+* **Tests**: new `test-device-pending.js`.
+* **Version Bump (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `RULES.md`, `code3.14.0.text`)**:
+  * Version set to `3.14.0` (cache busters `?v=3.14.0`). Backend file renamed from `code3.13.0.text`.
+  * Backend change needs an Apps Script deploy (`New version`) to take effect.
+
 ### Version `v3.13.0` — *Semester Reset With Full Backup, Weekly Attendance Report by Email & Cleaner Temporary Code*
 * **Feature: Safer New Semester**: `Start New Semester` now backs up the whole Sheet first, then clears classes, class tabs, students, attendance, `_Sync_Base`, schedules and attendance rules. If the backup fails, nothing is deleted. System configuration and `Audit_Log` are kept, so the system does not need to be set up again.
 * **Feature: Weekly Attendance Report by email**: new Sync menu item `6. Weekly Report`, off by default. Only the Sheet owner can change its settings (day/time). The report goes to the Sheet owner or to the chosen email. Warnings follow each class's attendance rules (exam ban, at risk of exam ban, needs monitoring), shown in the new `NEW` card. A `Send now` button in the dialog mails the report immediately (does not affect the weekly schedule). Mail permission is requested automatically on first send.
@@ -571,6 +584,19 @@
 
 ## PHIÊN BẢN TIẾNG VIỆT
 
+### Version `v3.14.0` — *Mở Khóa Gắn Đúng Máy, Sinh Viên Tự Vào Lại & Bỏ Ô Đếm Đầu Người*
+* **Tính năng: Mở khóa gắn đúng máy đang chờ**: khi sinh viên bị báo `[SAI THIẾT BỊ]` lúc điểm danh (đã qua PIN/QR và GPS), máy chủ nhớ máy đó trong 30 phút (chỉ bộ nhớ đệm, không thêm cột Sheet). Nút `Mở khóa` của sinh viên đó chuyển xanh dương (giống nút Đăng nhập); bấm là gắn đúng máy đó, không còn cảnh "máy nào điểm danh trước thì được gắn".
+* **Tính năng: Tự điểm danh sau khi mở khóa**: màn hình sinh viên hiện "Chờ giảng viên mở khóa…". PING 5 giây sẵn có phát hiện đã mở khóa và tự gửi 1 lần điểm danh với GPS mới (không thêm request). Sinh viên mất hết dữ liệu trên máy đăng ký lại và vào hàng chờ theo cùng cách khi đang có phiên.
+* **Giờ đến công bằng**: nếu giảng viên mở khóa trong 10 phút và sinh viên ở trong 50 m so với lần bị từ chối đầu tiên, giờ đến tính theo lần đầu (nguồn `DEVICE_REBOUND`).
+* **Chống gian lận**: không tự gắn khi có 2 máy khác nhau cùng xin một MSSV, khi máy trùng cấu hình với sinh viên vừa điểm danh, khi máy cũ đã điểm danh trong ngày ở lớp đó, hoặc khi nghi giả GPS — khi đó nút mở khóa như cũ và hộp xác nhận báo "Nghi gian lận". Bị từ chối ở màn hình đăng ký thì không bao giờ gắn máy. Mở khóa kiểu cũ (REVOKED) chỉ gắn lại qua điểm danh trong phiên đang mở, trong 15 phút. Loại trình duyệt ghi vào `Audit_Log` (`DEVICE_MISMATCH`) dưới dạng nhãn cố định.
+* **Nhắc**: trang mở trong Zalo, Messenger, Facebook hoặc ứng dụng Google sẽ nhắc mở bằng Chrome/Safari.
+* **Thay đổi: Bỏ ô đếm đầu người** trên danh sách giảng viên (chế độ GPS dự phòng).
+* **Lưu ý**: máy đã được mở khóa từ bản cũ quá 15 phút cần bấm `Mở khóa` thêm một lần.
+* **Kiểm thử**: thêm `test-device-pending.js`.
+* **Nâng Phiên Bản (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `RULES.md`, `code3.14.0.text`)**:
+  * Phiên bản đặt thành `3.14.0` (cache buster `?v=3.14.0`). File backend đổi tên từ `code3.13.0.text`.
+  * Thay đổi backend cần deploy Apps Script (`New version`) mới có hiệu lực.
+
 ### Version `v3.13.0` — *Reset Học Kỳ Có Sao Lưu Đầy Đủ, Báo Cáo Chuyên Cần Hằng Tuần Qua Email & Xử Lý Mã Tạm Gọn Hơn*
 * **Tính năng: Reset học kỳ an toàn hơn**: `Start New Semester` giờ sao lưu cả Sheet trước, rồi dọn sạch lớp, tab lớp, sinh viên, điểm danh, `_Sync_Base`, lịch và quy chế. Nếu sao lưu lỗi thì không xóa gì. Giữ nguyên cấu hình hệ thống và `Audit_Log` để không phải cài lại.
 * **Tính năng: Báo cáo chuyên cần hằng tuần qua email**: mục menu Sync mới `6. Weekly Report`, mặc định tắt. Chỉ chủ Sheet mới đổi được cài đặt (ngày/giờ). Báo cáo gửi về chủ Sheet hoặc email đã chọn. Cảnh báo theo quy chế chuyên cần của từng lớp (cấm thi, nguy cơ cấm thi, cần theo dõi), hiển thị ở thẻ `MỚI`. Nút `Send now` trong hộp thoại gửi báo cáo ngay (không ảnh hưởng lịch hằng tuần). Quyền gửi mail được xin tự động ở lần gửi đầu.
@@ -1121,9 +1147,9 @@
 ### Version `v2.1.0` — *Phiên Bản Nền Tảng Gốc (`ClassCheck QR`)*
 * **Nền tảng Điểm danh QR & Khóa thiết bị**: Điểm danh bằng QR tĩnh/xoay vòng 15 giây kết hợp kiểm tra bán kính GPS, khóa cứng `1 Trình duyệt = 1 MSSV` bằng mã băm SHA-256 (`Device_Registry`) và bảng điều khiển tự động `Setup_&_Dashboard`.
 
-## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.13.0`)
+## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.14.0`)
 
-| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.13.0` |
+| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.14.0` |
 | :--- | :--- | :--- |
 | **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular 5-File (`index.html`, `css/styles.css`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.12.0`) on `tntrung8321.github.io/ccs/` (Zero `html5-qrcode` bloat)** |
 | **UI & Iconography / Giao diện** | Decorative emojis / Giao diện dùng emoji | **Desktop 2-Column Split-View (`>= 960px`), 100% Centered Floating Confirmation Popups (`#confirm-modal`), Clean Non-AI Utilitarian Buttons, 5-Second Undo Bar (Immediate on Manual Marks), 6-Second Auto-Dismiss Success Notices, `role="dialog"` Focus-Managed Modals, Official Attendance Score & `CẤM THI`** |
@@ -1138,4 +1164,4 @@
 | **Roster & Backup / Sổ sách** | Manual copy-paste / Nhập xuất thủ công | **1-Col (`P1` only) or 3-Col (`P1 / P2 / Chốt`) Sheet Breakdown + Guaranteed `.XLSX` Past-History Sync + Two-Way Sync Within ~5 Min (`_Sync_Base`, Cell-Level Push, Sheet Wins Conflicts) + Locked `TEACHER_MANUAL` Make-Up/Late Overrides + Full-Backup Semester Reset (`Start New Semester`, nothing deleted if backup fails)** |
 | **Weekly Report / Báo cáo tuần** | None / Không có | **Optional email attendance report (`6. Weekly Report`, off by default, owner-only settings) with class-rule warnings (exam ban, near limit, attention)** |
 | **Attendance Rules / Quy chế chuyên cần** | Fixed IUH formula / Công thức IUH cố định | **Per-class rules (`CLASS_RULES_V1`) with presets, detailed editor, preview before save, JSON import/export (`presets.json`), `OFF` mode without exam ban; strict validation (`ERR_INVALID_RULES`); Sync reads marks by configured custom symbols/colors incl. Present colour (v3.9.2)** |
-| **Client Cache / Bộ nhớ đệm Web** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.13.0`) + Throttled iOS `pageshow`/`focus` Wake-Up Sync + `16px` Anti-Zoom Mobile Inputs** |
+| **Client Cache / Bộ nhớ đệm Web** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.14.0`) + Throttled iOS `pageshow`/`focus` Wake-Up Sync + `16px` Anti-Zoom Mobile Inputs** |

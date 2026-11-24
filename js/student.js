@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * STUDENT CONTROLLER (js/student.js — v3.13.0)
+ * STUDENT CONTROLLER (js/student.js — v3.14.0)
  *  - Course & Lecturer Selector with Real-Time Period / Calendar Auto-Select
  *  - Official Attendance Score (Base 10.0), Same-Day Session Merging, Near-Limit Warning & Exam Ban (CẤM THI)
  *  - Live Classroom Group Assignment Card (#stu-group-card)
@@ -12,6 +12,58 @@
  */
 
 let isSubmitting = false;
+let stuPendingUnlock = null;
+let stuTempProfile = null;
+let stuForcedClassId = '';
+
+function getClientUaShort() {
+  return String(navigator.userAgent || '').slice(0, 200);
+}
+
+async function autoCheckInAfterUnlock() {
+  const p = stuPendingUnlock;
+  if (!p || p.submitting || isSubmitting) return;
+  p.submitting = true;
+  showStatus(formatServerMessage('STU_UNLOCKED_AUTO'), 'warn', 'checkin-inline-status');
+  stuForcedClassId = p.classId;
+  try {
+    await executeStudentCheckIn('BUTTON_GPS_CHECKIN');
+  } finally {
+    stuForcedClassId = '';
+    if (stuPendingUnlock === p) stuPendingUnlock = null;
+  }
+}
+
+async function finishUnlockedCheckIn(profile, instId) {
+  const wasTemp = profile === stuTempProfile;
+  stuPendingUnlock = null;
+  if (wasTemp) {
+    const ob = await callBackend(profile.apiUrl, {
+      action: 'STUDENT_ONBOARD',
+      studentId: profile.studentId,
+      credential: getOrCreateDeviceCredential(),
+      deviceFp: getHardwareFingerprint(),
+      clientMeta: evaluateStudentAntiCheat(),
+      ua: getClientUaShort()
+    });
+    if (ob && ob.ok) {
+      saveStudentProfile(profile.installationId || DEFAULT_INST_ID, {
+        installationId: profile.installationId || DEFAULT_INST_ID,
+        lecturerName: profile.lecturerName || DEFAULT_LECTURER_NAME,
+        apiUrl: profile.apiUrl,
+        studentId: ob.studentId,
+        fullName: ob.fullName,
+        enrolledClasses: ob.enrolledClasses
+      });
+      stuTempProfile = null;
+      const addBox = document.getElementById('box-add-course');
+      if (addBox) addBox.classList.add('hidden');
+      renderStudentCourseSelectors();
+      syncStudentViewportScrollLock();
+    }
+  }
+  showStatus(formatServerMessage('STU_USE_THIS_BROWSER'), 'success', 'checkin-inline-status');
+}
 let isCheckingGps = false;
 let checkInCooldownTimer = null;
 let stuAttHistoryExpanded = false;
@@ -106,18 +158,30 @@ async function syncStudentLiveScheduleFromServer() {
   const instIds = Object.keys(profiles);
   const activeInst = safeGetLocal('cc_active_inst', instIds[0] || '');
   const activeProfile = profiles[activeInst];
-  const apiUrl = activeProfile ? activeProfile.apiUrl : DEFAULT_LECTURER_API;
+  const apiUrl = activeProfile ? activeProfile.apiUrl : (stuPendingUnlock && stuPendingUnlock.apiUrl) || DEFAULT_LECTURER_API;
 
   try {
     const pingPayload = { action: 'PING' };
-    if (activeProfile && activeProfile.studentId) {
-      pingPayload.studentId = activeProfile.studentId;
+    const pingSid = (activeProfile && activeProfile.studentId) || (stuPendingUnlock ? stuPendingUnlock.studentId : '');
+    if (pingSid) {
+      pingPayload.studentId = pingSid;
       const pingCred = safeGetLocal('cc_device_cred', '') || safeGetCookie('cc_device_cred', '');
       if (pingCred && pingCred.length >= 20) pingPayload.credential = pingCred;
     }
     const pingRes = await callBackend(apiUrl, pingPayload, 1);
     if (pingRes && pingRes.ok) {
       studentAnySessionOpen = Array.isArray(pingRes.classes) ? pingRes.classes.some(c => c && c.sessionOpenNow) : true;
+      if (stuPendingUnlock && !stuPendingUnlock.submitting) {
+        const pend = stuPendingUnlock;
+        const pendCls = (Array.isArray(pingRes.classes) ? pingRes.classes : []).find(c => c && c.classId === pend.classId);
+        const stillOpen = !pendCls || (pendCls.sessionOpenNow &&
+          (!pend.sessionId || String(pendCls.activeSessionId || '') === pend.sessionId));
+        if (!stillOpen) {
+          stuPendingUnlock = null;
+        } else if (pingRes.studentAuth === true) {
+          autoCheckInAfterUnlock();
+        }
+      }
       ingestServerScheduleData(pingRes);
       notifyAnchorRevertedIfAny(pingRes);
       let enrolledChanged = false;
@@ -1040,8 +1104,25 @@ async function submitStudentOnboarding() {
     studentId: studentId,
     credential: getOrCreateDeviceCredential(),
     deviceFp: getHardwareFingerprint(),
-    clientMeta: check
+    clientMeta: check,
+    ua: getClientUaShort()
   });
+
+  if (res && !res.ok && res.code === 'ERR_CREDENTIAL_MISMATCH' && res.openClassId) {
+    if (btnSubmit) btnSubmit.disabled = false;
+    stuTempProfile = {
+      installationId: pingRes.installationId || DEFAULT_INST_ID,
+      lecturerName: pingRes.lecturerName || DEFAULT_LECTURER_NAME,
+      apiUrl: apiUrl,
+      studentId: studentId,
+      fullName: '',
+      enrolledClasses: [{ classId: res.openClassId }]
+    };
+    stuForcedClassId = String(res.openClassId);
+    await executeStudentCheckIn('BUTTON_GPS_CHECKIN');
+    stuForcedClassId = '';
+    return false;
+  }
 
   if (!res || !res.ok) {
     if (btnSubmit) btnSubmit.disabled = false;
@@ -1261,7 +1342,10 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
   let instIds = Object.keys(profiles);
 
   // If student typed their MSSV into #inp-student-id and tapped "ĐIỂM DANH NGAY" directly without tapping "Lưu" first, auto-onboard them seamlessly
-  if (instIds.length === 0) {
+  const forcedClassId = stuForcedClassId;
+  stuForcedClassId = '';
+
+  if (instIds.length === 0 && !stuTempProfile) {
     const inpIdEl = document.getElementById('inp-student-id');
     const typedId = inpIdEl ? inpIdEl.value.trim() : '';
     if (typedId) {
@@ -1274,7 +1358,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
 
   const selInstEl = document.getElementById('sel-student-inst');
   const instId = (selInstEl && selInstEl.value) ? selInstEl.value : (instIds[0] || '');
-  const profile = profiles[instId];
+  const profile = profiles[instId] || stuTempProfile;
 
   if (!profile) {
     document.getElementById('box-add-course').classList.remove('hidden');
@@ -1290,7 +1374,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
   }
 
   const selClassEl = document.getElementById('sel-student-class');
-  let classId = selClassEl ? selClassEl.value : '';
+  let classId = forcedClassId || (selClassEl ? selClassEl.value : '');
 
   // Auto-resolve class if dropdown was left unselected (e.g. page opened before class started, or student only has 1 class)
   if (!classId) {
@@ -1447,6 +1531,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
       classId: classId,
       credential: getOrCreateDeviceCredential(),
       deviceFp: getHardwareFingerprint(),
+      ua: getClientUaShort(),
       qrPayload: qrString || 'BUTTON_GPS_CHECKIN',
       requestId: requestId,
       lat: pos.coords.latitude,
@@ -1487,6 +1572,9 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
         time: r.time,
         dist: r.distanceMeters
       }), isLate ? 'warn' : 'success', 'checkin-inline-status');
+      if ((stuPendingUnlock && stuPendingUnlock.studentId === profile.studentId) || profile === stuTempProfile) {
+        await finishUnlockedCheckIn(profile, instId);
+      }
     } else if (res && res.code === 'ERR_NETWORK') {
       const checkRec = await callBackend(profile.apiUrl, {
         action: 'CHECK_RECEIPT',
@@ -1576,7 +1664,18 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
           return;
         }
       }
-      showStatus(formatServerMessage(errCode, res ? res.params : {}, res ? res.message : ''), 'err', 'checkin-inline-status');
+      if (errCode === 'ERR_CREDENTIAL_MISMATCH' && res && res.pending === true) {
+        stuPendingUnlock = {
+          studentId: profile.studentId,
+          classId: classId,
+          sessionId: String(res.sessionId || ''),
+          apiUrl: profile.apiUrl,
+          submitting: false
+        };
+        showStatus(formatServerMessage('STU_PENDING_UNLOCK'), 'warn', 'checkin-inline-status');
+      } else {
+        showStatus(formatServerMessage(errCode, res ? res.params : {}, res ? res.message : ''), 'err', 'checkin-inline-status');
+      }
     }
   } finally {
     isSubmitting = false;

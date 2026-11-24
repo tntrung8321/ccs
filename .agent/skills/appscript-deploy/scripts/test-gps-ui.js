@@ -33,7 +33,7 @@ function extractFn(src, name) {
 
 const teaCtx = vm.createContext({});
 vm.runInContext(
-  ['parseCoordinateInput', 'haversineMeters', 'formatMetersLabel', 'computeHeadcountExcess', 'headcountSuspectKey', 'rankHeadcountSuspects', 'anchorPendingLine', 'centerBtnPlacement', 'centerPinFarMeters']
+  ['parseCoordinateInput', 'haversineMeters', 'formatMetersLabel', 'anchorPendingLine', 'centerBtnPlacement', 'centerPinFarMeters']
     .map(n => extractFn(teaSrc, n)).join('\n'),
   teaCtx
 );
@@ -67,42 +67,6 @@ check('haversine ~111.2 km per degree latitude', () => {
 check('formatMetersLabel m vs km', () => {
   assert.strictEqual(teaCtx.formatMetersLabel(250.4), '250 m');
   assert.strictEqual(teaCtx.formatMetersLabel(20400), '20.4 km');
-});
-
-console.log('--- headcount (D10) ---');
-check('excess only when counted < marked', () => {
-  const f = teaCtx.computeHeadcountExcess;
-  assert.strictEqual(f(30, '27'), 3);
-  assert.strictEqual(f(30, '30'), 0);
-  assert.strictEqual(f(30, '35'), 0);
-  assert.strictEqual(f(30, ''), 0);
-  assert.strictEqual(f(30, 'abc'), 0);
-  assert.strictEqual(f(30, '-2'), 0);
-  assert.strictEqual(f(30, null), 0);
-  assert.strictEqual(f(30, '0'), 30);
-});
-check('ranking: spoof/duplicate > provisional > larger distM; unmarked last in original order', () => {
-  const roster = [
-    { studentId: 'U1', status: '-' },
-    { studentId: 'A', status: 'P', distM: 10 },
-    { studentId: 'B', status: 'P', distM: 90, provisional: true },
-    { studentId: 'C', status: 'P', distM: 5, suspectReasons: ['DUPLICATE_COORDS'] },
-    { studentId: 'D', status: 'P', distM: 120 },
-    { studentId: 'E', status: 'L', distM: 3, suspectReasons: ['FROZEN_GPS'] },
-    { studentId: 'U2', status: '-' }
-  ];
-  const out = Array.from(teaCtx.rankHeadcountSuspects(roster, s => s.status === 'P' || s.status === 'L').map(s => s.studentId));
-  assert.deepStrictEqual(out, ['C', 'E', 'B', 'D', 'A', 'U1', 'U2']);
-});
-check('ranking tolerates missing fields (old backend)', () => {
-  const roster = [{ studentId: 'A', status: 'P' }, { studentId: 'B', status: 'P' }];
-  const out = Array.from(teaCtx.rankHeadcountSuspects(roster, s => s.status === 'P').map(s => s.studentId));
-  assert.deepStrictEqual(out, ['A', 'B']);
-});
-check('ranking: suspectReasons given as string and mock reasons count', () => {
-  const roster = [{ studentId: 'A', status: 'P', distM: 50 }, { studentId: 'B', status: 'P', distM: 1, suspectReasons: 'MOCK_ACCURACY_PATTERN' }];
-  const out = Array.from(teaCtx.rankHeadcountSuspects(roster, () => true).map(s => s.studentId));
-  assert.deepStrictEqual(out, ['B', 'A']);
 });
 
 console.log('--- FROZEN_GPS / ROUND_ACCURACY (D11) ---');
@@ -187,8 +151,8 @@ check('inspectGpsForSpoofing: soft flag, never hardBlock, real device untouched'
     assert.strictEqual(ctx.getTodayDateKey(), local);
   });
   console.log('--- wiring (static) ---');
-  check('index.html has center modal, alert, headcount ids used by teacher.js', () => {
-    ['center-modal', 'center-map', 'inp-center-coords', 'btn-center-confirm', 'btn-center-mylocation', 'tea-anchor-alert', 'tea-headcount-box', 'inp-headcount', 'btn-open-center-modal']
+  check('index.html has center modal and alert ids used by teacher.js', () => {
+    ['center-modal', 'center-map', 'inp-center-coords', 'btn-center-confirm', 'btn-center-mylocation', 'tea-anchor-alert', 'btn-open-center-modal']
       .forEach(id => assert.ok(html.includes('id="' + id + '"'), id));
   });
   check('Leaflet pinned to 1.9.4 on cdnjs, OSM tiles with attribution', () => {
