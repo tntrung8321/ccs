@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.14.0)
+ * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.14.1)
  * ============================================================================
  */
 const DEFAULT_LECTURER_API = 'https://script.google.com/macros/s/AKfycbyzXVAiaDpcvV4e8upgie6-yM_p7GOgjF5RhP3wmii6Hnx4s5xQZaPweZiPtbBYpO8q/exec';
@@ -415,9 +415,11 @@ function resolveActiveClassBySchedule(availableClasses, now = new Date()) {
   const currentMins = now.getHours() * 60 + now.getMinutes();
   const todayDdMm = `${now.getDate()}/${now.getMonth() + 1}`;
 
-  // Priority 0: Any class with an actively open attendance session right now
-  const openClass = list.find(c => Boolean(c.sessionOpenNow));
-  if (openClass) {
+  // Priority 0: If exactly 1 class has an actively open attendance session right now, pick it immediately;
+  // if >=2 classes are open simultaneously, narrow schedule resolution (Calendar / Sheet / CLASS_SCHEDULE) to openClasses
+  const openClasses = list.filter(c => Boolean(c.sessionOpenNow));
+  if (openClasses.length === 1) {
+    const openClass = openClasses[0];
     return {
       matchedClassId: openClass.classId,
       matchedClass: openClass,
@@ -428,6 +430,7 @@ function resolveActiveClassBySchedule(availableClasses, now = new Date()) {
       isOffHours: false
     };
   }
+  const candidateList = openClasses.length >= 2 ? openClasses : list;
 
   // Priority 1: Live Google Calendar Events from Backend
   const calEvents = (window.liveServerSchedule && window.liveServerSchedule.calendarEvents) || [];
@@ -437,7 +440,7 @@ function resolveActiveClassBySchedule(availableClasses, now = new Date()) {
     const endMins = parseHhMmToMins(ev.endTime);
     if (startMins !== null && endMins !== null) {
       if (currentMins >= (startMins - SCHEDULE_EARLY_BUFFER_MINS) && currentMins <= endMins) {
-        const matched = list.find(
+        const matched = candidateList.find(
           c => doesClassMatchIdentifier(c, ev.classId) || doesClassMatchIdentifier(c, ev.title)
         );
         if (matched) {
@@ -457,8 +460,8 @@ function resolveActiveClassBySchedule(availableClasses, now = new Date()) {
 
   // Priority 2: Attendance Sheet Metadata / Class_Name Period & Date Detection (123, 456, 789, 10-12, 13-15)
   const sheetMatches = [];
-  for (let i = 0; i < list.length; i++) {
-    const cls = list[i];
+  for (let i = 0; i < candidateList.length; i++) {
+    const cls = candidateList[i];
     const meta =
       cls.scheduleInfo ||
       (window.liveServerSchedule.classSchedules && window.liveServerSchedule.classSchedules[cls.classId]) ||
@@ -560,7 +563,7 @@ function resolveActiveClassBySchedule(availableClasses, now = new Date()) {
     if (startMins !== null && endMins !== null) {
       if (currentMins >= (startMins - SCHEDULE_EARLY_BUFFER_MINS) && currentMins <= endMins) {
         const candidates = [entry.classId].concat(entry.aliases || []);
-        const matched = list.find(c => candidates.some(alias => doesClassMatchIdentifier(c, alias)));
+        const matched = candidateList.find(c => candidates.some(alias => doesClassMatchIdentifier(c, alias)));
         if (matched) {
           scheduleMatches.push({
             matchedClassId: matched.classId,
@@ -590,6 +593,18 @@ function resolveActiveClassBySchedule(availableClasses, now = new Date()) {
       matchedClass: best.matchedClass,
       source: best.source,
       label: best.label,
+      isOffHours: false
+    };
+  }
+
+  if (openClasses.length >= 2) {
+    return {
+      matchedClassId: '',
+      matchedClass: null,
+      source: 'MULTIPLE_OPEN',
+      label: currentLang === 'en'
+        ? `${openClasses.length} classes are currently open — Please select your class manually`
+        : `Đang có ${openClasses.length} lớp mở điểm danh — Vui lòng chọn lớp thủ công`,
       isOffHours: false
     };
   }

@@ -5,3 +5,8 @@ HANDOFF-CCS.md
 .claude/settings.local.json
 plan.md
 .claude/launch.json
+
+guides-v1.0.0/assets/user-raw/
+guides-v1.0.0/videos/
+guides-v1.0.0/check/
+plan-archive.md

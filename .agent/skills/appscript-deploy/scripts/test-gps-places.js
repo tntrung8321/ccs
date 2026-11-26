@@ -431,5 +431,70 @@ check('only STUDENT_APP rows make a verified place (manual, sheet import, other 
   eq(env.ctx.getVerifiedPlaces_(env.ss, 'C1', true).length, 1);
 });
 
+console.log('--- 13. Phase 2, two classes, next day ---');
+const closeNow = env => env.ctx.handleTeacherControlSession(env.ss, { classId: 'C1', subAction: 'CLOSE_NOW' });
+check('Phase 2 inherits the locked anchor of Phase 1; centre and places unchanged', () => {
+  const env = buildEnv(); seedHistory(env, C, 3);
+  const g = off(10, 5);
+  startGps(env, g);
+  for (let i = 1; i <= 3; i++) eq(checkIn(env, sid(i), at(g, i)).ok, true);
+  const p1 = sesId(env);
+  closeNow(env);
+  const r = env.ctx.handleTeacherControlSession(env.ss, { classId: 'C1', subAction: 'OPEN_ROUND_2', durationMinutes: 3 });
+  ok(r.ok !== false, 'round 2 opened: ' + (r && r.code));
+  const r2 = sesId(env);
+  ok(/_R2$/.test(r2) && r2 !== p1, 'R2 row appended');
+  const a = JSON.parse(env.store['SES_ANCHOR_' + r2]);
+  eq(a.mode, 'LOCKED'); eq(Math.round(a.lat * 1e5), Math.round(g.lat * 1e5));
+  eq(checkIn(env, sid(7), at(g, 7)).ok, true);
+  eq(checkIn(env, sid(8), at(HOME, 8)).code, 'ERR_LOCATION_OUT_OF_RANGE');
+  eq(centre(env).lat, g.lat);
+  eq(env.ctx.getVerifiedPlaces_(env.ss, 'C1', true).length, 1);
+});
+check('Phase 2 after an unlocked DUAL Phase 1 still accepts students at the centre', () => {
+  const env = buildEnv(); seedHistory(env, C, 3);
+  startGps(env, HOME);
+  closeNow(env);
+  const r = env.ctx.handleTeacherControlSession(env.ss, { classId: 'C1', subAction: 'OPEN_ROUND_2', durationMinutes: 3 });
+  ok(r.ok !== false, 'round 2 opened');
+  eq(checkIn(env, sid(1), at(C, 1)).ok, true);
+  eq(centre(env).lat, C.lat);
+});
+check('two classes: a DUAL session on C2 leaves C1 centre, anchor and places alone', () => {
+  const env = buildEnv(); seedHistory(env, C, 3);
+  env.classRows.push(['C2', 'Class 2', 'QR_C2_SECRET', CAMPUS2.lat, CAMPUS2.lng, 100, 3, 15, 'YES']);
+  const g = off(10, 5);
+  startGps(env, g);
+  const a1 = sesId(env), c1Before = JSON.stringify(centre(env));
+  const r = env.ctx.handleTeacherStartSession(env.ss, { classId: 'C2', requestId: 'TC2', usePhoneGps: true, lat: HOME.lat, lng: HOME.lng, gpsAccuracy: 20 });
+  ok(r.ok !== false, 'C2 opened: ' + (r && r.code));
+  const a2 = sesId(env);
+  ok(a1 !== a2, 'separate sessions');
+  eq(JSON.parse(env.store['SES_ANCHOR_' + a2]).mode, 'DUAL');
+  eq(JSON.parse(env.store['SES_ANCHOR_' + a1]).mode, 'LOCKED');
+  eq(JSON.stringify(centre(env)), c1Before);
+  eq(checkIn(env, sid(1), at(g, 1)).ok, true);
+  eq(env.classRows[1][3], CAMPUS2.lat);
+  eq(env.ctx.getVerifiedPlaces_(env.ss, 'C1', true).length, 1);
+  eq(env.ctx.getVerifiedPlaces_(env.ss, 'C2', true).length, 0);
+});
+check('next day: day-1 campus 2 saved, day-2 back at C -> locks at C, D/E back to C, both places kept', () => {
+  const env = buildEnv(); seedHistory(env, C, 3);
+  startGps(env, CAMPUS2);
+  for (let i = 1; i <= 3; i++) eq(checkIn(env, sid(i), at(CAMPUS2, i)).ok, true);
+  eq(Math.round(centre(env).lat * 1e5), Math.round(CAMPUS2.lat * 1e5));
+  closeNow(env);
+  const d1 = sesId(env);
+  env.sheets.Attendance_Log.rows.forEach(r => { if (r[2] === d1) r[2] = d1 + '_D1'; });
+  env.sheets.Sessions_Log.rows.forEach(r => { if (r[0] === d1) r[0] = d1 + '_D1'; });
+  env.sheets.Sessions_Log.rows.forEach(r => { if (!/HIST/.test(r[0])) for (let k = 3; k <= 6; k++) r[k] = new Date(Date.parse(r[k]) - 86400000).toISOString(); });
+  const g = off(10, 5);
+  const st = startGps(env, g);
+  eq(st.activeSession.anchorInfo.mode, 'LOCKED');
+  eq(Math.round(centre(env).lat * 1e5), Math.round(g.lat * 1e5));
+  eq(checkIn(env, sid(9), at(g, 9)).ok, true);
+  eq(env.ctx.getVerifiedPlaces_(env.ss, 'C1', true).length, 2);
+});
+
 console.log('\n' + (failures ? 'GPS PLACES FAILURES: ' + failures : 'ALL GPS PLACES TESTS PASSED! (' + assertions + ' assertions)'));
 process.exit(failures ? 1 : 0);

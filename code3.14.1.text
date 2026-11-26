@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.14.0)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.14.1)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.14.0';
+const SYSTEM_VERSION = '3.14.1';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -748,6 +748,7 @@ function handlePing(ss, body) {
   const scheduleMetaMap = getStoredClassSchedulesMap();
   const studentId = body && body.studentId ? normalizeId(body.studentId) : '';
   const authed = Boolean(studentId && isStudentCredentialVerified_(ss, studentId, body.credential));
+  const enrolledClassIds = [];
   const publicClasses = Object.values(classes).map(c => {
     const ses = allLatestSes[c.classId];
     const isOpen = Boolean(ses && ses.isOpen);
@@ -763,6 +764,7 @@ function handlePing(ss, body) {
       scheduleInfo: scheduleMetaMap[c.classId] || parseClassScheduleInfoBackend(c.className)
     };
     if (authed && getClassRosterMap(ss, c.classId, false)[studentId]) {
+      enrolledClassIds.push(c.classId);
       pub.activeGroupSplit = getActiveGroupSplitForClass_(c.classId) || null;
     }
     return pub;
@@ -785,8 +787,9 @@ function handlePing(ss, body) {
     todayKey: Utilities.formatDate(new Date(nowPingMs), TIMEZONE, 'yyyy-MM-dd')
   };
   if (authed) {
+    resp.enrolledClassIds = enrolledClassIds;
     const rulesMap = getClassRulesMap_();
-    const statsOut = getStudentAttendanceStatsMap(ss, studentId, Object.keys(classes), false);
+    const statsOut = getStudentAttendanceStatsMap(ss, studentId, enrolledClassIds, false);
     Object.keys(statsOut).forEach(cid => {
       statsOut[cid] = Object.assign({}, statsOut[cid], { rules: normalizeAttendanceRules_(rulesMap[cid]) });
     });
@@ -1145,6 +1148,8 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     return jsonResponse({
       ok: false,
       code: 'ERR_PIN_REQUIRED',
+      classId: classId,
+      className: classConfig.className,
       round: isRound2Session_(activeSession.sessionId, activeSession.sessionLabel) ? 2 : 1,
       sessionId: activeSession.sessionId,
       qrMode: 'PIN_10S'
@@ -1284,7 +1289,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
       return jsonResponse({ ok: false, code: credCheck.code, params: { id: studentId } });
     }
     clearDevicePending_(cache, studentId);
-    try { cache.put('DEV_OK_' + studentId, classId + '|' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd'), 43200); } catch (e) {}
+    try { cache.put('DEV_OK_' + studentId + '_' + classId, Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd'), 43200); } catch (e) {}
 
     // Suspect evaluation runs before the anchor logic: suspects must never become anchor samples
     const nowMs = Date.now();
@@ -3321,7 +3326,7 @@ function clearDevicePending_(cache, studentId) {
 
 function usedTodayInClass_(cache, studentId, classId) {
   try {
-    return cache.get('DEV_OK_' + studentId) === classId + '|' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+    return cache.get('DEV_OK_' + studentId + '_' + classId) === Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
   } catch (e) { return false; }
 }
 

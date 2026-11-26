@@ -2,6 +2,22 @@
 
 ## ENGLISH VERSION
 
+### Version `v3.14.1` — *Dynamic Multi-Class Student Sync, Simultaneous Open-Session Resolution & 6 Edge Fixes*
+* **Feature: Dynamic student class list via `PING`**: authenticated `handlePing` now collects `enrolledClassIds` inside its existing roster check (zero extra Sheet reads), scopes `studentStats` to `enrolledClassIds`, and hides `enrolledClassIds` when unauthenticated. On the frontend, `syncStudentLiveScheduleFromServer()` awaits `ensureDeviceVaultReady()`, dynamically rebuilds `activeProfile.enrolledClasses` (adding newly enrolled classes, removing dropped classes, updating metadata/stats), syncs all 3 storage layers (`localStorage`, Cookie `cc_stu_min_profile`, IndexedDB `CCS_Security_Vault_v1`), and refreshes the selector.
+* **Feature: Simultaneous open-session schedule resolution**: `resolveActiveClassBySchedule()` returns `OPEN_SESSION` immediately when 1 class is open; when `>= 2` classes are open simultaneously, it narrows Google Calendar / Sheet Period / `CLASS_SCHEDULE` matching to those open classes and returns `MULTIPLE_OPEN` (`isOffHours: false`, empty `matchedClassId`) instead of silently picking the first open class.
+* **Fix: Shared class resolution & `ERR_PIN_REQUIRED` class context**: `handleStudentCheckIn()` includes `classId` and `className` in `ERR_PIN_REQUIRED` after smart-fallback; frontend shares `resolveEffectiveStudentClassId_` between 1-tap GPS and `executeStudentCheckIn()` and uses `ensureClassInStudentProfile_` for `receipt.classId` (including `CHECK_RECEIPT`) and `ERR_PIN_REQUIRED`.
+* **Edge Fixes (6 patches)**:
+  1. Per-class device-used key `'DEV_OK_' + studentId + '_' + classId` in `handleStudentCheckIn` and `usedTodayInClass_` so same-day check-in in one class never blocks another class with `OLD_DEVICE_USED`.
+  2. Removed `openSesClass` fallback on `MULTIPLE_OPEN` in `js/student.js` and updated `#stu-schedule-hint` to show a multiple-open-classes prompt instead of "Outside scheduled hours" (keeping `js/teacher.js` fallback intact).
+  3. Added `lastAutoFocusedOpenSessionId` + `studentHasManuallySelectedClass` so a newly opened single session auto-focuses once while preserving manual class selection across 5-second `PING` ticks.
+  4. `ensureClassInStudentProfile_` and `handleOneTapGpsCheckIn()` populate `{ sessionOpenNow: true, activeRound, activeSessionId, activeQrMode }` and render `<option>` via `onStudentInstChange(true)` before setting `selClassEl.value`, preventing 5-second `PING` from closing `#stu-p2-pin-box` when tapped before the first `PING`.
+  5. Re-read fresh `getStudentProfiles()[activeInst]` after `await callBackend` in `syncStudentLiveScheduleFromServer()` before merging `enrolledClassIds` and saving.
+  6. Synchronized version `3.14.1` across `code3.14.1.text`, `sync.txt`, `index.html`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, and `changelog.md`.
+* **Tests**: added `test-multi-class-student.js` (7 core scenarios + 6 edge cases) in `run-all-tests.js`.
+* **Version Bump (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.14.1.text`)**:
+  * Version set to `3.14.1` (cache busters `?v=3.14.1`). Backend file renamed from `code3.14.0.text`.
+  * Backend change needs an Apps Script deploy (`New version`) to take effect.
+
 ### Version `v3.14.0` — *Device Unlock Binds the Right Phone, Students Get Back In Automatically & Headcount Box Removed*
 * **Feature: Unlock binds the waiting device**: when a student's check-in is refused with `[DEVICE MISMATCH]` (after passing PIN/QR and GPS), the server remembers that device for 30 minutes (cache only, no new Sheet columns). The lecturer's `Unlock` button for that student turns blue (same as the sign-in button); pressing it binds exactly that device instead of "whichever device checks in first".
 * **Feature: Automatic check-in after unlock**: the waiting student's screen shows "Waiting for the lecturer to unlock…". The existing 5-second PING notices the unlock and submits one check-in with a fresh GPS fix (no new requests). Students who lost all local data re-register and queue the same way while a session is open.
@@ -584,6 +600,22 @@
 
 ## PHIÊN BẢN TIẾNG VIỆT
 
+### Version `v3.14.1` — *Đồng Bộ Đa Lớp Động Cho Sinh Viên, Xử Lý Nhiều Lớp Mở Cùng Lúc & 6 Bản Vá Biên*
+* **Tính năng: Đồng bộ danh sách lớp động qua `PING`**: `handlePing` khi đã xác thực (`studentAuth === true`) gom `enrolledClassIds` ngay trong nhánh kiểm tra danh sách lớp sẵn có (0 lượt đọc Sheet thừa), giới hạn `studentStats` theo `enrolledClassIds`, và ẩn hoàn toàn `enrolledClassIds` khi chưa xác thực. Phía frontend, `syncStudentLiveScheduleFromServer()` `await ensureDeviceVaultReady()`, dựng lại `activeProfile.enrolledClasses` (thêm lớp mới, gỡ lớp đã rút, cập nhật metadata/điểm), đồng bộ cả 3 tầng lưu trữ (`localStorage`, Cookie `cc_stu_min_profile`, IndexedDB `CCS_Security_Vault_v1`) và làm mới ô chọn lớp.
+* **Tính năng: Phân giải lịch khi nhiều lớp mở cùng lúc**: `resolveActiveClassBySchedule()` trả `OPEN_SESSION` ngay khi có 1 lớp đang mở; khi có `>= 2` lớp mở đồng thời, thu hẹp đối chiếu Google Calendar / Thứ-Tiết Sheet / `CLASS_SCHEDULE` vào nhóm `openClasses` và trả `MULTIPLE_OPEN` (`isOffHours: false`, `matchedClassId` rỗng) thay vì tự chọn nhầm lớp đầu tiên.
+* **Sửa lỗi: Chọn lớp dùng chung & ngữ cảnh lớp trong `ERR_PIN_REQUIRED`**: `handleStudentCheckIn()` trả kèm `classId` và `className` trong `ERR_PIN_REQUIRED` sau bước smart-fallback; frontend dùng chung `resolveEffectiveStudentClassId_` cho cả điểm danh GPS 1 chạm và `executeStudentCheckIn()`, đồng thời gọi `ensureClassInStudentProfile_` khi nhận `receipt.classId` (kể cả `CHECK_RECEIPT`) hoặc `ERR_PIN_REQUIRED`.
+* **6 bản vá biên**:
+  1. Tách khóa `'DEV_OK_' + studentId + '_' + classId` trong `handleStudentCheckIn` và `usedTodayInClass_` để điểm danh trong ngày ở lớp này không gây khóa nhầm `OLD_DEVICE_USED` ở lớp khác.
+  2. Bỏ fallback `openSesClass` khi `MULTIPLE_OPEN` trong `js/student.js` và cập nhật `#stu-schedule-hint` thông báo có nhiều lớp đang mở điểm danh thay vì báo nhầm "Ngoài giờ lịch học" (giữ nguyên fallback của `js/teacher.js`).
+  3. Bổ sung `lastAutoFocusedOpenSessionId` + `studentHasManuallySelectedClass` để tự nhảy 1 lần khi có phiên đơn mới mở, nhưng vẫn giữ lựa chọn tay của sinh viên qua các nhịp `PING` 5 giây tiếp theo.
+  4. `ensureClassInStudentProfile_` và `handleOneTapGpsCheckIn()` nạp đủ `{ sessionOpenNow: true, activeRound, activeSessionId, activeQrMode }` và render `<option>` qua `onStudentInstChange(true)` trước khi gán `selClassEl.value`, tránh `PING` 5 giây đóng mất khung `#stu-p2-pin-box` khi bấm trước `PING` đầu tiên.
+  5. Đọc tươi lại `getStudentProfiles()[activeInst]` sau `await callBackend` trong `syncStudentLiveScheduleFromServer()` trước khi merge `enrolledClassIds` và lưu.
+  6. Đồng bộ phiên bản `3.14.1` trên `code3.14.1.text`, `sync.txt`, `index.html`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` và `changelog.md`.
+* **Kiểm thử**: bổ sung `test-multi-class-student.js` (7 kịch bản chính + 6 ca biên) vào `run-all-tests.js`.
+* **Nâng Phiên Bản (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.14.1.text`)**:
+  * Phiên bản đặt thành `3.14.1` (cache buster `?v=3.14.1`). File backend đổi tên từ `code3.14.0.text`.
+  * Thay đổi backend cần deploy Apps Script (`New version`) mới có hiệu lực.
+
 ### Version `v3.14.0` — *Mở Khóa Gắn Đúng Máy, Sinh Viên Tự Vào Lại & Bỏ Ô Đếm Đầu Người*
 * **Tính năng: Mở khóa gắn đúng máy đang chờ**: khi sinh viên bị báo `[SAI THIẾT BỊ]` lúc điểm danh (đã qua PIN/QR và GPS), máy chủ nhớ máy đó trong 30 phút (chỉ bộ nhớ đệm, không thêm cột Sheet). Nút `Mở khóa` của sinh viên đó chuyển xanh dương (giống nút Đăng nhập); bấm là gắn đúng máy đó, không còn cảnh "máy nào điểm danh trước thì được gắn".
 * **Tính năng: Tự điểm danh sau khi mở khóa**: màn hình sinh viên hiện "Chờ giảng viên mở khóa…". PING 5 giây sẵn có phát hiện đã mở khóa và tự gửi 1 lần điểm danh với GPS mới (không thêm request). Sinh viên mất hết dữ liệu trên máy đăng ký lại và vào hàng chờ theo cùng cách khi đang có phiên.
@@ -1147,16 +1179,16 @@
 ### Version `v2.1.0` — *Phiên Bản Nền Tảng Gốc (`ClassCheck QR`)*
 * **Nền tảng Điểm danh QR & Khóa thiết bị**: Điểm danh bằng QR tĩnh/xoay vòng 15 giây kết hợp kiểm tra bán kính GPS, khóa cứng `1 Trình duyệt = 1 MSSV` bằng mã băm SHA-256 (`Device_Registry`) và bảng điều khiển tự động `Setup_&_Dashboard`.
 
-## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.14.0`)
+## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.14.1`)
 
-| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.14.0` |
+| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.14.1` |
 | :--- | :--- | :--- |
-| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular 5-File (`index.html`, `css/styles.css`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.12.0`) on `tntrung8321.github.io/ccs/` (Zero `html5-qrcode` bloat)** |
+| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular 5-File (`index.html`, `css/styles.css`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.14.1`) on `tntrung8321.github.io/ccs/` (Zero `html5-qrcode` bloat)** |
 | **UI & Iconography / Giao diện** | Decorative emojis / Giao diện dùng emoji | **Desktop 2-Column Split-View (`>= 960px`), 100% Centered Floating Confirmation Popups (`#confirm-modal`), Clean Non-AI Utilitarian Buttons, 5-Second Undo Bar (Immediate on Manual Marks), 6-Second Auto-Dismiss Success Notices, `role="dialog"` Focus-Managed Modals, Official Attendance Score & `CẤM THI`** |
 | **Daily Check-In / Điểm danh** | Camera QR Scan / Quét QR bắt buộc | **Round 1 (`1-Tap GPS`) + Round 2 Spot-Check (`1-Tap GPS` or `10s Rotating PIN` with `+600ms` Lead, `PIN_GRACE_MS = 2500`, `reqArrivalMs` & Instant `0ms` 1-Tap Switch) + `L -> P` Upgrade** |
 | **Room Center / Tâm phòng học** | Static coordinates / Tọa độ phòng cố định | **Map / GPS / Coordinate Centre Picker (first-time setup) + Verified Places learned from history (up to 5, from real student check-ins) + DUAL anchor for unfamiliar GPS (locks on the side with 3 students, other side reverted) + Fallback Cluster Anchor (`STUDENT_AVG_3`: at least 3 students within `QR_FALLBACK_MAX_M` = 200 m)** |
 | **Class Places / Địa điểm lớp** | No place history / Không có lịch sử địa điểm | **Self-learned verified places (up to 5 per class, from ≥3 real students) + DUAL mode for new places (`NEW_PLACE_PENDING` / `DUAL_PENDING`, x/3) + Self-healing stale centre + Manual centre set (first save immediate, later session-only)** |
-| **Class Selection / Chọn lớp học** | Manual selection / Chọn lớp thủ công | **Real-Time Auto-Select (`Class_Name` Multi-Day `(10-12 T2&6)` + Backend Open-Session Auto-Fallback)** |
+| **Class Selection / Chọn lớp học** | Manual selection / Chọn lớp thủ công | **Real-Time Auto-Select (`Class_Name` Multi-Day `(10-12 T2&6)`, Schedule-Narrowed Multi-Open Resolution & Dynamic `PING` Multi-Class Sync + Backend Open-Session Auto-Fallback)** |
 | **API Endpoint / Kết nối Máy chủ** | Manual URL setup / Dán link thủ công | **Default `INST_KfweyxZcv4` Endpoint + In-Place Automated `clasp` Deployment (`appscript-deploy`)** |
 | **Lecturer Control / Mở phiên GV** | Direct 1-tap open / Mở phiên 1 chạm | **Authoritative In-Lock Session Re-Check (no stale-cache check-ins) + Centered Floating Confirmations (`0ms` Busy Lock) + `TEMP_PC_CODE` Preserved on `CLOSE_NOW` + Unified `+2 Phút` (`EXTEND_2M`) + `manualMarkSeqByStudent` Anti-Overwrite** |
 | **Concurrency / Chịu tải** | Direct Sheet reads / Đọc trực tiếp từng tab | **Zero-RPC Pre-Lock Cache + `LockService` Guards on All Write/Rebuild Handlers (45 Concurrent Students in `< 1.6s`, Zero Double-Click Overwrites)** |
@@ -1164,4 +1196,4 @@
 | **Roster & Backup / Sổ sách** | Manual copy-paste / Nhập xuất thủ công | **1-Col (`P1` only) or 3-Col (`P1 / P2 / Chốt`) Sheet Breakdown + Guaranteed `.XLSX` Past-History Sync + Two-Way Sync Within ~5 Min (`_Sync_Base`, Cell-Level Push, Sheet Wins Conflicts) + Locked `TEACHER_MANUAL` Make-Up/Late Overrides + Full-Backup Semester Reset (`Start New Semester`, nothing deleted if backup fails)** |
 | **Weekly Report / Báo cáo tuần** | None / Không có | **Optional email attendance report (`6. Weekly Report`, off by default, owner-only settings) with class-rule warnings (exam ban, near limit, attention)** |
 | **Attendance Rules / Quy chế chuyên cần** | Fixed IUH formula / Công thức IUH cố định | **Per-class rules (`CLASS_RULES_V1`) with presets, detailed editor, preview before save, JSON import/export (`presets.json`), `OFF` mode without exam ban; strict validation (`ERR_INVALID_RULES`); Sync reads marks by configured custom symbols/colors incl. Present colour (v3.9.2)** |
-| **Client Cache / Bộ nhớ đệm Web** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.14.0`) + Throttled iOS `pageshow`/`focus` Wake-Up Sync + `16px` Anti-Zoom Mobile Inputs** |
+| **Client Cache / Bộ nhớ đệm Web** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.14.1`) + Throttled iOS `pageshow`/`focus` Wake-Up Sync + `16px` Anti-Zoom Mobile Inputs** |

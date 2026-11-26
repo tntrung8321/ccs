@@ -27,10 +27,16 @@ Opus lập kế hoạch và duyệt kết quả. Sonnet, Haiku và Codex thực 
 1. Kế hoạch nằm ở `plan.md` (gốc repo, git bỏ qua nên nhớ sao lưu). Mỗi bước ghi: file liên quan, hành vi mong muốn, tiêu chí xong, và người làm (Sonnet / Haiku / Codex).
 2. Chọn người làm:
    - Sonnet: bước cần hiểu ngữ cảnh, sửa nhiều file liên quan, logic nghiệp vụ.
-   - Haiku: bước cơ học, phạm vi nhỏ (chuỗi UI, đổi tên, format, changelog).
+   - Haiku: bước cơ học, không cần phán đoán, chạm từ 3 file hoặc đọc/in nhiều (chuỗi UI, đổi tên, format, changelog).
    - Codex (miễn phí nhưng hạn mức thấp, chỉ dùng khi cần): review độc lập logic rủi ro trước khi deploy. Trên Windows agent `codex:codex-rescue` không chạy được, gọi trực tiếp `codex-companion.mjs` (cách chạy ở memory `codex-usage-on-windows`).
 3. Các bước độc lập thì chạy song song. Bước phụ thuộc nhau thì chạy tuần tự.
 4. Opus đọc lại diff và chạy test trước khi nhận kết quả. Không ai tự commit.
+
+### Quy tắc giao haiku-worker
+- Giao khi cả hai: (1) cơ học, không cần phán đoán (đổi chuỗi/tên, format, xóa hoặc thay hàng loạt, changelog); (2) chạm từ 3 file trở lên hoặc phải đọc/in hơn khoảng 150 dòng.
+- Tự làm, không giao: việc 1-2 file nhỏ, hoặc có quyết định thiết kế, logic nghiệp vụ, ghi dữ liệu thật (Sheets), bảo mật, yêu cầu mơ hồ.
+- Khi giao: ghi rõ file, thay đổi chính xác, tiêu chí xong; dặn trả lời tối đa 5 dòng, không dán lại code.
+- Nhận kết quả: xem `git diff --stat` rồi đọc diff phần đã đổi, không đọc lại cả file; có đụng logic thì chạy test. Haiku sai thì model chính tự sửa, không giao lại.
 
 ### Quy tắc giao Codex
 - Chạy test cục bộ trước. Chỉ giao review phần file đã đổi, không audit cả repo.
