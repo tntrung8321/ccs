@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.14.1)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.14.2)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.14.1';
+const SYSTEM_VERSION = '3.14.2';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -327,8 +327,8 @@ function showAddClassWizard() {
     ui.ButtonSet.OK_CANCEL
   );
   if (resId.getSelectedButton() !== ui.Button.OK) return;
-  const classId = resId.getResponseText().trim().replace(/[^a-zA-Z0-9_-]/g, '_');
-  if (!classId || SYSTEM_TABS.includes(classId)) {
+  const classId = resId.getResponseText().trim().replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^[-+]+/, '');
+  if (!classId || SYSTEM_TABS.includes(classId) || classId === '_Sync_Base') {
     ui.alert('Invalid or reserved Class_ID.');
     return;
   }
@@ -339,7 +339,7 @@ function showAddClassWizard() {
     ui.ButtonSet.OK_CANCEL
   );
   if (resName.getSelectedButton() !== ui.Button.OK) return;
-  const className = resName.getResponseText().trim() || classId;
+  const className = sanitizeSheetCell_(resName.getResponseText().trim() || classId);
 
   const classesSheet = ss.getSheetByName(TAB_CLASSES);
   const newSecret = 'QR_' + classId.toUpperCase() + '_' + generateRandomToken(6).toUpperCase();
@@ -475,14 +475,14 @@ function startNewSemesterWizard() {
     });
   }
 
-  [TAB_CLASSES, TAB_DEVICES, TAB_SESSIONS, TAB_ATTEND].forEach(tabName => {
+  [TAB_CLASSES, TAB_DEVICES, TAB_SESSIONS, TAB_ATTEND, TAB_PIN_LOG].forEach(tabName => {
     const sh = ss.getSheetByName(tabName);
     if (sh && sh.getLastRow() > 1) {
       sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
     }
   });
   const failedTabs = [];
-  classIdsBefore.concat(['_Sync_Base']).forEach(tabName => {
+  classIdsBefore.concat(['_Sync_Base', '_Undo_Backup_Cache']).forEach(tabName => {
     try {
       const sh = ss.getSheetByName(tabName);
       if (sh && ss.getSheets().length > 1) ss.deleteSheet(sh);
@@ -497,9 +497,19 @@ function startNewSemesterWizard() {
   });
 
   const resetCache = CacheService.getScriptCache();
-  const devCacheKeys = devIds.map(id => 'DEV_HASH_' + id);
-  for (let i = 0; i < devCacheKeys.length; i += 100) {
-    try { resetCache.removeAll(devCacheKeys.slice(i, i + 100)); } catch (e) {}
+  const extraCacheKeys = [];
+  devIds.forEach(id => {
+    extraCacheKeys.push('DEV_HASH_' + id, 'DEV_PEND_' + id, 'DEV_SEEN_' + id, 'DEV_REBOUND_' + id);
+    classIdsBefore.forEach(cid => extraCacheKeys.push('DEV_OK_' + id + '_' + cid));
+  });
+  sesIds.forEach(sid => {
+    extraCacheKeys.push('SES_ANCHOR_' + sid, 'SES_REJ_' + sid, 'SES_COORDS_' + sid, 'RECENT_CHK_' + sid);
+  });
+  classIdsBefore.forEach(cid => {
+    extraCacheKeys.push('PLACES_' + cid, 'GROUP_SPLIT_' + cid);
+  });
+  for (let i = 0; i < extraCacheKeys.length; i += 100) {
+    try { resetCache.removeAll(extraCacheKeys.slice(i, i + 100)); } catch (e) {}
   }
   invalidateSessionAttendanceMaps_(sesIds);
   classIdsBefore.forEach(cid => invalidateClassCache(cid));
@@ -684,7 +694,9 @@ function getTodayClassSessionsBundle_(ss, classId, todayDayKey) {
   };
   if (!sheet || !classId || sheet.getLastRow() < 2) return result;
   const nowMs = Date.now();
-  const dayKey = todayDayKey || Utilities.formatDate(new Date(nowMs), TIMEZONE, 'yyyy-MM-dd');
+  const actualTodayKey = Utilities.formatDate(new Date(nowMs), TIMEZONE, 'yyyy-MM-dd');
+  const dayKey = todayDayKey || actualTodayKey;
+  const isQueryingToday = dayKey === actualTodayKey;
   const lastRow = sheet.getLastRow();
   const data = sheet.getRange(2, 1, lastRow - 1, 11).getValues();
   for (let i = 0; i < data.length; i++) {
@@ -694,11 +706,17 @@ function getTodayClassSessionsBundle_(ss, classId, todayDayKey) {
     const sesDayKey = openedAtMs > 0
       ? Utilities.formatDate(new Date(openedAtMs), TIMEZONE, 'yyyy-MM-dd')
       : '';
-    if (sesDayKey !== dayKey) continue;
     const presentUntilMs = parseSheetTimeMs(data[i][4]);
     const closesAtMs = parseSheetTimeMs(data[i][5]);
     const closedManual = String(data[i][6] || '').trim();
-    const isOpen = !closedManual && nowMs <= closesAtMs;
+    const manualCloseMs = parseSheetTimeMs(data[i][6]);
+    const isOpen = !closedManual && closesAtMs > 0 && nowMs <= closesAtMs;
+    const closeDayKey = closesAtMs > 0 ? Utilities.formatDate(new Date(closesAtMs), TIMEZONE, 'yyyy-MM-dd') : '';
+    const manualDayKey = manualCloseMs > 0 ? Utilities.formatDate(new Date(manualCloseMs), TIMEZONE, 'yyyy-MM-dd') : '';
+    const isOvernightForDay = (isQueryingToday && isOpen) ||
+      (manualCloseMs > 0 && manualDayKey === dayKey && openedAtMs > 0 && (manualCloseMs - openedAtMs) <= 18 * 3600 * 1000) ||
+      (!closedManual && closesAtMs > 0 && closeDayKey === dayKey && openedAtMs > 0 && (closesAtMs - openedAtMs) <= 12 * 3600 * 1000);
+    if (sesDayKey !== dayKey && !isOvernightForDay) continue;
     const sid = String(data[i][0] || '').trim();
     const lbl = String(data[i][2] || '').trim();
     const isR2 = isRound2Session_(sid, lbl);
@@ -995,7 +1013,7 @@ function handleStudentOnboard(ss, body) {
       });
     }
 
-    devSheet.appendRow([studentId, canonicalName, credHash, nowIso, 'ACTIVE', 0, '']);
+    devSheet.appendRow([studentId, sanitizeSheetCell_(canonicalName), credHash, nowIso, 'ACTIVE', 0, '']);
     cache.put('DEV_HASH_' + studentId, credHash, 21600);
 
     return jsonResponse({
@@ -1017,10 +1035,11 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
   const clientCred = String(body.credential || '').trim();
   const deviceFp   = String(body.deviceFp || '').trim();
   const qrPayload  = String(body.qrPayload || 'BUTTON_GPS_CHECKIN').trim();
-  const requestId  = String(body.requestId || '').trim() || ('REQ_' + generateRandomToken(12));
+  const rawReqId   = String(body.requestId || '').trim();
+  const requestId  = rawReqId ? sanitizeSheetCell_(rawReqId) : ('REQ_' + generateRandomToken(12));
   const lat        = Number(body.lat);
   const lng        = Number(body.lng);
-  const accuracy   = Number(body.accuracy || 999);
+  const accuracy   = body.accuracy === undefined ? 999 : (body.accuracy === null || String(body.accuracy).trim() === '' ? 0 : Number(body.accuracy));
   const clientMeta = body.clientMeta || {};
 
   if (!studentId || !clientCred || !qrPayload) {
@@ -1182,6 +1201,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
   // 4. Verify Geolocation Proximity (Accuracy-Aware Haversine + Lecturer GPS / 3-Student Average Anchor)
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(accuracy) ||
       Math.abs(lat) > 90 || Math.abs(lng) > 180 || lat === 0 || lng === 0 || accuracy <= 0) {
+    try { cache.remove(spamKey); } catch (e) {}
     return jsonResponse({ ok: false, code: 'ERR_GPS_UNAVAILABLE' });
   }
 
@@ -1280,7 +1300,8 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
           lat: lat, lng: lng, firstMs: arrivalMs, uaLabel: uaLabel_(body.ua || clientMeta.ua),
           fpName: findSameFpStudent_(cache, activeSession.sessionId, studentId, deviceFp, lat, lng, Date.now())
         });
-        afterLock = () => { plan.commit(); logDeviceMismatch_(ss, cache, studentId, classId, plan); };
+        plan.commit();
+        afterLock = () => { logDeviceMismatch_(ss, cache, studentId, classId, plan); };
         return jsonResponse({
           ok: false, code: 'ERR_CREDENTIAL_MISMATCH', params: { id: studentId },
           sessionId: activeSession.sessionId, pending: plan.bindable ? true : undefined
@@ -1503,7 +1524,8 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
       }
     }
 
-    const existingRecord = findExistingAttendance(ss, activeSession.sessionId, studentId, requestId);
+    const existingRecord = findExistingAttendance(ss, activeSession.sessionId, studentId, requestId, true);
+    let upgradeRowIdx = 0;
     if (existingRecord) {
       if (existingRecord.status === '-' && existingRecord.source === 'TEACHER_MANUAL') {
         cache.put(sesStuKey, JSON.stringify(existingRecord), 1800);
@@ -1526,6 +1548,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
             receipt: existingRecord
           });
         }
+        upgradeRowIdx = Number(existingRecord.rowIndex || 0);
       }
     }
 
@@ -1557,21 +1580,53 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
 
     const status = isRound2CheckIn ? 'P' : (recMs <= activeSession.presentUntilMs ? 'P' : 'L');
     const timeStr = Utilities.formatDate(new Date(recMs), TIMEZONE, 'HH:mm:ss');
-    const attendanceId = 'ATT_' + generateRandomToken(10);
+    let attendanceId = (existingRecord && existingRecord.attendanceId) ? existingRecord.attendanceId : ('ATT_' + generateRandomToken(10));
 
     const attSheet = ss.getSheetByName(TAB_ATTEND);
-    attSheet.appendRow([
-      attendanceId,
-      requestId,
-      activeSession.sessionId,
-      classId,
-      studentId,
-      status,
-      formatIso(recMs),
-      rawDist,
-      Math.round(accuracy),
-      sourceLabel
-    ]);
+    const safeReqId = sanitizeSheetCell_(requestId);
+    const safeSource = sanitizeSheetCell_(sourceLabel);
+    let writtenRowIdx = 0;
+    if (existingRecord) {
+      const lastAttRow = attSheet.getLastRow();
+      if (upgradeRowIdx >= 2 && upgradeRowIdx <= lastAttRow) {
+        const chk = attSheet.getRange(upgradeRowIdx, 1, 1, 5).getValues()[0];
+        if (String(chk[2] || '').trim() !== activeSession.sessionId || normalizeId(chk[4]) !== studentId) {
+          upgradeRowIdx = 0;
+        }
+      } else {
+        upgradeRowIdx = 0;
+      }
+      if (!upgradeRowIdx && lastAttRow >= 2) {
+        const scanVals = attSheet.getRange(2, 1, lastAttRow - 1, 5).getValues();
+        for (let si = scanVals.length - 1; si >= 0; si--) {
+          if (String(scanVals[si][2] || '').trim() === activeSession.sessionId && normalizeId(scanVals[si][4]) === studentId) {
+            upgradeRowIdx = si + 2;
+            if (scanVals[si][0]) attendanceId = String(scanVals[si][0]);
+            break;
+          }
+        }
+      }
+      if (upgradeRowIdx >= 2) {
+        attSheet.getRange(upgradeRowIdx, 2, 1, 1).setValue(safeReqId);
+        attSheet.getRange(upgradeRowIdx, 6, 1, 5).setValues([[status, formatIso(recMs), rawDist, Math.round(accuracy), safeSource]]);
+        writtenRowIdx = upgradeRowIdx;
+      }
+    }
+    if (!writtenRowIdx) {
+      attSheet.appendRow([
+        attendanceId,
+        safeReqId,
+        sanitizeSheetCell_(activeSession.sessionId),
+        sanitizeSheetCell_(classId),
+        sanitizeSheetCell_(studentId),
+        status,
+        formatIso(recMs),
+        rawDist,
+        Math.round(accuracy),
+        safeSource
+      ]);
+      writtenRowIdx = attSheet.getLastRow();
+    }
 
     try {
       if (!coordsRegistry[coordsToken]) coordsRegistry[coordsToken] = { studentId: studentId };
@@ -1612,7 +1667,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     } catch (e) {}
 
     updateSessionAttendanceMapCache_(activeSession.sessionId, studentId, {
-      rowIndex: 0,
+      rowIndex: writtenRowIdx,
       attendanceId: attendanceId,
       requestId: requestId,
       sessionId: activeSession.sessionId,
@@ -1625,7 +1680,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
       source: sourceLabel
     });
 
-    const updatedStats = updateStudentClassAttendanceStatsCacheInPlace_(classId, activeSession, studentId, status, isRound2CheckIn);
+    const updatedStats = updateStudentClassAttendanceStatsCacheInPlace_(classId, activeSession, studentId, status, isRound2CheckIn, ss);
 
     const receipt = {
       attendanceId: attendanceId,
@@ -1693,23 +1748,42 @@ function handleCheckReceipt(ss, body) {
     return jsonResponse({ ok: false, code: 'ERR_NOT_FOUND' });
   }
   const data = attSheet.getRange(2, 1, attSheet.getLastRow() - 1, 10).getValues();
+  const safeReq = sanitizeSheetCell_(requestId);
   for (let i = data.length - 1; i >= 0; i--) {
-    if (String(data[i][1]) === requestId && normalizeId(data[i][4]) === studentId) {
+    const rowReq = String(data[i][1] || '');
+    if ((rowReq === requestId || rowReq === safeReq) && normalizeId(data[i][4]) === studentId) {
+      const recSesId = String(data[i][2] || '').trim();
+      const recClassId = String(data[i][3] || '').trim();
+      const recStuId = normalizeId(data[i][4]);
       if (String(data[i][9] || '') === 'ANCHOR_REVERTED') {
-        return jsonResponse({ ok: false, code: 'ANCHOR_OUTLIER_REVERTED', receipt: { sessionId: data[i][2], classId: data[i][3], studentId: data[i][4], status: '-' } });
+        return jsonResponse({ ok: false, code: 'ANCHOR_OUTLIER_REVERTED', receipt: { sessionId: recSesId, classId: recClassId, studentId: recStuId, status: '-' } });
       }
+      let recFullName = '';
+      let recStats;
+      try {
+        const rMap = recClassId ? getClassRosterMap(ss, recClassId, false) : null;
+        if (rMap && rMap[recStuId]) recFullName = rMap[recStuId].fullName || '';
+      } catch (e) {}
+      try {
+        if (recClassId) recStats = getStudentClassAttendanceStats(ss, recClassId, recStuId, false);
+      } catch (e) {}
       return jsonResponse({
         ok: true,
         code: 'RECEIPT_FOUND',
         receipt: {
           attendanceId: data[i][0],
           requestId: data[i][1],
-          sessionId: data[i][2],
-          classId: data[i][3],
-          studentId: data[i][4],
+          sessionId: recSesId,
+          round: isRound2Session_(recSesId, '') ? 2 : 1,
+          classId: recClassId,
+          studentId: recStuId,
+          fullName: recFullName,
           status: data[i][5],
-          time: String(data[i][6]).slice(11, 19),
-          distanceMeters: data[i][7]
+          time: formatAttendanceTimeStr_(data[i][6]),
+          distanceMeters: data[i][7],
+          accuracyMeters: Number(data[i][8] || 0),
+          source: String(data[i][9] || ''),
+          attendanceStats: recStats
         }
       });
     }
@@ -1874,7 +1948,7 @@ function handleTeacherGetState(ss, body) {
     let isSessionDayValid = false;
     let isTodaySession = false;
     if (sessionInfo) {
-      if (sessionInfo.isOpen || round2OpenedToday) {
+      if (sessionInfo.isOpen || round2OpenedToday || todayBundle.p1Session || todayBundle.p2Session) {
         isSessionDayValid = true;
         isTodaySession = true;
       } else {
@@ -1992,7 +2066,7 @@ function handleTeacherStartSessionLocked_(ss, body) {
   if (!lock.tryLock(10000)) return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
 
   try {
-    if (isTeacherReqDone_(body)) {
+    if (isTeacherReqDone_(body, 'TEACHER_START_SESSION')) {
       return { __defer: true, rebuild: false, classId: classId, stateBody: { classId: classId } };
     }
     const cache = CacheService.getScriptCache();
@@ -2036,7 +2110,7 @@ function handleTeacherStartSessionLocked_(ss, body) {
       if (body.confirmTimeZone === true) saveTimeZoneIfMissing_(body.timeZone, ss);
       logAudit(ss, 'TEACHER_APP', 'CLASS_CENTER_SET', classId, calSource + ' ' + phoneLat.toFixed(6) + ',' + phoneLng.toFixed(6) + (hadCenter ? ' (session-only, cách tâm cũ ' + Math.round(calculateHaversineMeters(phoneLat, phoneLng, cfg.roomLat, cfg.roomLng)) + 'm)' : ' (tâm đầu tiên)'));
       invalidateClassCache(classId);
-      markTeacherReqDone_(body);
+      markTeacherReqDone_(body, 'TEACHER_START_SESSION');
       return { __defer: true, rebuild: false, classId: classId, stateBody: { classId: classId } };
     }
 
@@ -2093,7 +2167,7 @@ function handleTeacherStartSessionLocked_(ss, body) {
           cache.removeAll(['ALL_LATEST_SES_V373', 'ALL_LATEST_SES_V35']);
         } catch (e) {}
       }
-      if (hasTeacherGps || anchorMode === 'STUDENT_AVG_3') markTeacherReqDone_(body);
+      if (hasTeacherGps || anchorMode === 'STUDENT_AVG_3') markTeacherReqDone_(body, 'TEACHER_START_SESSION');
       return { __defer: true, rebuild: false, classId: classId, stateBody: { classId: classId } };
     }
 
@@ -2166,7 +2240,7 @@ function handleTeacherStartSessionLocked_(ss, body) {
 
     SpreadsheetApp.flush();
     invalidateClassCache(classId);
-    markTeacherReqDone_(body);
+    markTeacherReqDone_(body, 'TEACHER_START_SESSION');
     return { __defer: true, rebuild: false, classId: classId, stateBody: { classId: classId } };
   } finally {
     lock.releaseLock();
@@ -2204,19 +2278,30 @@ function handleTeacherControlSessionLocked_(ss, body) {
     return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
   }
   try {
-  if (isTeacherReqDone_(body)) {
+  if (isTeacherReqDone_(body, 'TEACHER_CONTROL_SESSION')) {
     return { __defer: true, rebuild: false, classId: classId, stateBody: { classId: classId } };
   }
   const sesSheet  = ss.getSheetByName(TAB_SESSIONS);
 
   if (sesSheet.getLastRow() < 2) return jsonResponse({ ok: false, code: 'ERR_NO_SESSION' });
   const data = sesSheet.getRange(2, 1, sesSheet.getLastRow() - 1, 11).getValues();
+  const nowMs = Date.now();
+  const todayDayKey = Utilities.formatDate(new Date(nowMs), TIMEZONE, 'yyyy-MM-dd');
 
   let targetRow = -1;
-  for (let i = data.length - 1; i >= 0; i--) {
-    if (String(data[i][1]).trim() === classId) {
+  let bestOpen = false;
+  let bestOpenedMs = -1;
+  for (let i = 0; i < data.length; i++) {
+    if (String(data[i][1]).trim() !== classId) continue;
+    const cOpenedMs = parseSheetTimeMs(data[i][3]);
+    const cCloseMs = parseSheetTimeMs(data[i][5]);
+    const cClosedRaw = String(data[i][6] || '').trim();
+    const cOpen = !cClosedRaw && cCloseMs > 0 && nowMs <= cCloseMs;
+    if (targetRow === -1 ||
+        (cOpen !== bestOpen ? cOpen : (cOpenedMs !== bestOpenedMs ? cOpenedMs > bestOpenedMs : (i + 2) > targetRow))) {
       targetRow = i + 2;
-      break;
+      bestOpen = cOpen;
+      bestOpenedMs = cOpenedMs;
     }
   }
   if (targetRow === -1) return jsonResponse({ ok: false, code: 'ERR_NO_SESSION' });
@@ -2225,14 +2310,22 @@ function handleTeacherControlSessionLocked_(ss, body) {
   const targetSesId = String(rowVals[0] || '').trim();
   const openedMs = parseSheetTimeMs(rowVals[3]);
   const closeMs = parseSheetTimeMs(rowVals[5]);
+  const closedRaw = String(rowVals[6] || '').trim();
   const manualCloseMs = parseSheetTimeMs(rowVals[6]);
   const sesDayKey = openedMs > 0
     ? Utilities.formatDate(new Date(openedMs), TIMEZONE, 'yyyy-MM-dd')
     : '';
-  const nowMs = Date.now();
-  const todayDayKey = Utilities.formatDate(new Date(nowMs), TIMEZONE, 'yyyy-MM-dd');
-  const isTargetOpen = !manualCloseMs && nowMs <= closeMs;
-  if (!isTargetOpen && sesDayKey !== todayDayKey) {
+  const closeDayKey = closeMs > 0
+    ? Utilities.formatDate(new Date(closeMs), TIMEZONE, 'yyyy-MM-dd')
+    : '';
+  const manualDayKey = manualCloseMs > 0
+    ? Utilities.formatDate(new Date(manualCloseMs), TIMEZONE, 'yyyy-MM-dd')
+    : '';
+  const isTargetOpen = !closedRaw && closeMs > 0 && nowMs <= closeMs;
+  const isOvernightToday =
+    (manualCloseMs > 0 && manualDayKey === todayDayKey && openedMs > 0 && (manualCloseMs - openedMs) <= 18 * 3600 * 1000) ||
+    (!closedRaw && closeMs > 0 && closeDayKey === todayDayKey && openedMs > 0 && (closeMs - openedMs) <= 12 * 3600 * 1000);
+  if (!isTargetOpen && sesDayKey !== todayDayKey && !isOvernightToday) {
     return jsonResponse({
       ok: false,
       code: 'ERR_NO_SESSION',
@@ -2258,11 +2351,17 @@ function handleTeacherControlSessionLocked_(ss, body) {
       }
     }
     const attSheet = ss.getSheetByName(TAB_ATTEND);
+    const affectedStudents = {};
+    const deletedReqIds = {};
     if (attSheet && attSheet.getLastRow() >= 2) {
-      const attVals = attSheet.getRange(2, 1, attSheet.getLastRow() - 1, 4).getValues();
+      const attVals = attSheet.getRange(2, 1, attSheet.getLastRow() - 1, 5).getValues();
       for (let r = attVals.length - 1; r >= 0; r--) {
         const aSesId = String(attVals[r][2] || '').trim();
         if (deletedSesIds[aSesId]) {
+          const aReqId = String(attVals[r][1] || '').trim();
+          const aStuId = normalizeId(attVals[r][4]);
+          if (aStuId) affectedStudents[aStuId] = true;
+          if (aReqId) deletedReqIds[aReqId] = true;
           attSheet.deleteRow(r + 2);
         }
       }
@@ -2274,9 +2373,24 @@ function handleTeacherControlSessionLocked_(ss, body) {
       Object.keys(deletedSesIds).forEach(sid => {
         cacheKeysToClear.push('SES_ATT_MAP_V36_' + sid);
         cacheKeysToClear.push('SES_ANCHOR_' + sid);
+        cacheKeysToClear.push('SES_REJ_' + sid);
+        cacheKeysToClear.push('SES_COORDS_' + sid);
+        cacheKeysToClear.push('RECENT_CHK_' + sid);
+        Object.keys(affectedStudents).forEach(stuId => {
+          cacheKeysToClear.push('SES_ATT_' + sid + '_' + stuId);
+          cacheKeysToClear.push('PIN_GUARD_' + sid + '_' + stuId);
+        });
+      });
+      Object.keys(affectedStudents).forEach(stuId => {
+        cacheKeysToClear.push('DEV_OK_' + stuId + '_' + classId);
+      });
+      Object.keys(deletedReqIds).forEach(rq => {
+        cacheKeysToClear.push('REQ_REC_' + rq);
       });
       cacheKeysToClear.push('PLACES_' + classId);
-      if (cacheKeysToClear.length > 0) cache.removeAll(cacheKeysToClear);
+      for (let ci = 0; ci < cacheKeysToClear.length; ci += 100) {
+        try { cache.removeAll(cacheKeysToClear.slice(ci, ci + 100)); } catch (e) {}
+      }
     } catch (e) {}
     invalidateSessionAttendanceMaps_(data.map(r => r[0]));
 
@@ -2432,7 +2546,7 @@ function handleTeacherControlSessionLocked_(ss, body) {
   }
 
   if (['CANCEL_MISTAKEN_SESSION', 'CLOSE_NOW', 'OPEN_ROUND_2', 'EXTEND_2M', 'REOPEN_5M', 'SET_QR_MODE'].indexOf(subAction) !== -1) {
-    markTeacherReqDone_(body);
+    markTeacherReqDone_(body, 'TEACHER_CONTROL_SESSION');
   }
   return { __defer: true, rebuild: deferRebuild, classId: classId, stateBody: { classId: classId } };
   } finally {
@@ -2440,16 +2554,66 @@ function handleTeacherControlSessionLocked_(ss, body) {
   }
 }
 
-function isTeacherReqDone_(body) {
+function teacherReqCacheKey_(body) {
   const rid = String((body && body.requestId) || '').trim();
-  if (!rid) return false;
-  try { return !!CacheService.getScriptCache().get('TEA_REQ_' + rid); } catch (e) { return false; }
+  if (!rid) return '';
+  return rid.length <= 200 ? ('TEA_REQ_' + rid) : ('TEA_REQ_' + sha256Hex(rid).slice(0, 32));
 }
 
-function markTeacherReqDone_(body) {
-  const rid = String((body && body.requestId) || '').trim();
-  if (!rid) return;
-  try { CacheService.getScriptCache().put('TEA_REQ_' + rid, '1', 600); } catch (e) {}
+function teacherReqScopeField_(body, scopeAction) {
+  const act = String(scopeAction || (body && body.action) || 'TEA').trim().toUpperCase();
+  const sub = String((body && body.subAction) || '').trim().toUpperCase();
+  const target = String((body && (body.classId || body.studentId)) || '').trim();
+  return act + '|' + sub + '|' + target;
+}
+
+function getTeacherReqDone_(body, scopeAction) {
+  const key = teacherReqCacheKey_(body);
+  if (!key) return null;
+  const scope = teacherReqScopeField_(body, scopeAction);
+  try {
+    const raw = CacheService.getScriptCache().get(key);
+    if (!raw) return null;
+    if (raw === '1') return { done: true, response: null };
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && Object.prototype.hasOwnProperty.call(parsed, scope)) {
+      const entry = parsed[scope];
+      return { done: true, response: entry === 1 ? null : entry };
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function isTeacherReqDone_(body, scopeAction) {
+  return Boolean(getTeacherReqDone_(body, scopeAction));
+}
+
+function markTeacherReqDone_(body, scopeAction, respObj) {
+  const key = teacherReqCacheKey_(body);
+  if (!key) return;
+  const scope = teacherReqScopeField_(body, scopeAction);
+  try {
+    const cache = CacheService.getScriptCache();
+    let map = {};
+    try {
+      const existing = cache.get(key);
+      if (existing && existing !== '1') {
+        const parsed = JSON.parse(existing);
+        if (parsed && typeof parsed === 'object') map = parsed;
+      }
+    } catch (e2) {}
+    map[scope] = (respObj !== undefined && respObj !== null) ? respObj : 1;
+    const val = JSON.stringify(map);
+    if (val.length <= 90000) {
+      cache.put(key, val, 600);
+    } else {
+      const minimal = {};
+      minimal[scope] = 1;
+      cache.put(key, JSON.stringify(minimal), 600);
+    }
+  } catch (e) {}
 }
 
 function runDeferredTeacherState_(ss, res) {
@@ -2483,11 +2647,16 @@ function handleTeacherManualMarkLocked_(ss, body) {
   if (!lock.tryLock(10000)) return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
 
   try {
+    if (isTeacherReqDone_(body, 'TEACHER_MANUAL_MARK')) {
+      return { __defer: true, rebuild: false, classId: classId, stateBody: { classId: classId } };
+    }
+    const callerReqId = String(body.requestId || '').trim();
     const isPastSessionOverride = Boolean(targetSessionId || targetDayKey);
     if (isPastSessionOverride) {
       const pastMarks = {}; pastMarks[studentId] = status;
-      const pastRes = writeManualMarksForDay_(ss, classId, targetDayKey, pastMarks, { lockHeld: true, actor: 'TEACHER_APP', targetSessionId: targetSessionId });
+      const pastRes = writeManualMarksForDay_(ss, classId, targetDayKey, pastMarks, { lockHeld: true, actor: 'TEACHER_APP', targetSessionId: targetSessionId, requestId: callerReqId });
       if (!pastRes.ok) return jsonResponse(pastRes);
+      markTeacherReqDone_(body, 'TEACHER_MANUAL_MARK');
       return { __defer: true, rebuild: true, rebuildSafe: true, classId: classId, stateBody: { classId: classId } };
     }
     let targetSessionIds = [];
@@ -2569,14 +2738,15 @@ function handleTeacherManualMarkLocked_(ss, body) {
 
     // Past-day override: a day may have both P1 and P2; write a row for EVERY session of that day,
     // otherwise a lone P2 row merges with an empty P1 into 'L'.
+    const manualReqId = callerReqId ? sanitizeSheetCell_(callerReqId) : ('MANUAL_' + Date.now());
     (isPastSessionOverride ? targetSessionIds : [primarySessionId]).forEach(sid => {
       if (rowSessionsDone[sid]) return;
       attSheet.appendRow([
         'ATT_M_' + generateRandomToken(8),
-        'MANUAL_' + Date.now(),
+        manualReqId,
         sid,
-        classId,
-        studentId,
+        sanitizeSheetCell_(classId),
+        sanitizeSheetCell_(studentId),
         status,
         nowIso,
         0,
@@ -2591,7 +2761,7 @@ function handleTeacherManualMarkLocked_(ss, body) {
     const recPayload = {
       rowIndex: foundRow,
       attendanceId: 'ATT_M',
-      requestId: 'MANUAL',
+      requestId: manualReqId,
       sessionId: primarySessionId,
       classId: classId,
       studentId: studentId,
@@ -2614,6 +2784,7 @@ function handleTeacherManualMarkLocked_(ss, body) {
     invalidateClassAttendanceStatsCache_(classId);
 
     logAudit(ss, 'TEACHER_APP', 'MANUAL_MARK', studentId, classId + ' [' + (targetDayKey || primarySessionId) + '] -> ' + status);
+    markTeacherReqDone_(body, 'TEACHER_MANUAL_MARK');
     return { __defer: true, rebuild: true, rebuildSafe: true, classId: classId, stateBody: { classId: classId } };
   } finally {
     lock.releaseLock();
@@ -2660,8 +2831,9 @@ function writeManualMarksForDay_(ss, classId, dayKey, marksBySid, opts) {
     if (!primarySessionId && dayKey && /^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
       const ymdCompact = dayKey.replace(/-/g, '');
       const dtParts = dayKey.split('-');
-      const dtObj = new Date(Number(dtParts[0]), Number(dtParts[1]) - 1, Number(dtParts[2]), 15, 0, 0);
-      const dtIso = formatIso(dtObj.getTime());
+      const dtMs = wallTimeToMsInZone_(Number(dtParts[0]), Number(dtParts[1]), Number(dtParts[2]), 15, 0, 0, TIMEZONE);
+      const dtObj = new Date(dtMs);
+      const dtIso = formatIso(dtMs);
       const dtLabel = Utilities.formatDate(dtObj, TIMEZONE, 'ddMMM') + '_HIST';
       primarySessionId = 'SES_' + classId + '_' + ymdCompact + '_150000';
       targetSessionIds.push(primarySessionId);
@@ -2712,12 +2884,13 @@ function writeManualMarksForDay_(ss, classId, dayKey, marksBySid, opts) {
       sheetWrites++;
     }
 
+    const manualReqId = opts.requestId ? sanitizeSheetCell_(String(opts.requestId).trim()) : ('MANUAL_' + Date.now());
     const newRows = [];
     ids.forEach(id => {
       targetSessionIds.forEach(sid => {
         if (done[sid + '|' + id]) return;
         newRows.push([
-          'ATT_M_' + generateRandomToken(8), 'MANUAL_' + Date.now(), sid, classId, id,
+          'ATT_M_' + generateRandomToken(8), manualReqId, sid, sanitizeSheetCell_(classId), sanitizeSheetCell_(id),
           marks[id], nowIso, 0, 0, 'TEACHER_MANUAL'
         ]);
         done[sid + '|' + id] = true;
@@ -2764,7 +2937,10 @@ function writeManualMarksForDay_(ss, classId, dayKey, marksBySid, opts) {
 
 function handleTeacherPublishGroups(ss, body) {
   const classId = String(body.classId || '').trim();
-  if (!classId) return jsonResponse({ ok: false, code: 'ERR_INVALID_CLASS', message: 'Missing classId.' });
+  const classes = getClassesMap(ss, false);
+  if (!classId || !classes[classId]) {
+    return jsonResponse({ ok: false, code: 'ERR_INVALID_CLASS', message: 'Invalid or missing classId.' });
+  }
 
   const cache = CacheService.getScriptCache();
   const cacheKey = 'GROUP_SPLIT_' + classId;
@@ -2775,23 +2951,33 @@ function handleTeacherPublishGroups(ss, body) {
   }
 
   const groups = Array.isArray(body.groups) ? body.groups : [];
-  const groupSize = Number(body.groupSize || 0);
+  const rawGroupSize = Number(body.groupSize);
+  const groupSize = Number.isFinite(rawGroupSize) && rawGroupSize >= 0 ? rawGroupSize : 0;
   const payload = {
     classId: classId,
     groupSize: groupSize,
     publishedAt: formatIsoNow(),
-    groups: groups.map((g, idx) => ({
-      groupNumber: Number(g.groupNumber || (idx + 1)),
-      members: Array.isArray(g.members) ? g.members.map(m => ({
-        studentId: normalizeId(m.studentId),
-        fullName: String(m.fullName || '').trim()
-      })) : []
-    }))
+    groups: groups.map((g, idx) => {
+      const gn = Number(g && g.groupNumber);
+      return {
+        groupNumber: Number.isFinite(gn) && gn > 0 ? gn : (idx + 1),
+        members: (g && Array.isArray(g.members)) ? g.members.map(m => ({
+          studentId: normalizeId(m && m.studentId),
+          fullName: String((m && m.fullName) || '').trim()
+        })) : []
+      };
+    })
   };
 
   try {
-    cache.put(cacheKey, JSON.stringify(payload), 14400); // 4 hours in RAM cache
-  } catch (e) {}
+    const serialized = JSON.stringify(payload);
+    if (serialized.length > 95000) {
+      return jsonResponse({ ok: false, code: 'ERR_PAYLOAD_TOO_LARGE', message: 'Group payload exceeds cache limit.' });
+    }
+    cache.put(cacheKey, serialized, 14400); // 4 hours in RAM cache
+  } catch (e) {
+    return jsonResponse({ ok: false, code: 'ERR_PAYLOAD_TOO_LARGE', message: 'Failed to cache group split.' });
+  }
 
   logAudit(ss, 'TEACHER_APP', 'PUBLISH_GROUPS', classId, 'Groups: ' + payload.groups.length);
   return jsonResponse({
@@ -2825,7 +3011,14 @@ function handleTeacherResetDevice(ss, body) {
   if (!lock.tryLock(8000)) return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
   let res;
   try {
+    const prevDone = getTeacherReqDone_(body, 'TEACHER_RESET_DEVICE');
+    if (prevDone && prevDone.done) {
+      return jsonResponse(prevDone.response || { ok: true, code: 'DEVICE_RESET_OK', studentId: studentId });
+    }
     res = resetStudentCredentialInternal(studentId, 'TEACHER_APP', { bindPending: true });
+    if (res && res.ok) {
+      markTeacherReqDone_(body, 'TEACHER_RESET_DEVICE', res);
+    }
   } finally {
     lock.releaseLock();
   }
@@ -2834,23 +3027,36 @@ function handleTeacherResetDevice(ss, body) {
 
 function handleTeacherRotateStaticQr(ss, body) {
   const classId = String(body.classId || '').trim();
-  const classes = getClassesMap(ss, true);
-  const cfg = classes[classId];
-  if (!cfg) return jsonResponse({ ok: false, code: 'ERR_INVALID_CLASS' });
-
-  const newSecret = 'QR_' + classId.toUpperCase() + '_' + generateRandomToken(6).toUpperCase();
-  ss.getSheetByName(TAB_CLASSES).getRange(cfg.rowIndex, 3).setValue(newSecret);
-  invalidateClassCache(classId);
-  logAudit(ss, 'TEACHER_APP', 'ROTATE_STATIC_QR', classId, 'New secret generated');
-
-  return handleTeacherGetState(ss, { classId: classId });
-}
-
-function handleTeacherToggleReg(ss, body) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(8000)) return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
   try {
-    const classId = String(body.classId || '').trim();
+    if (isTeacherReqDone_(body, 'TEACHER_ROTATE_STATIC_QR')) {
+      return handleTeacherGetState(ss, { classId: classId });
+    }
+    const classes = getClassesMap(ss, true);
+    const cfg = classes[classId];
+    if (!cfg) return jsonResponse({ ok: false, code: 'ERR_INVALID_CLASS' });
+
+    const newSecret = 'QR_' + classId.toUpperCase() + '_' + generateRandomToken(6).toUpperCase();
+    ss.getSheetByName(TAB_CLASSES).getRange(cfg.rowIndex, 3).setValue(newSecret);
+    invalidateClassCache(classId);
+    logAudit(ss, 'TEACHER_APP', 'ROTATE_STATIC_QR', classId, 'New secret generated');
+    markTeacherReqDone_(body, 'TEACHER_ROTATE_STATIC_QR');
+
+    return handleTeacherGetState(ss, { classId: classId });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleTeacherToggleReg(ss, body) {
+  const classId = String(body.classId || '').trim();
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(8000)) return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
+  try {
+    if (isTeacherReqDone_(body, 'TEACHER_TOGGLE_REG')) {
+      return handleTeacherGetState(ss, { classId: classId });
+    }
     const classes = getClassesMap(ss, true);
     const cfg = classes[classId];
     if (!cfg) return jsonResponse({ ok: false, code: 'ERR_INVALID_CLASS' });
@@ -2858,6 +3064,7 @@ function handleTeacherToggleReg(ss, body) {
     const nextVal = cfg.regOpen ? 'NO' : 'YES';
     ss.getSheetByName(TAB_CLASSES).getRange(cfg.rowIndex, 9).setValue(nextVal);
     invalidateClassCache(classId);
+    markTeacherReqDone_(body, 'TEACHER_TOGGLE_REG');
     return handleTeacherGetState(ss, { classId: classId });
   } finally {
     lock.releaseLock();
@@ -2887,10 +3094,15 @@ function handleTeacherRebuildReport(ss, body) {
   const classId = String(body.classId || '').trim();
   invalidateSystemCache();
   const classes = getClassesMap(ss, true);
+  if (classId && (SYSTEM_TABS.indexOf(classId) !== -1 || classId === '_Sync_Base' || classId === '_Undo_Backup_Cache' || !classes[classId])) {
+    return jsonResponse({ ok: false, code: 'ERR_INVALID_CLASS', message: 'Invalid or system classId.' });
+  }
   let newStudentsAdded = 0;
   let newStudentNames = [];
 
-  const targetIds = classId ? [classId] : Object.keys(classes);
+  const targetIds = classId
+    ? [classId]
+    : Object.keys(classes).filter(cid => cid && SYSTEM_TABS.indexOf(cid) === -1 && cid !== '_Sync_Base' && cid !== '_Undo_Backup_Cache');
   targetIds.forEach(cid => {
     const cName = classes[cid] ? classes[cid].className : cid;
     const res = syncClassRosterForReport_(ss, cid, cName);
@@ -2902,7 +3114,7 @@ function handleTeacherRebuildReport(ss, body) {
   if (!lock.tryLock(12000)) return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
   try {
     targetIds.forEach(cid => {
-      rebuildSingleClassGrid(ss, cid);
+      rebuildSingleClassGrid(ss, cid, { lockHeld: true });
       invalidateClassAttendanceStatsCache_(cid);
     });
 
@@ -2967,19 +3179,22 @@ function logPinCheckAttempt_(ss, activeSession, classConfig, studentId, submitte
     if (!pinSheet) {
       pinSheet = doc.insertSheet(TAB_PIN_LOG);
       pinSheet.appendRow(['Timestamp', 'Session_ID', 'Class_ID', 'Student_ID', 'Submitted_PIN', 'Server_Bucket', 'Student_Bucket', 'Offset_Into_Bucket_ms', 'Delta_Ms', 'PIN_Grace_Ms', 'Result']);
+      pinSheet.getRange('D:E').setNumberFormat('@');
+    } else if (pinSheet.getLastRow() <= 1) {
+      pinSheet.getRange('D:E').setNumberFormat('@');
     }
     pinSheet.appendRow([
       formatIsoNow(),
-      activeSession ? String(activeSession.sessionId || '') : '',
-      classConfig ? String(classConfig.classId || '') : '',
-      String(studentId || ''),
-      String(submittedPin || ''),
+      sanitizeSheetCell_(activeSession ? String(activeSession.sessionId || '') : ''),
+      sanitizeSheetCell_(classConfig ? String(classConfig.classId || '') : ''),
+      sanitizeSheetCell_(String(studentId || '')),
+      sanitizeSheetCell_(String(submittedPin || '')),
       serverBucket,
       studentBucket === null || studentBucket === undefined ? '' : studentBucket,
       offsetIntoBucketMs,
       deltaMs === null || deltaMs === undefined ? '' : deltaMs,
       graceMs,
-      String(resultLabel || '')
+      sanitizeSheetCell_(String(resultLabel || ''))
     ]);
   } catch (e) {}
 }
@@ -2989,6 +3204,22 @@ function evaluateRound2Pin10s_(ss, scannedText, classConfig, activeSession, chec
   const rawStr = String(scannedText || '').trim();
   const cleanedPin = rawStr.replace(/^PIN10:/i, '').trim();
   const graceMs = (typeof PIN_GRACE_MS === 'number' && !isNaN(PIN_GRACE_MS)) ? PIN_GRACE_MS : 2500;
+  if (typeof checkMs !== 'number' || !Number.isFinite(checkMs) || checkMs <= 0) {
+    return {
+      ok: false,
+      code: 'PIN_WRONG',
+      params: undefined,
+      message: undefined,
+      serverBucket: 0,
+      studentBucket: null,
+      offsetIntoBucketMs: 0,
+      deltaMs: null,
+      graceMs: graceMs,
+      pinAgeMs: 0,
+      cleanedPin: cleanedPin,
+      result: 'PIN_WRONG'
+    };
+  }
   const serverBucket = Math.floor(checkMs / 10000);
   const offsetIntoBucketMs = ((checkMs % 10000) + 10000) % 10000;
 
@@ -3049,7 +3280,10 @@ function evaluateRound2Pin10s_(ss, scannedText, classConfig, activeSession, chec
 
   const seed = getRound2PinSeed_(secret, activeSession.sessionId);
   let matchedBucket = null;
-  const searchOffsets = [0, -1, 1, -2, -3, -4, -5, -6, 2];
+  const futureGraceMs = Math.min(graceMs, 2000);
+  const searchOffsets = (10000 - offsetIntoBucketMs) <= futureGraceMs
+    ? [0, -1, 1, -2, -3, -4, -5, -6, 2]
+    : [0, -1, -2, -3, -4, -5, -6, 1, 2];
   for (let i = 0; i < searchOffsets.length; i++) {
     const candBucket = serverBucket + searchOffsets[i];
     if (computePin4FromSeed(seed, candBucket) === cleanedPin) {
@@ -3411,14 +3645,14 @@ function verifyStudentCredential(ss, studentId, clientCred, precomputedHash, can
     if (!(opts && opts.checkIn) || !(revokedMs > 0) || (Date.now() - revokedMs) > REVOKED_REBIND_WINDOW_MS_) {
       return { ok: false, code: 'ERR_CREDENTIAL_MISMATCH' };
     }
-    const nameToSave = canonicalName || String(existingRowData[1] || studentId);
+    const nameToSave = sanitizeSheetCell_(canonicalName || String(existingRowData[1] || studentId));
     devSheet.getRange(existingStudentRow, 2, 1, 4).setValues([[nameToSave, credHash, formatIsoNow(), 'ACTIVE']]);
     cache.put('DEV_HASH_' + studentId, credHash, 21600);
     return { ok: true };
   }
 
   // Student was not yet in Device_Registry -> auto-bind immediately on check-in
-  devSheet.appendRow([studentId, canonicalName || studentId, credHash, formatIsoNow(), 'ACTIVE', 0, '']);
+  devSheet.appendRow([studentId, sanitizeSheetCell_(canonicalName || studentId), credHash, formatIsoNow(), 'ACTIVE', 0, '']);
   cache.put('DEV_HASH_' + studentId, credHash, 21600);
   return { ok: true };
 }
@@ -3784,57 +4018,70 @@ function buildGroupedClassDayRecords_(ss, classId) {
     });
 }
 
-function rebuildSingleClassGrid(ss, classId) {
-  const rosterSheet = ss.getSheetByName(classId);
-  if (!rosterSheet || rosterSheet.getLastRow() < 2) return;
-
-  const validDays = buildGroupedClassDayRecords_(ss, classId);
-  const numStudents = rosterSheet.getLastRow() - 1;
-  const studentRows = rosterSheet.getRange(2, 1, numStudents, 3).getValues();
-  const studentIdDisp = rosterSheet.getRange(2, 2, numStudents, 1).getDisplayValues();
-
-  const sessionHeaders = [];
-  validDays.forEach((d, idx) => {
-    const prefix = 'S' + (idx + 1) + '_' + d.label;
-    sessionHeaders.push(prefix + '_P1');
-    sessionHeaders.push(prefix + '_Trạng_thái_P2');
-    sessionHeaders.push(prefix + '_Kết_quả_cuối');
-  });
-  const headers = ['No.', 'Student_ID', 'Full_Name', 'Total_Present', 'Total_Late'].concat(sessionHeaders);
-
-  const outRows = studentRows.map((sRow, rowIdx) => {
-    const stId = normalizeId(pickStudentIdCell_(sRow[1], studentIdDisp[rowIdx][0]));
-    let pCount = 0;
-    let lCount = 0;
-    const sessionCells = [];
-    validDays.forEach(grp => {
-      const p1Cell = (grp.p1Marks && grp.p1Marks[stId]) ? grp.p1Marks[stId] : '-';
-      const p2Cell = grp.p2Opened ? ((grp.p2Marks && grp.p2Marks[stId]) ? grp.p2Marks[stId] : '-') : '';
-      const rawFinal = grp.marks[stId] || mergeAttendance(p1Cell, p2Cell, grp.p2Opened);
-      const finalSt = (rawFinal === 'A_MANUAL') ? '-' : rawFinal;
-      if (finalSt === 'P') pCount++;
-      if (finalSt === 'L') lCount++;
-      sessionCells.push(p1Cell, p2Cell, finalSt);
-    });
-    return [sRow[0], stId, sRow[2], pCount, lCount].concat(sessionCells);
-  });
-
-  const prevLastCol = rosterSheet.getLastColumn();
-  if (prevLastCol > headers.length) {
-    rosterSheet.getRange(1, headers.length + 1, rosterSheet.getLastRow(), prevLastCol - headers.length).clearContent().clearFormat();
-  }
-
-  rosterSheet.getRange(1, 1, 1, headers.length).setValues([headers])
-    .setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
-  rosterSheet.getRange(2, 2, outRows.length, 1).setNumberFormat('@');
-  rosterSheet.getRange(2, 1, outRows.length, headers.length).setValues(outRows);
+function rebuildSingleClassGrid(ss, classId, opts) {
+  if (!classId || SYSTEM_TABS.indexOf(classId) !== -1 || classId === '_Sync_Base' || classId === '_Undo_Backup_Cache') return;
+  const useLock = !(opts && opts.lockHeld);
+  const lock = useLock ? LockService.getScriptLock() : null;
+  const alreadyHasLock = Boolean(lock && typeof lock.hasLock === 'function' && lock.hasLock());
+  const acquiredHere = Boolean(lock && !alreadyHasLock && lock.tryLock(10000));
+  if (lock && !alreadyHasLock && !acquiredHere) return;
   try {
-    CacheService.getScriptCache().remove('ROSTER_MAP_V373_' + classId);
-  } catch (e) {}
+    const rosterSheet = ss.getSheetByName(classId);
+    if (!rosterSheet || rosterSheet.getLastRow() < 2) return;
+
+    const validDays = buildGroupedClassDayRecords_(ss, classId);
+    const numStudents = rosterSheet.getLastRow() - 1;
+    const studentRows = rosterSheet.getRange(2, 1, numStudents, 3).getValues();
+    const studentIdDisp = rosterSheet.getRange(2, 2, numStudents, 1).getDisplayValues();
+
+    const sessionHeaders = [];
+    validDays.forEach((d, idx) => {
+      const prefix = sanitizeSheetCell_('S' + (idx + 1) + '_' + d.label);
+      sessionHeaders.push(prefix + '_P1');
+      sessionHeaders.push(prefix + '_Trạng_thái_P2');
+      sessionHeaders.push(prefix + '_Kết_quả_cuối');
+    });
+    const headers = ['No.', 'Student_ID', 'Full_Name', 'Total_Present', 'Total_Late'].concat(sessionHeaders);
+
+    const outRows = studentRows.map((sRow, rowIdx) => {
+      const stId = normalizeId(pickStudentIdCell_(sRow[1], studentIdDisp[rowIdx][0]));
+      let pCount = 0;
+      let lCount = 0;
+      const sessionCells = [];
+      validDays.forEach(grp => {
+        const p1Cell = (grp.p1Marks && grp.p1Marks[stId]) ? grp.p1Marks[stId] : '-';
+        const p2Cell = grp.p2Opened ? ((grp.p2Marks && grp.p2Marks[stId]) ? grp.p2Marks[stId] : '-') : '';
+        const rawFinal = grp.marks[stId] || mergeAttendance(p1Cell, p2Cell, grp.p2Opened);
+        const finalSt = (rawFinal === 'A_MANUAL') ? '-' : rawFinal;
+        if (finalSt === 'P') pCount++;
+        if (finalSt === 'L') lCount++;
+        sessionCells.push(p1Cell, p2Cell, finalSt);
+      });
+      return [sanitizeSheetCell_(sRow[0]), sanitizeSheetCell_(stId), sanitizeSheetCell_(sRow[2]), pCount, lCount].concat(sessionCells);
+    });
+
+    const prevLastCol = rosterSheet.getLastColumn();
+    if (prevLastCol > headers.length) {
+      rosterSheet.getRange(1, headers.length + 1, rosterSheet.getLastRow(), prevLastCol - headers.length).clearContent().clearFormat();
+    }
+
+    rosterSheet.getRange(1, 1, 1, headers.length).setValues([headers])
+      .setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold');
+    rosterSheet.getRange(2, 2, outRows.length, 1).setNumberFormat('@');
+    rosterSheet.getRange(2, 1, outRows.length, headers.length).setValues(outRows);
+    try {
+      CacheService.getScriptCache().remove('ROSTER_MAP_V373_' + classId);
+    } catch (e) {}
+  } finally {
+    if (acquiredHere) { try { lock.releaseLock(); } catch (e) {} }
+  }
 }
 
 function pickStudentIdCell_(raw, disp) {
-  if (typeof disp === 'string' && /^0\d+$/.test(disp) && String(raw) === disp.replace(/^0+/, '')) return disp;
+  if (typeof disp === 'string') {
+    const trimmed = disp.trim();
+    if (/^0\d+$/.test(trimmed) && String(raw) === (trimmed.replace(/^0+/, '') || '0')) return trimmed;
+  }
   return raw;
 }
 
@@ -3915,21 +4162,24 @@ function effectiveBanAbsences_(rulesIn) {
 
 function evaluateAttendanceRules_(countP, countL, countE, countA, manualExamBan, rulesIn) {
   const r = normalizeAttendanceRules_(rulesIn);
-  const p = Number(countP || 0);
-  const l = Number(countL || 0);
-  const e = Number(countE || 0);
-  const a = Number(countA || 0);
+  const toFiniteNonNeg = v => { const n = Number(v); return (Number.isFinite(n) && n >= 0) ? n : 0; };
+  const p = toFiniteNonNeg(countP);
+  const l = toFiniteNonNeg(countL);
+  const e = toFiniteNonNeg(countE);
+  const a = toFiniteNonNeg(countA);
   const equivAbsences = Math.round((a + e * r.eToAbsence) * 100) / 100;
   const attendanceScore = Math.round((r.baseScore - a * r.deductA - l * r.deductL - e * r.deductE) * 100) / 100;
   const banAbs = effectiveBanAbsences_(r);
+  const warnAbsThreshold = Math.round((banAbs - r.warnAbsMargin) * 100) / 100;
+  const warnScoreThreshold = Math.round((r.banScoreBelow + r.warnScoreMargin) * 100) / 100;
   const useAbs = r.banMode === 'BOTH' || r.banMode === 'ABSENCES';
   const useScore = r.banMode === 'BOTH' || r.banMode === 'SCORE';
   const isBanned = Boolean(manualExamBan) ||
     (useAbs && equivAbsences > banAbs) ||
     (useScore && attendanceScore < r.banScoreBelow);
   const isWarn = !isBanned && (
-    (useAbs && equivAbsences >= banAbs - r.warnAbsMargin && equivAbsences <= banAbs) ||
-    (useScore && attendanceScore >= r.banScoreBelow && attendanceScore <= r.banScoreBelow + r.warnScoreMargin)
+    (useAbs && equivAbsences >= warnAbsThreshold && equivAbsences <= banAbs) ||
+    (useScore && attendanceScore >= r.banScoreBelow && attendanceScore <= warnScoreThreshold)
   );
   return {
     P: p, L: l, E: e, A: a,
@@ -4075,7 +4325,7 @@ function getAllLatestSessionsMap(ss, bypassCache) {
           Object.keys(parsed.map).forEach(cid => {
             const ses = parsed.map[cid];
             if (ses) {
-              ses.isOpen = !ses.closedManual && nowMs <= ses.closesAtMs;
+              ses.isOpen = !ses.closedManual && ses.closesAtMs > 0 && nowMs <= ses.closesAtMs;
               out[cid] = ses;
             }
           });
@@ -4100,7 +4350,7 @@ function getAllLatestSessionsMap(ss, bypassCache) {
           Object.keys(parsed.map).forEach(cid => {
             const ses = parsed.map[cid];
             if (ses) {
-              ses.isOpen = !ses.closedManual && nowMs <= ses.closesAtMs;
+              ses.isOpen = !ses.closedManual && ses.closesAtMs > 0 && nowMs <= ses.closesAtMs;
               out[cid] = ses;
             }
           });
@@ -4115,13 +4365,13 @@ function getAllLatestSessionsMap(ss, bypassCache) {
 
   for (let i = data.length - 1; i >= 0; i--) {
     const cid = String(data[i][1]).trim();
-    if (!cid || map[cid]) continue;
+    if (!cid) continue;
 
     const openedAtMs     = parseSheetTimeMs(data[i][3]);
     const presentUntilMs = parseSheetTimeMs(data[i][4]);
     const closesAtMs     = parseSheetTimeMs(data[i][5]);
     const closedManual   = String(data[i][6]).trim();
-    const isOpen         = !closedManual && nowMs <= closesAtMs;
+    const isOpen         = !closedManual && closesAtMs > 0 && nowMs <= closesAtMs;
 
     const sesObj = {
       _lastRow: lastRow,
@@ -4140,7 +4390,12 @@ function getAllLatestSessionsMap(ss, bypassCache) {
       qrMode: String(data[i][10] || 'STATIC')
     };
 
-    map[cid] = sesObj;
+    const prev = map[cid];
+    if (!prev ||
+        (sesObj.isOpen !== prev.isOpen ? sesObj.isOpen
+          : (sesObj.openedAtMs !== prev.openedAtMs ? sesObj.openedAtMs > prev.openedAtMs : sesObj.rowIndex > prev.rowIndex))) {
+      map[cid] = sesObj;
+    }
   }
 
   try {
@@ -4164,7 +4419,7 @@ function isSessionRowStillOpen_(ss, activeSession, arrivalMs) {
     const manualCloseMs = parseSheetTimeMs(row[6]);
     if (String(row[6] || '').trim() && (!manualCloseMs || manualCloseMs <= refMs)) return false;
     const closesMs = parseSheetTimeMs(row[5]);
-    return closesMs > 0 ? refMs <= closesMs : true;
+    return closesMs > 0 && refMs <= closesMs;
   } catch (e) {
     return false;
   }
@@ -4184,11 +4439,46 @@ function getLatestSessionForDashboard(ss, classId, bypassCache) {
   return allMapFresh[classId] || null;
 }
 
+function wallTimeToMsInZone_(year, month, day, hour, min, sec, tz) {
+  const targetUtc = Date.UTC(year, month - 1, day, hour, min, sec);
+  try {
+    if (typeof Utilities !== 'undefined' && typeof Utilities.formatDate === 'function') {
+      const zone = tz || TIMEZONE;
+      let guess = targetUtc;
+      for (let iter = 0; iter < 2; iter++) {
+        const str = Utilities.formatDate(new Date(guess), zone, "yyyy-MM-dd'T'HH:mm:ss");
+        const m = String(str || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/);
+        if (!m) break;
+        const asUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6]));
+        const delta = asUtc - targetUtc;
+        if (delta === 0) break;
+        guess -= delta;
+      }
+      return guess;
+    }
+  } catch (e) {}
+  return new Date(year, month - 1, day, hour, min, sec).getTime();
+}
+
 function parseSheetTimeMs(val) {
   if (!val) return 0;
-  if (typeof val.getTime === 'function') return val.getTime();
-  if (typeof val === 'number') return val;
-  const ms = new Date(val).getTime();
+  if (typeof val.getTime === 'function') {
+    const t = val.getTime();
+    return isNaN(t) ? 0 : t;
+  }
+  if (typeof val === 'number') return isFinite(val) ? val : 0;
+  const s = String(val).trim();
+  if (!s) return 0;
+  const mNoTz = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/);
+  if (mNoTz) {
+    const msZ = wallTimeToMsInZone_(
+      Number(mNoTz[1]), Number(mNoTz[2]), Number(mNoTz[3]),
+      Number(mNoTz[4]), Number(mNoTz[5]), Number(mNoTz[6]),
+      TIMEZONE
+    );
+    return isNaN(msZ) ? 0 : msZ;
+  }
+  const ms = new Date(s).getTime();
   return isNaN(ms) ? 0 : ms;
 }
 
@@ -4197,14 +4487,15 @@ function isAnySessionOpenForClasses(ss, classIds) {
   return classIds.some(cid => Boolean(allMap[cid] && allMap[cid].isOpen));
 }
 
-function findExistingAttendance(ss, sessionId, studentId, requestId) {
-  // Fast RAM lookup via cached session attendance map first (0 Sheet reads!)
-  const sesMap = getSessionAttendanceMap(ss, sessionId, false);
+function findExistingAttendance(ss, sessionId, studentId, requestId, bypassCache) {
+  // Fast RAM lookup via cached session attendance map first (0 Sheet reads unless bypassCache=true!)
+  const sesMap = getSessionAttendanceMap(ss, sessionId, Boolean(bypassCache));
   if (sesMap && sesMap[studentId]) {
     const cRec = sesMap[studentId];
     return {
+      rowIndex: Number(cRec.rowIndex || 0),
       attendanceId: String(cRec.attendanceId || 'ATT_C'),
-      requestId: String(cRec.requestId || requestId || ''),
+      requestId: String(cRec.requestId || ''),
       sessionId: sessionId,
       classId: String(cRec.classId || ''),
       studentId: studentId,
@@ -4251,10 +4542,11 @@ function getSessionAttendanceMap(ss, sessionId, bypassCache) {
   }
 
   const data = sheet.getRange(2, 1, sheet.getLastRow() - 1, 10).getValues();
+  const statusRank = { P: 4, E: 3, L: 2, '-': 1 };
   data.forEach((r, idx) => {
     if (String(r[2]) === sessionId) {
       const sid = normalizeId(r[4]);
-      map[sid] = {
+      const nextRec = {
         rowIndex: idx + 2,
         attendanceId: String(r[0] || ''),
         requestId: String(r[1] || ''),
@@ -4267,6 +4559,22 @@ function getSessionAttendanceMap(ss, sessionId, bypassCache) {
         accuracy: r[8],
         source: String(r[9] || '')
       };
+      const prev = map[sid];
+      if (!prev) {
+        map[sid] = nextRec;
+        return;
+      }
+      const prevManual = prev.source === 'TEACHER_MANUAL';
+      const nextManual = nextRec.source === 'TEACHER_MANUAL';
+      if (nextManual) {
+        map[sid] = nextRec;
+      } else if (!prevManual) {
+        const prevRank = statusRank[prev.status] || 0;
+        const nextRank = statusRank[nextRec.status] || 0;
+        if (nextRank > prevRank || (nextRank === prevRank && nextRec.source === 'ANCHOR_REVERTED')) {
+          map[sid] = nextRec;
+        }
+      }
     }
   });
 
@@ -4288,7 +4596,7 @@ function updateSessionAttendanceMapCache_(sessionId, studentId, recObj) {
   } catch (e) {}
 }
 
-function updateStudentClassAttendanceStatsCacheInPlace_(classId, activeSession, studentId, status, isRound2CheckIn) {
+function updateStudentClassAttendanceStatsCacheInPlace_(classId, activeSession, studentId, status, isRound2CheckIn, ss) {
   const sid = normalizeId(studentId);
   const fallback = {
     P: 0, L: 0, E: 0, A: 0, total: 0,
@@ -4299,9 +4607,16 @@ function updateStudentClassAttendanceStatsCacheInPlace_(classId, activeSession, 
     const cache = CacheService.getScriptCache();
     const cacheKey = 'CLASS_ATT_STATS_V36_' + classId;
     const raw = cache.get(cacheKey);
-    if (!raw) return fallback;
-    const statsMap = JSON.parse(raw);
-    if (!statsMap || !statsMap[sid]) return fallback;
+    const parsedStats = raw ? JSON.parse(raw) : null;
+    if (!parsedStats || !parsedStats[sid]) {
+      const doc = ss || (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp.getActiveSpreadsheet ? SpreadsheetApp.getActiveSpreadsheet() : null);
+      if (doc) {
+        const freshMap = getClassAttendanceStatsMap_(doc, classId, false);
+        if (freshMap && freshMap[sid]) return freshMap[sid];
+      }
+      return fallback;
+    }
+    const statsMap = parsedStats;
     const st = statsMap[sid];
     const nowMs = Date.now();
     const openedMs = (activeSession && activeSession.openedAtMs) ? Number(activeSession.openedAtMs) : nowMs;
@@ -4404,11 +4719,13 @@ function getClassAttendanceStatsMap_(ss, classId, bypassCache) {
       const lastCol = Math.max(3, classSheet.getLastColumn());
       const headerRow = classSheet.getRange(1, 1, 1, lastCol).getValues()[0];
       const vals = classSheet.getRange(2, 1, numRows, lastCol).getValues();
+      const idRg = classSheet.getRange(2, 2, numRows, 1);
+      const idDisp = typeof idRg.getDisplayValues === 'function' ? idRg.getDisplayValues() : null;
       const bgs = classSheet.getRange(2, 1, numRows, lastCol).getBackgrounds();
       const fgs = classSheet.getRange(2, 1, numRows, 3).getFontColors();
 
       for (let r = 0; r < numRows; r++) {
-        const sid = normalizeId(vals[r][1]);
+        const sid = normalizeId(idDisp ? pickStudentIdCell_(vals[r][1], idDisp[r][0]) : vals[r][1]);
         if (!sid) continue;
         const isRowRed =
           classifySheetCellColorLocal_(bgs[r][0]) === 'RED' ||
@@ -4548,7 +4865,8 @@ function calculateHaversineMeters(lat1, lon1, lat2, lon2) {
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
     Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const c = Math.min(1, Math.max(0, a));
+  return R * 2 * Math.atan2(Math.sqrt(c), Math.sqrt(1 - c));
 }
 
 function safeEffectiveDist_(rawDist, accuracyAllowance) {
@@ -4661,6 +4979,7 @@ function nearestAnchorPoint_(lat, lng, pts) {
   let best = null;
   (pts || []).forEach(p => {
     const d = calculateHaversineMeters(lat, lng, p.lat, p.lng);
+    if (!Number.isFinite(d)) return;
     if (!best || d < best.distM) best = { pt: p, distM: d };
   });
   return best;
@@ -4699,6 +5018,7 @@ function nearestDualCandidate_(st, lat, lng) {
   let best = null;
   (st.candidates || []).forEach((c, idx) => {
     const d = Math.round(calculateHaversineMeters(lat, lng, Number(c.lat), Number(c.lng)));
+    if (!Number.isFinite(d)) return;
     if (!best || d < best.dist) best = { idx: idx, dist: d };
   });
   return best;
@@ -4903,7 +5223,11 @@ function flagDuplicateCoordsRow_(ss, cache, sessionId, classId, studentId, other
         rowIndex: i + 2, attendanceId: String(r[0]), requestId: String(r[1]), sessionId: sessionId, classId: classId,
         studentId: studentId, status: String(r[5]), time: formatAttendanceTimeStr_(r[6]), distance: r[7], accuracy: r[8], source: label
       });
-      try { cache.remove('SES_ATT_' + sessionId + '_' + studentId); } catch (e) {}
+      try {
+        cache.remove('SES_ATT_' + sessionId + '_' + studentId);
+        const dupReqId = String(r[1] || '').trim();
+        if (dupReqId) cache.remove('REQ_REC_' + dupReqId);
+      } catch (e) {}
       return;
     }
   } catch (e) {}
@@ -4929,6 +5253,17 @@ function refreshTempPcCode(ss, forceNew) {
   return code;
 }
 
+function sanitizeSheetCell_(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof val !== 'string') return val;
+  if (val.trim() === '-') return val;
+  const cleaned = val.replace(/[\r\n\t]+/g, ' ');
+  if (/^[\s\u00A0]*[=+\-@\t\r]/.test(val) || /^[\s\u00A0]*[=+\-@]/.test(cleaned)) {
+    return "'" + cleaned;
+  }
+  return val;
+}
+
 function auditOnboardReject_(ss, code, studentId, limiterKey) {
   try {
     const cache = CacheService.getScriptCache();
@@ -4936,7 +5271,7 @@ function auditOnboardReject_(ss, code, studentId, limiterKey) {
     const key = limiterKey || ('AUD_ONB_' + code + '_' + sid);
     if (cache.get(key)) return;
     cache.put(key, '1', limiterKey ? 60 : 600);
-    if (/^[=+@-]/.test(sid)) sid = "'" + sid;
+    sid = sanitizeSheetCell_(sid);
     logAudit(ss, 'STUDENT_APP', 'ONBOARD_REJECTED', sid, code);
   } catch (e) {}
 }
@@ -4944,12 +5279,23 @@ function auditOnboardReject_(ss, code, studentId, limiterKey) {
 function logAudit(ss, actor, action, target, details) {
   const sheet = ss.getSheetByName(TAB_AUDIT);
   if (sheet) {
-    sheet.appendRow([formatIsoNow(), actor, action, target, details]);
+    sheet.appendRow([
+      formatIsoNow(),
+      sanitizeSheetCell_(String(actor === undefined || actor === null ? '' : actor)),
+      sanitizeSheetCell_(String(action === undefined || action === null ? '' : action)),
+      sanitizeSheetCell_(String(target === undefined || target === null ? '' : target)),
+      sanitizeSheetCell_(String(details === undefined || details === null ? '' : details))
+    ]);
   }
 }
 
 function normalizeId(val) {
-  let s = String(val || '').trim().toUpperCase();
+  let s = String(val === undefined || val === null ? '' : val)
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^'+/, '')
+    .trim()
+    .toUpperCase();
   if (s.length > 2 && s.endsWith('.0')) s = s.slice(0, -2);
   return s;
 }
@@ -4959,7 +5305,11 @@ function formatIsoNow() {
 }
 
 function formatIso(ms) {
-  return Utilities.formatDate(new Date(ms), TIMEZONE, "yyyy-MM-dd'T'HH:mm:ss");
+  const s = Utilities.formatDate(new Date(ms), TIMEZONE, "yyyy-MM-dd'T'HH:mm:ssXXX");
+  if (/XXX$/.test(s)) {
+    return Utilities.formatDate(new Date(ms), TIMEZONE, "yyyy-MM-dd'T'HH:mm:ss");
+  }
+  return s;
 }
 
 function generateRandomToken(len) {

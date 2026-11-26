@@ -1,9 +1,9 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — UNIVERSAL ROSTER & SHEET SYNC (v3.14.1)
+ * CCS (CLASSCHECK SYSTEM) — UNIVERSAL ROSTER & SHEET SYNC (v3.14.2)
  * ============================================================================
  * Architecture : Two-Way Google Sheets & Excel (.XLSX) Drive Synchronization
- * Companion    : Code.gs (code3.14.1.text) & Frontend UI (index.html, js/*.js)
+ * Companion    : Code.gs (code3.14.2.text) & Frontend UI (index.html, js/*.js)
  * Release Notes: See changelog.md and RULES.md for version history & rules.
  * ============================================================================
  */
@@ -67,6 +67,42 @@ const TRIGGER_REV = '3.10';
 const MIME_GOOGLE_SHEET = 'application/vnd.google-apps.spreadsheet';
 const MIME_EXCEL_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const MIME_DRIVE_SHORTCUT = 'application/vnd.google-apps.shortcut';
+
+function safeSheetCell_(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v !== 'string') return v;
+  if (/^[\s\u00A0]*(?:[=+@\t\r]|-(?!$))/.test(v)) return "'" + v;
+  return v;
+}
+
+function pickStudentIdCellSync_(raw, disp) {
+  if (typeof disp === 'string') {
+    const trimmed = disp.trim();
+    if (/^0\d+$/.test(trimmed)) {
+      const stripped = trimmed.replace(/^0+/, '') || '0';
+      if (String(raw) === stripped || String(raw) === trimmed.replace(/^0+/, '')) return trimmed;
+    }
+  }
+  return typeof pickStudentIdCell_ === 'function' ? pickStudentIdCell_(raw, disp) : raw;
+}
+
+function isDateLikeSync_(v) {
+  return !!(v && Object.prototype.toString.call(v) === '[object Date]' && typeof v.getTime === 'function' && !isNaN(v.getTime()));
+}
+
+function utf8ByteLengthSync_(str) {
+  const s = String(str || '');
+  try {
+    if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.newBlob === 'function') {
+      return Utilities.newBlob(s).getBytes().length;
+    }
+  } catch (e) {}
+  try {
+    return unescape(encodeURIComponent(s)).length;
+  } catch (e2) {
+    return s.length * 3;
+  }
+}
 
 
 // ============================================================================
@@ -534,11 +570,16 @@ function syncSingleClassRosterFromDrive_(masterSs, classId, className, options) 
   let newStudentsAdded = 0;
   const newStudentNames = [];
   let summaryLine = '';
+  let finalStudentCount = existingStudentCount;
 
   const rosterLockRes = withMasterWriteLock_(opts, opts.lockWaitMs || 15000, function() {
+    try { classSheet.getRange('B:B').setNumberFormat('@'); } catch (e) {}
     if (existingStudentCount === 0) {
+      const safeRosterRows = rosterRows.map(function(row) {
+        return [row[0], safeSheetCell_(row[1]), safeSheetCell_(row[2]), row[3], row[4]];
+      });
       classSheet.getRange(1, 1, 1, 5).setValues([['No.', 'Student_ID', 'Full_Name', 'Total_Present', 'Total_Late']]);
-      classSheet.getRange(2, 1, rosterRows.length, 5).setValues(rosterRows);
+      classSheet.getRange(2, 1, safeRosterRows.length, 5).setValues(safeRosterRows);
       SpreadsheetApp.flush();
       newStudentsAdded = rosterRows.length;
       summaryLine = '✅ ' + classId + ': Imported full roster (' + rosterRows.length + ' students) from ' + sourceDesc + '.';
@@ -551,7 +592,7 @@ function syncSingleClassRosterFromDrive_(masterSs, classId, className, options) 
         if (!existingIds[sidKey]) {
           const nextNo = existingStudentCount + newRows.length + 1;
           const fullName = String(rosterRows[r][2] || '').trim();
-          newRows.push([nextNo, sid, fullName, 0, 0]);
+          newRows.push([nextNo, safeSheetCell_(sid), safeSheetCell_(fullName), 0, 0]);
           newStudentNames.push(sid + ' - ' + fullName);
           existingIds[sidKey] = true;
         }
@@ -568,6 +609,38 @@ function syncSingleClassRosterFromDrive_(masterSs, classId, className, options) 
         summaryLine = 'ℹ️ ' + classId + ': Roster is already up to date (' + existingStudentCount + ' students).';
       }
     }
+
+    // Save updated sync metadata so unchanged files are skipped in 0ms next time
+    finalStudentCount = existingStudentCount === 0 ? rosterRows.length : (existingStudentCount + newStudentsAdded);
+    syncMetaMap[classId] = {
+      fileId: targetInfo.fileId,
+      lastUpdatedMs: targetInfo.lastUpdatedMs || 0,
+      syncedCount: finalStudentCount
+    };
+    try {
+      props.setProperty(ROSTER_SYNC_META_PROP_KEY, JSON.stringify(syncMetaMap));
+    } catch (e) {}
+
+    const innerOpts = Object.assign({}, opts, { lockHeld: true });
+    try {
+      if (Array.isArray(extractResult.dateColumns) && extractResult.dateColumns.length > 0) {
+        importPastDaysFromSheet_(masterSs, classId, targetInfo, extractResult.dateColumns, innerOpts);
+      }
+    } catch (importErr) {}
+
+    // Invalidate Master Sheet roster/history cache & rebuild attendance columns whenever Drive file is synced
+    try {
+      const cache = CacheService.getScriptCache();
+      cache.removeAll([
+        'CLASS_ATT_STATS_V36_' + classId,
+        ROSTER_PREVIEW_CACHE_PREFIX + classId
+      ]);
+      if (typeof invalidateClassCache === 'function') invalidateClassCache(classId);
+      if (typeof rebuildSingleClassGrid === 'function') {
+        rebuildSingleClassGrid(masterSs, classId, { lockHeld: true });
+      }
+    } catch (e) {}
+
     return { busy: false };
   });
 
@@ -580,36 +653,6 @@ function syncSingleClassRosterFromDrive_(masterSs, classId, className, options) 
       newStudentNames: []
     };
   }
-
-  // Save updated sync metadata so unchanged files are skipped in 0ms next time
-  const finalStudentCount = existingStudentCount === 0 ? rosterRows.length : (existingStudentCount + newStudentsAdded);
-  syncMetaMap[classId] = {
-    fileId: targetInfo.fileId,
-    lastUpdatedMs: targetInfo.lastUpdatedMs || 0,
-    syncedCount: finalStudentCount
-  };
-  try {
-    props.setProperty(ROSTER_SYNC_META_PROP_KEY, JSON.stringify(syncMetaMap));
-  } catch (e) {}
-
-  try {
-    if (Array.isArray(extractResult.dateColumns) && extractResult.dateColumns.length > 0) {
-      importPastDaysFromSheet_(masterSs, classId, targetInfo, extractResult.dateColumns, opts);
-    }
-  } catch (importErr) {}
-
-  // Invalidate Master Sheet roster/history cache & rebuild attendance columns whenever Drive file is synced
-  try {
-    const cache = CacheService.getScriptCache();
-    cache.removeAll([
-      'CLASS_ATT_STATS_V36_' + classId,
-      ROSTER_PREVIEW_CACHE_PREFIX + classId
-    ]);
-    if (typeof invalidateClassCache === 'function') invalidateClassCache(classId);
-    if (typeof rebuildSingleClassGrid === 'function') {
-      rebuildSingleClassGrid(masterSs, classId);
-    }
-  } catch (e) {}
 
   return {
     ok: true,
@@ -702,11 +745,11 @@ function syncTodayAttendance() {
     const be = env.baseMap[syncBaseKey_(grp.classId, grp.dayKey)] || null;
     if (grp.dateKey === currentDayStr) {
       sessionsToSync.push(grp);
-    } else if (!be) {
-      // Past date that was NEVER synced even once (e.g. crossed midnight before syncing)
+    } else if (!be || be.paused === SYNC_SKIP_DAY) {
+      // Past date that was NEVER synced even once (or auto-skipped): allow rescue prompt
       unsyncedPastGroups.push(grp);
-    } else if (be.paused === SYNC_PAUSE_UNDO || be.paused === SYNC_PAUSE_STYLE) {
-      // Paused by Undo / mark-style change: pressing Sync resumes it
+    } else if (be.paused === SYNC_PAUSE_UNDO || be.paused === SYNC_PAUSE_STYLE || (be.styleHash && be.styleHash !== env.styleNow)) {
+      // Paused by Undo / mark-style change, or style changed since this past day was synced: refresh it
       sessionsToSync.push(grp);
     }
   }
@@ -798,16 +841,28 @@ function undoLastAction() {
 
   const deletedSnapshot = readDeletedClassBackup_(masterSs);
   const rawSyncBatch = props.getProperty(LAST_SYNC_PROP_KEY);
+  let parsedSyncBatch = null;
+  if (rawSyncBatch) {
+    try {
+      const p = JSON.parse(rawSyncBatch);
+      if (Array.isArray(p) && p.length > 0) parsedSyncBatch = p;
+    } catch (e) {
+      parsedSyncBatch = null;
+    }
+    if (!parsedSyncBatch) {
+      try { props.deleteProperty(LAST_SYNC_PROP_KEY); } catch (e2) {}
+    }
+  }
 
-  if (!deletedSnapshot && !rawSyncBatch) {
+  if (!deletedSnapshot && !parsedSyncBatch) {
     showAlert_('ℹ️ No recent Attendance Sync or Class Deletion found to undo.');
     return;
   }
 
   // If BOTH a deleted class backup and an attendance sync backup exist, let the user choose clearly
-  if (deletedSnapshot && rawSyncBatch) {
+  if (deletedSnapshot && parsedSyncBatch) {
     const classListStr = deletedSnapshot.classIds.join(', ');
-    const undoBatch = JSON.parse(rawSyncBatch);
+    const undoBatch = parsedSyncBatch;
     const syncDescStr = undoBatch.map(function(item) {
       return item.classId + ' (' + item.day + '/' + item.month + ')';
     }).join(', ');
@@ -876,9 +931,9 @@ function undoLastAction() {
     return;
   }
 
-  // Only rawSyncBatch exists
-  if (rawSyncBatch) {
-    const undoBatch = JSON.parse(rawSyncBatch);
+  // Only parsedSyncBatch exists
+  if (parsedSyncBatch) {
+    const undoBatch = parsedSyncBatch;
     const descList = undoBatch.map(function(item) {
       return item.classId + ' (' + item.day + '/' + item.month + ')';
     }).join(', ');
@@ -909,6 +964,8 @@ function executeClassDeleteUndo_(masterSs, props, deletedSnapshot, hasOtherUndo)
 
 function executeAttendanceSyncUndo_(masterSs, props, undoBatch, hasOtherUndo) {
   const restoredLines = [];
+  const failedLines = [];
+  const failedItems = [];
   const undone = [];
   const styleNow = syncStyleKey_();
 
@@ -918,22 +975,35 @@ function executeAttendanceSyncUndo_(masterSs, props, undoBatch, hasOtherUndo) {
       fileId: item.xlsxFileId,
       isGoogleSheet: Boolean(item.isGoogleSheet)
     };
-    const res = updateTargetAttendanceFile_(
-      targetInfo,
-      item.classId,
-      item.className || '',
-      item.day,
-      item.month,
-      {},
-      item.previousCells || []
-    );
-
-    let dayKey = String(item.dayKey || '');
+    let dayKey = normSyncDayKey_(item.dayKey || '');
     if (!dayKey && item.groupKey) {
       const gk = String(item.groupKey);
       const dm = gk.slice(gk.lastIndexOf('__') + 2).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
       if (dm) dayKey = dm[1] + '-' + syncPad2_(dm[2]) + '-' + syncPad2_(dm[3]);
     }
+    const targetYear = dayKey && /^\d{4}/.test(dayKey) ? parseInt(dayKey.slice(0, 4), 10) : null;
+
+    let res = null;
+    try {
+      res = updateTargetAttendanceFile_(
+        targetInfo,
+        item.classId,
+        item.className || '',
+        item.day,
+        item.month,
+        {},
+        item.previousCells || [],
+        undefined,
+        targetYear
+      );
+    } catch (err) {
+      const msg = String(err && err.message ? err.message : err);
+      failedItems.push(item);
+      failedLines.push('❌ ' + item.classId + ' (' + item.day + '/' + item.month + '): ' + msg);
+      appendAuditLog_(masterSs, 'SYNC_MENU', 'UNDO_ATTENDANCE_SYNC_ERROR', item.classId + ' (' + item.day + '/' + item.month + ')', msg);
+      continue;
+    }
+
     // Base = the restored column (blank counts as present); unreadable cells keep their stored base value
     const restored = {};
     (item.previousCells || []).forEach(function(pc) {
@@ -949,7 +1019,7 @@ function executeAttendanceSyncUndo_(masterSs, props, undoBatch, hasOtherUndo) {
     appendAuditLog_(masterSs, 'SYNC_MENU', 'UNDO_ATTENDANCE_SYNC', item.classId + ' (' + item.day + '/' + item.month + ')', 'Restored previous column values');
   }
 
-  // Pause these days (push and pull) until the manual Sync button is used again
+  // Pause all restored days (push and pull) even if another item in the batch failed
   const undoPersist = withMasterWriteLock_({}, 10000, function() {
     const cur = readSyncBaseAll_(masterSs).map;
     const upserts = [];
@@ -967,12 +1037,24 @@ function executeAttendanceSyncUndo_(masterSs, props, undoBatch, hasOtherUndo) {
       });
     });
     if (upserts.length > 0) writeSyncBaseBatch_(masterSs, upserts, []);
-    props.deleteProperty(LAST_SYNC_PROP_KEY);
-    props.setProperty(LAST_ACTION_TYPE_KEY, hasOtherUndo ? 'CLASS_DELETE' : '');
+    if (failedItems.length === 0) {
+      props.deleteProperty(LAST_SYNC_PROP_KEY);
+      props.setProperty(LAST_ACTION_TYPE_KEY, hasOtherUndo ? 'CLASS_DELETE' : '');
+    } else {
+      try {
+        const remJson = JSON.stringify(failedItems);
+        if (utf8ByteLengthSync_(remJson) <= 8800) props.setProperty(LAST_SYNC_PROP_KEY, remJson);
+        else props.deleteProperty(LAST_SYNC_PROP_KEY);
+      } catch (e) {}
+    }
     return { busy: false };
   });
   if (undoPersist && undoPersist.busy) {
     showAlert_('⏳ Files were restored but the Master sheet is busy, so the sync log was not updated. Please run Undo again in a minute.');
+    return;
+  }
+  if (failedLines.length > 0) {
+    showAlert_('⚠️ UNDO PARTIALLY COMPLETED\n\n' + restoredLines.concat(failedLines).join('\n'));
     return;
   }
   showAlert_('✅ UNDO COMPLETED\n\n' + restoredLines.join('\n') + '\n\nAuto-sync of these dates is paused until you press "Sync Today\'s Attendance".');
@@ -1119,7 +1201,8 @@ function deleteSelectedClasses(selectedClassIds) {
     classTabs: {},
     sessionRows: [],
     attendanceRows: [],
-    deviceRows: []
+    deviceRows: [],
+    syncBaseRows: []
   };
 
   const deleteLockRes = withMasterWriteLock_({}, 20000, function() {
@@ -1145,7 +1228,15 @@ function deleteSelectedClasses(selectedClassIds) {
       const cid = String(selectedClassIds[i]).trim();
       const cSheet = masterSs.getSheetByName(cid);
       if (cSheet) {
-        snapshot.classTabs[cid] = cSheet.getDataRange().getValues();
+        const tabRg = cSheet.getDataRange();
+        const tabVals = tabRg.getValues();
+        const tabDisp = typeof tabRg.getDisplayValues === 'function' ? tabRg.getDisplayValues() : tabVals;
+        for (let r = 1; r < tabVals.length; r++) {
+          if (tabVals[r].length >= 2 && tabDisp[r]) {
+            tabVals[r][1] = pickStudentIdCellSync_(tabVals[r][1], tabDisp[r][1]);
+          }
+        }
+        snapshot.classTabs[cid] = tabVals;
         masterSs.deleteSheet(cSheet);
       }
     }
@@ -1156,10 +1247,13 @@ function deleteSelectedClasses(selectedClassIds) {
 
     const devSheet = masterSs.getSheetByName('Device_Registry');
     if (devSheet) {
-      const devData = devSheet.getDataRange().getValues();
+      const devRg = devSheet.getDataRange();
+      const devData = devRg.getValues();
+      const devDisp = typeof devRg.getDisplayValues === 'function' ? devRg.getDisplayValues() : devData;
       const keepDev = [devData[0]];
       for (let i = 1; i < devData.length; i++) {
-        const sid = normalizeStudentId_(devData[i][0]);
+        const rawDevId = pickStudentIdCellSync_(devData[i][0], devDisp[i] ? devDisp[i][0] : devData[i][0]);
+        const sid = normalizeStudentId_(rawDevId);
         if (sid && deletedClassStudents[sid] && !remainingClassStudents[sid]) {
           snapshot.deviceRows.push(devData[i]);
         } else {
@@ -1167,6 +1261,19 @@ function deleteSelectedClasses(selectedClassIds) {
         }
       }
       rewriteSheetRows_(devSheet, keepDev);
+    }
+
+    const baseAll = readSyncBaseAll_(masterSs);
+    const rmBaseKeys = [];
+    baseAll.order.forEach(function(k) {
+      const row = baseAll.map[k];
+      if (row && targetMap[row.classId]) {
+        snapshot.syncBaseRows.push(row);
+        rmBaseKeys.push(k);
+      }
+    });
+    if (rmBaseKeys.length > 0) {
+      writeSyncBaseBatch_(masterSs, [], rmBaseKeys);
     }
 
     saveDeletedClassBackup_(masterSs, snapshot);
@@ -1207,9 +1314,12 @@ function collectMasterClassStudentIds_(classSheet) {
   const upperMap = {};
   const rawMap = {};
   if (classSheet && classSheet.getLastRow() > 1) {
-    const sVals = classSheet.getRange(2, 2, classSheet.getLastRow() - 1, 2).getValues();
+    const rg = classSheet.getRange(2, 2, classSheet.getLastRow() - 1, 2);
+    const sVals = rg.getValues();
+    const sDisp = typeof rg.getDisplayValues === 'function' ? rg.getDisplayValues() : sVals;
     for (let r = 0; r < sVals.length; r++) {
-      const sid = normalizeStudentId_(sVals[r][0], sVals[r][1]);
+      const rawId = pickStudentIdCellSync_(sVals[r][0], sDisp[r] ? sDisp[r][0] : sVals[r][0]);
+      const sid = normalizeStudentId_(rawId, sVals[r][1]);
       if (sid) {
         upperMap[sid.toUpperCase()] = true;
         rawMap[sid] = true;
@@ -1238,7 +1348,10 @@ function partitionAndRewriteSheetByClassCol_(sheet, classColIdx, targetMap, snap
 function rewriteSheetRows_(sheet, rows) {
   sheet.clearContents();
   if (rows && rows.length > 0) {
-    sheet.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
+    const safeRows = rows.map(function(row) {
+      return row.map(safeSheetCell_);
+    });
+    sheet.getRange(1, 1, safeRows.length, safeRows[0].length).setValues(safeRows);
   }
 }
 
@@ -1249,6 +1362,7 @@ function saveDeletedClassBackup_(masterSs, snapshot) {
     backupSheet.hideSheet();
   }
   backupSheet.clearContents();
+  try { backupSheet.getRange('A:A').setNumberFormat('@'); } catch (e) {}
 
   const jsonStr = JSON.stringify(snapshot);
   const chunkSize = 35000;
@@ -1257,7 +1371,9 @@ function saveDeletedClassBackup_(masterSs, snapshot) {
     chunks.push([jsonStr.slice(i, i + chunkSize)]);
   }
   if (chunks.length > 0) {
-    backupSheet.getRange(1, 1, chunks.length, 1).setValues(chunks);
+    const rg = backupSheet.getRange(1, 1, chunks.length, 1);
+    try { rg.setNumberFormat('@'); } catch (e) {}
+    rg.setValues(chunks);
   }
   backupSheet.hideSheet();
 }
@@ -1300,7 +1416,10 @@ function restoreDeletedClassBackup_(masterSs, snapshot) {
       }
       if (rows && rows.length > 0) {
         if (rows[0].length >= 2) cSheet.getRange(1, 2, rows.length, 1).setNumberFormat('@');
-        cSheet.getRange(1, 1, rows.length, rows[0].length).setValues(rows);
+        const safeTabRows = rows.map(function(row) {
+          return row.map(safeSheetCell_);
+        });
+        cSheet.getRange(1, 1, safeTabRows.length, safeTabRows[0].length).setValues(safeTabRows);
       }
     }
 
@@ -1308,6 +1427,9 @@ function restoreDeletedClassBackup_(masterSs, snapshot) {
     appendRowsToSheet_(masterSs.getSheetByName('Sessions_Log'), snapshot.sessionRows);
     appendRowsToSheet_(masterSs.getSheetByName('Attendance_Log'), snapshot.attendanceRows);
     appendRowsToSheet_(masterSs.getSheetByName('Device_Registry'), snapshot.deviceRows);
+    if (Array.isArray(snapshot.syncBaseRows) && snapshot.syncBaseRows.length > 0) {
+      writeSyncBaseBatch_(masterSs, snapshot.syncBaseRows, []);
+    }
     SpreadsheetApp.flush();
     return { busy: false };
   });
@@ -1358,7 +1480,10 @@ function invalidateCachesAfterClassMutation_(snapshot) {
 function appendRowsToSheet_(sheet, rows) {
   if (!sheet || !rows || rows.length === 0) return;
   const startRow = sheet.getLastRow() + 1;
-  sheet.getRange(startRow, 1, rows.length, rows[0].length).setValues(rows);
+  const safeRows = rows.map(function(row) {
+    return row.map(safeSheetCell_);
+  });
+  sheet.getRange(startRow, 1, safeRows.length, safeRows[0].length).setValues(safeRows);
 }
 
 
@@ -1500,13 +1625,13 @@ function openAttendanceStyleDialog() {
 function saveAttendanceStyleSettings(styleCfg) {
   const clean = {
     mode: String(styleCfg.mode || 'CENTER'),
-    presentText: String(styleCfg.presentText !== undefined ? styleCfg.presentText : ''),
+    presentText: safeSheetCell_(String(styleCfg.presentText !== undefined ? styleCfg.presentText : '')),
     presentBg: String(styleCfg.presentBg || ''),
-    lateText: String(styleCfg.lateText !== undefined ? styleCfg.lateText : ''),
+    lateText: safeSheetCell_(String(styleCfg.lateText !== undefined ? styleCfg.lateText : '')),
     lateBg: String(styleCfg.lateBg || ''),
-    excusedText: String(styleCfg.excusedText !== undefined ? styleCfg.excusedText : ''),
+    excusedText: safeSheetCell_(String(styleCfg.excusedText !== undefined ? styleCfg.excusedText : '')),
     excusedBg: String(styleCfg.excusedBg !== undefined ? styleCfg.excusedBg : '#ff9900'),
-    absentText: String(styleCfg.absentText !== undefined ? styleCfg.absentText : 'x'),
+    absentText: safeSheetCell_(String(styleCfg.absentText !== undefined ? styleCfg.absentText : 'x')),
     absentBg: String(styleCfg.absentBg || '')
   };
   PropertiesService.getScriptProperties().setProperty(ATTENDANCE_STYLE_PROP_KEY, JSON.stringify(clean));
@@ -1728,11 +1853,33 @@ function syncStyleKey_() {
 function ensureWebPre_(masterSs, env, classId) {
   if (!env.pre) {
     const a = masterSs.getSheetByName('Attendance_Log');
-    env.pre = { attData: a ? a.getDataRange().getValues() : [], classValues: {} };
+    let attData = [];
+    if (a) {
+      const aRg = a.getDataRange();
+      attData = aRg.getValues();
+      const aDisp = typeof aRg.getDisplayValues === 'function' ? aRg.getDisplayValues() : attData;
+      for (let i = 1; i < attData.length; i++) {
+        if (attData[i].length > 4 && aDisp[i]) {
+          attData[i][4] = pickStudentIdCellSync_(attData[i][4], aDisp[i][4]);
+        }
+      }
+    }
+    env.pre = { attData: attData, classValues: {} };
   }
   if (!Object.prototype.hasOwnProperty.call(env.pre.classValues, classId)) {
     const s = masterSs.getSheetByName(classId);
-    env.pre.classValues[classId] = s ? s.getDataRange().getValues() : null;
+    let cVals = null;
+    if (s) {
+      const sRg = s.getDataRange();
+      cVals = sRg.getValues();
+      const sDisp = typeof sRg.getDisplayValues === 'function' ? sRg.getDisplayValues() : cVals;
+      for (let r = 1; r < cVals.length; r++) {
+        if (cVals[r].length >= 2 && sDisp[r]) {
+          cVals[r][1] = pickStudentIdCellSync_(cVals[r][1], sDisp[r][1]);
+        }
+      }
+    }
+    env.pre.classValues[classId] = cVals;
   }
   return env.pre;
 }
@@ -1741,18 +1888,30 @@ function persistUndoBatch_(undoBatch, waitMs, forceType) {
   if (!undoBatch || undoBatch.length === 0) return { busy: false };
   return withMasterWriteLock_({}, waitMs, function() {
     const p = PropertiesService.getScriptProperties();
+    const maxBytes = 8800;
     const trimmed = undoBatch.slice();
     let json = JSON.stringify(trimmed);
-    while (json.length > 8500 && trimmed.length > 1) {
+    while (utf8ByteLengthSync_(json) > maxBytes && trimmed.length > 1) {
       trimmed.shift();
       json = JSON.stringify(trimmed);
+    }
+    if (utf8ByteLengthSync_(json) > maxBytes) {
+      try {
+        p.deleteProperty(LAST_SYNC_PROP_KEY);
+        if (forceType && p.getProperty(LAST_ACTION_TYPE_KEY) !== 'CLASS_DELETE') {
+          p.setProperty(LAST_ACTION_TYPE_KEY, '');
+        }
+      } catch (e) {}
+      return { busy: false, oversized: true };
     }
     try {
       p.setProperty(LAST_SYNC_PROP_KEY, json);
       if (forceType || p.getProperty(LAST_ACTION_TYPE_KEY) !== 'CLASS_DELETE') {
         p.setProperty(LAST_ACTION_TYPE_KEY, 'ATTENDANCE_SYNC');
       }
-    } catch (e) {}
+    } catch (e) {
+      try { p.deleteProperty(LAST_SYNC_PROP_KEY); } catch (e2) {}
+    }
     return { busy: false };
   });
 }
@@ -1896,10 +2055,18 @@ function syncClassDays_(masterSs, env, classId, className, groups, opts) {
     if (d.skip || !d.merge || Object.keys(d.merge.toSheet).length === 0) return;
     if (opts.deadlineMs && Date.now() >= opts.deadlineMs) { d.skip = true; return; }
     try {
-      const res = updateTargetAttendanceFile_(ti, classId, className, d.g.day, d.g.month, d.merge.toSheet, null, d.needRead ? d.sheetMarks : expectedMarksFromBase_(d.be.base, d.merge.toSheet));
+      if (ti.isGoogleSheet && cur > 0) {
+        try {
+          const preWriteMs = DriveApp.getFileById(ti.fileId).getLastUpdated().getTime();
+          if (preWriteMs > 0 && preWriteMs !== cur) d.concurrentEdit = true;
+        } catch (e) {}
+      }
+      const targetYear = d.g.dayKey && /^\d{4}/.test(String(d.g.dayKey)) ? parseInt(String(d.g.dayKey).slice(0, 4), 10) : null;
+      const res = updateTargetAttendanceFile_(ti, classId, className, d.g.day, d.g.month, d.merge.toSheet, null, d.needRead ? d.sheetMarks : expectedMarksFromBase_(d.be.base, d.merge.toSheet), targetYear);
       d.written = res;
       d.afterMs = Number(res && res.afterModifiedMs) || 0;
       d.skippedSids = (res && res.skippedSids) || [];
+      if (res && res.concurrentModified) d.concurrentEdit = true;
       if (!res.previousCells || res.previousCells.length > 0) out.undoEntries.push(buildAttendanceUndoEntry_(classId, className, ti, res, d.g, null));
       out.worked = true;
     } catch (err) {
@@ -1931,11 +2098,14 @@ function syncClassDays_(masterSs, env, classId, className, groups, opts) {
       let retry = false;
       // Cells the Sheet writer skipped (edited meanwhile) stay unagreed: merged again next run
       (d.skippedSids || []).forEach(function(sid) { revert(sid); retry = true; });
+      if (d.concurrentEdit) retry = true;
       // Web changed after the snapshot (e.g. a check-in): do not overwrite it with the older Sheet value
       let toWebNow = m.toWeb;
-      if (Object.keys(m.toWeb).length > 0) {
-        let fresh = null;
+      let fresh = null;
+      if (Object.keys(m.toWeb).length > 0 || (d.written && Object.keys(m.toSheet).length > 0)) {
         try { fresh = getMergedAttendanceStatusMap_(masterSs, classId, d.g) || {}; } catch (e) { fresh = null; }
+      }
+      if (Object.keys(m.toWeb).length > 0) {
         toWebNow = {};
         Object.keys(m.toWeb).forEach(function(sid) {
           if (fresh && has(fresh, sid) && fresh[sid] !== d.web[sid]) { revert(sid); retry = true; }
@@ -1954,13 +2124,17 @@ function syncClassDays_(masterSs, env, classId, className, groups, opts) {
         if (ok) {
           touchedWeb = true;
           d.pulledCount = toWebKeys.length;
+          toWebKeys.forEach(function(sid) { d.web[sid] = toWebNow[sid]; });
         } else {
           out.errors++;
           toWebKeys.forEach(revert);
           retry = true;
         }
       }
-      const ms = retry ? (d.be ? d.be.sheetModifiedMs : 0) : (d.written ? d.afterMs : cur);
+      const postMs = d.written ? (d.afterMs || cur) : cur;
+      const ms = retry
+        ? ((d.be && d.be.sheetModifiedMs && d.be.sheetModifiedMs !== postMs && d.needRead) ? d.be.sheetModifiedMs : 0)
+        : (d.written ? d.afterMs : cur);
       const prev = d.be;
       const same = !!prev && prev.paused === 0 && prev.fileId === ti.fileId && prev.styleHash === env.styleNow &&
         prev.sheetModifiedMs === ms && JSON.stringify(prev.base) === JSON.stringify(finalBase);
@@ -1969,8 +2143,16 @@ function syncClassDays_(masterSs, env, classId, className, groups, opts) {
       }
     });
     if (commitDays.length > 0 && (touchedWeb || commitDays.some(function(d) { return d.written || d.mode === 'FIRST'; }))) {
-      const last = commitDays[commitDays.length - 1];
-      try { updateMasterClassSheet_(masterSs, classId, last.g, last.web); } catch (e) {}
+      if (typeof rebuildSingleClassGrid === 'function') {
+        const last = commitDays[commitDays.length - 1];
+        try { updateMasterClassSheet_(masterSs, classId, last.g, last.web); } catch (e) {}
+      } else {
+        commitDays.forEach(function(d) {
+          if (d.pulledCount || d.written || d.mode === 'FIRST') {
+            try { updateMasterClassSheet_(masterSs, classId, d.g, d.web); } catch (e) {}
+          }
+        });
+      }
     }
     if (upserts.length > 0) writeSyncBaseBatch_(masterSs, upserts, []);
     return { busy: false };
@@ -2064,10 +2246,18 @@ function syncPad2_(n) {
 }
 
 function normSyncDayKey_(v) {
-  if (v && typeof v.getTime === 'function' && !isNaN(v.getTime())) {
+  if (isDateLikeSync_(v)) {
+    try {
+      if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+        return Utilities.formatDate(v, reportTz_(), 'yyyy-MM-dd');
+      }
+    } catch (e) {}
     return v.getFullYear() + '-' + syncPad2_(v.getMonth() + 1) + '-' + syncPad2_(v.getDate());
   }
-  return String(v === undefined || v === null ? '' : v).trim();
+  const s = String(v === undefined || v === null ? '' : v).trim();
+  const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return m[1] + '-' + syncPad2_(parseInt(m[2], 10)) + '-' + syncPad2_(parseInt(m[3], 10));
+  return s;
 }
 
 function syncPausedValue_(v) {
@@ -2219,7 +2409,8 @@ function importPastDaysFromSheet_(masterSs, classId, targetInfo, dateColumns, op
   const todayKey = now.getFullYear() + '-' + syncPad2_(now.getMonth() + 1) + '-' + syncPad2_(now.getDate());
   const baseMap = readSyncBaseAll_(masterSs).map;
   const candidates = (dateColumns || []).filter(function(dc) {
-    return dc && dc.dayKey && dc.dayKey < todayKey && !baseMap[syncBaseKey_(classId, dc.dayKey)];
+    const existingBe = dc && dc.dayKey ? baseMap[syncBaseKey_(classId, dc.dayKey)] : null;
+    return dc && dc.dayKey && dc.dayKey < todayKey && (!existingBe || existingBe.paused === SYNC_SKIP_DAY);
   });
   if (candidates.length === 0) return 0;
   const groups = (opts && opts.groups) || getGroupedSessionsByClassDate_(masterSs).filter(function(g) { return g.classId === classId; });
@@ -2240,7 +2431,7 @@ function importPastDaysFromSheet_(masterSs, classId, targetInfo, dateColumns, op
   if (imports.length === 0) return 0;
   const styleNow = syncStyleKey_();
   const upserts = [];
-  const res = withMasterWriteLock_({}, (opts && opts.lockWaitMs) || SYNC2W_LOCK_WAIT_MS, function() {
+  const res = withMasterWriteLock_(opts || {}, (opts && opts.lockWaitMs) || SYNC2W_LOCK_WAIT_MS, function() {
     imports.forEach(function(it) {
       const wr = writeManualMarksForDay_(masterSs, classId, it.dayKey, it.marks, { lockHeld: true, actor: 'SHEET_IMPORT' });
       if (wr && wr.ok) {
@@ -2719,7 +2910,9 @@ function parseDateString_(s) {
   if (parts.length === 3 && parts[0].length === 4) {
     if (!parts[2]) return null;
     const p2 = parseInt(parts[2], 10);
-    if (p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) {
+    if (p0 >= 2000 && p0 <= 2100 && p1 >= 1 && p1 <= 12 && p2 >= 1 && p2 <= 31) {
+      const dt = new Date(Date.UTC(p0, p1 - 1, p2));
+      if (dt.getUTCFullYear() !== p0 || dt.getUTCMonth() !== p1 - 1 || dt.getUTCDate() !== p2) return null;
       return { year: p0, month: p1, day: p2 };
     }
     return null;
@@ -2732,7 +2925,11 @@ function parseDateString_(s) {
       if (!parts[2] || parts[2].length < 2) return null;
       yr = parseInt(parts[2], 10);
       if (yr < 100) yr += 2000;
+      if (yr < 2000 || yr > 2100) return null;
     }
+    const checkYr = yr !== null ? yr : 2024;
+    const dt = new Date(Date.UTC(checkYr, p1 - 1, p0));
+    if (dt.getUTCFullYear() !== checkYr || dt.getUTCMonth() !== p1 - 1 || dt.getUTCDate() !== p0) return null;
     return { day: p0, month: p1, year: yr };
   }
 
@@ -2763,21 +2960,15 @@ function getStudentIdRule_() {
 
 function normalizeStudentId_(val, optionalNameVal) {
   if (val === null || val === undefined || val === '') return '';
-  let s = String(val).trim();
-  if (s.endsWith('.0')) s = s.slice(0, -2);
+  let s = String(val)
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .replace(/^'+/, '')
+    .trim();
+  if (s.length > 2 && s.endsWith('.0')) s = s.slice(0, -2);
   const idRule = getStudentIdRule_();
-  if (s.length < idRule.minLen || s.length > idRule.maxLen) return '';
 
-  // Must start and end with alphanumeric and contain only alphanumeric, '-', '_', '.' (single-character IDs allowed only when minLen is 1)
-  if (!/^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(s)) return '';
-
-  // Must contain at least minDigits digits (default 2) to prevent matching normal words or single digits
-  const digitMatches = s.match(/\d/g);
-  if ((digitMatches ? digitMatches.length : 0) < idRule.minDigits) return '';
-
-  // Reject date-like strings (e.g. "28-10-2026" or "28/10")
-  if (parseDateString_(s) !== null) return '';
-
+  let hasValidName = false;
   if (optionalNameVal !== undefined) {
     const nameStr = String(optionalNameVal || '').trim();
     if (!nameStr) return '';
@@ -2791,7 +2982,24 @@ function normalizeStudentId_(val, optionalNameVal) {
     ) {
       return '';
     }
+    if (/^\d+$/.test(nameStr) || parseDateString_(nameStr) !== null) return '';
+    hasValidName = true;
   }
+
+  const effMinLen = hasValidName ? Math.min(idRule.minLen, 2) : idRule.minLen;
+  const effMinDigits = hasValidName ? Math.min(idRule.minDigits, 1) : idRule.minDigits;
+
+  if (s.length < effMinLen || s.length > idRule.maxLen) return '';
+
+  // Must start and end with alphanumeric and contain only alphanumeric, '-', '_', '.' (single-character IDs allowed only when minLen is 1)
+  if (!/^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(s)) return '';
+
+  // Must contain at least effMinDigits digits to prevent matching normal words or single digits
+  const digitMatches = s.match(/\d/g);
+  if ((digitMatches ? digitMatches.length : 0) < effMinDigits) return '';
+
+  // Reject date-like strings when no valid student name accompanies the row (e.g. date header "28-10-2026" or "28/10")
+  if (!hasValidName && parseDateString_(s) !== null) return '';
 
   return typeof normalizeId === 'function' ? normalizeId(s) : String(s).trim().toUpperCase();
 }
@@ -2799,11 +3007,34 @@ function normalizeStudentId_(val, optionalNameVal) {
 /**
  * Check if a cell value/display string represents a valid attendance date header (Date object or dd/mm).
  */
-function parseDateCell_(rawVal, dispVal) {
-  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
-    return { day: rawVal.getDate(), month: rawVal.getMonth() + 1, year: rawVal.getFullYear() };
-  }
+function parseDateCell_(rawVal, dispVal, tzOpt) {
   const parsed = parseDateString_(dispVal);
+  if (parsed && parsed.year) {
+    return { day: parsed.day, month: parsed.month, year: parsed.year };
+  }
+  if (isDateLikeSync_(rawVal)) {
+    let y = null, m = null, d = null;
+    try {
+      if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+        const iso = Utilities.formatDate(rawVal, tzOpt || reportTz_(), 'yyyy-MM-dd');
+        const pts = String(iso || '').split('-');
+        if (pts.length === 3) {
+          y = parseInt(pts[0], 10);
+          m = parseInt(pts[1], 10);
+          d = parseInt(pts[2], 10);
+        }
+      }
+    } catch (e) {}
+    if (!y || !m || !d) {
+      y = rawVal.getFullYear();
+      m = rawVal.getMonth() + 1;
+      d = rawVal.getDate();
+    }
+    if (parsed) {
+      return { day: parsed.day, month: parsed.month, year: y || null };
+    }
+    return { day: d, month: m, year: y };
+  }
   if (parsed) {
     return { day: parsed.day, month: parsed.month, year: parsed.year || null };
   }
@@ -2847,31 +3078,40 @@ function detectSheetLayout_(sheet) {
 
   for (let r = 0; r < Math.min(maxScanRows, 16); r++) {
     let rowIdCol = -1;
+    let bestIdScore = 0;
     let rowNameCol = -1;
 
     for (let c = 0; c < Math.min(maxScanCols, 10); c++) {
       const cellKey = normalizeMatchKey_(dispGrid[r][c]);
       if (!cellKey) continue;
 
-      if (rowIdCol === -1) {
-        for (let k = 0; k < idKeywords.length; k++) {
-          const kw = idKeywords[k];
-          if (cellKey === kw || (kw !== 'ID' && cellKey.indexOf(kw) !== -1)) {
+      for (let k = 0; k < idKeywords.length; k++) {
+        const kw = idKeywords[k];
+        const exact = cellKey === kw;
+        const sub = !exact && kw !== 'ID' && cellKey.indexOf(kw) !== -1;
+        if (exact || sub) {
+          const score = (idKeywords.length - k) * 10 + (exact ? 5 : 0);
+          if (score > bestIdScore) {
+            bestIdScore = score;
             rowIdCol = c;
-            break;
           }
+          break;
         }
       }
+    }
 
-      if (rowNameCol === -1 && c !== rowIdCol) {
-        for (let k = 0; k < nameKeywords.length; k++) {
-          const kw = nameKeywords[k];
-          if (cellKey === kw || (kw !== 'NAME' && cellKey.indexOf(kw) !== -1)) {
-            rowNameCol = c;
-            break;
-          }
+    for (let c = 0; c < Math.min(maxScanCols, 10); c++) {
+      if (c === rowIdCol) continue;
+      const cellKey = normalizeMatchKey_(dispGrid[r][c]);
+      if (!cellKey) continue;
+      for (let k = 0; k < nameKeywords.length; k++) {
+        const kw = nameKeywords[k];
+        if (cellKey === kw || (kw !== 'NAME' && cellKey.indexOf(kw) !== -1)) {
+          rowNameCol = c;
+          break;
         }
       }
+      if (rowNameCol !== -1) break;
     }
 
     if (rowIdCol !== -1) {
@@ -2909,15 +3149,18 @@ function detectSheetLayout_(sheet) {
         isTwoColName = true;
       } else if (nextHeaderKey === '') {
         // Header cell is blank (common when "Họ và tên" is merged across 2 columns).
-        // Check if rows below nextColIdx contain name words rather than attendance marks or numbers.
+        // Require consistent name-part values across populated rows so sparse note/group columns do not false-trigger.
+        let nonEmptyLeft = 0;
         let sampleNameCells = 0;
-        for (let rr = detectedHeaderRowIdx + 1; rr < Math.min(maxScanRows, detectedHeaderRowIdx + 8); rr++) {
+        for (let rr = detectedHeaderRowIdx + 1; rr < Math.min(maxScanRows, detectedHeaderRowIdx + 10); rr++) {
+          const leftVal = String(dispGrid[rr][detectedNameColIdx] || '').trim();
           const sampleVal = String(dispGrid[rr][nextColIdx] || '').trim();
+          if (leftVal) nonEmptyLeft++;
           if (sampleVal.length >= 2 && !/^(P|L|A|X|V|-|\d+)$/i.test(sampleVal) && !parseDateCell_(rawGrid[rr][nextColIdx], sampleVal)) {
             sampleNameCells++;
           }
         }
-        if (sampleNameCells >= 1) {
+        if ((sampleNameCells >= 2 || (nonEmptyLeft === 1 && sampleNameCells === 1)) && sampleNameCells * 2 >= nonEmptyLeft) {
           isTwoColName = true;
         }
       }
@@ -2950,7 +3193,9 @@ function detectSheetLayout_(sheet) {
   let dataStartRowIdx = Math.max(detectedHeaderRowIdx, bestDateRowIdx) + 1;
   for (let r = dataStartRowIdx; r < maxScanRows; r++) {
     const candidateId = dispGrid[r][detectedIdColIdx];
-    const candidateName = dispGrid[r][detectedNameColIdx];
+    const part1 = String(dispGrid[r][detectedNameColIdx] || '').trim();
+    const part2 = isTwoColName ? String(dispGrid[r][detectedNameColIdx + 1] || '').trim() : '';
+    const candidateName = (part1 + (part2 ? ' ' + part2 : '')).trim();
     if (normalizeStudentId_(candidateId, candidateName)) {
       dataStartRowIdx = r;
       break;
@@ -3247,7 +3492,8 @@ function extractRosterFromTargetFile_(targetInfo, classId, className) {
       let sessionDates = [];
       const dRowIdx = layout.dateRow - 1;
       if (dRowIdx >= 0 && dRowIdx < metaRows) {
-        const scannedDates = scanSheetDateColumns_(rawTop[dRowIdx], dispTop[dRowIdx], layout.dateStartCol - 1, totalCols, layout.dateStartCol);
+        const ssTz = (ss && typeof ss.getSpreadsheetTimeZone === 'function' ? ss.getSpreadsheetTimeZone() : '') || reportTz_();
+        const scannedDates = scanSheetDateColumns_(rawTop[dRowIdx], dispTop[dRowIdx], layout.dateStartCol - 1, totalCols, layout.dateStartCol, ssTz);
         sessionDates = scannedDates.sessionDates;
         detectedDateCols = scannedDates.columns;
       }
@@ -3261,7 +3507,7 @@ function extractRosterFromTargetFile_(targetInfo, classId, className) {
     const rows = infoRange.getValues();
     const idDispCol = sheet.getRange(layout.dataStartRow, layout.idCol, numRows, 1).getDisplayValues();
     for (let i = 0; i < rows.length; i++) {
-      rows[i][layout.idCol - 1] = typeof pickStudentIdCell_ === 'function' ? pickStudentIdCell_(rows[i][layout.idCol - 1], idDispCol[i][0]) : rows[i][layout.idCol - 1];
+      rows[i][layout.idCol - 1] = pickStudentIdCellSync_(rows[i][layout.idCol - 1], idDispCol[i][0]);
     }
     let infoBgs = null;
     let infoFontColors = null;
@@ -3390,40 +3636,75 @@ function saveClassScheduleMetaFromSheet_(classId, combinedHeaderText, sessionDat
   });
 }
 
-function scanSheetDateColumns_(rawRow, dispRow, startIdx0, endIdx0, baseColNumber) {
+function scanSheetDateColumns_(rawRow, dispRow, startIdx0, endIdx0, baseColNumber, tzOpt) {
   const sessionDates = [];
   const columns = [];
-  let runningYear = new Date().getFullYear();
-  let prevMonth = null;
+  const parsedCols = [];
   for (let idx = startIdx0; idx < endIdx0; idx++) {
-    const parsed = parseDateCell_(rawRow[idx], dispRow[idx]);
-    if (parsed) {
-      let yr = parsed.year;
-      if (!yr) {
-        if (prevMonth !== null && parsed.month < prevMonth && (prevMonth - parsed.month) >= 6) {
-          runningYear++;
-        }
-        yr = runningYear;
-      } else {
-        runningYear = yr;
-      }
-      prevMonth = parsed.month;
-      const dd = ('0' + parsed.day).slice(-2);
-      const mm = ('0' + parsed.month).slice(-2);
-      const dayKey = yr + '-' + mm + '-' + dd;
-      const colNumber = baseColNumber + (idx - startIdx0);
-      sessionDates.push(dayKey);
-      columns.push({
-        colIdx0: colNumber - 1,
-        colNumber: colNumber,
-        day: parsed.day,
-        month: parsed.month,
-        year: yr,
-        dayKey: dayKey,
-        displayDate: dd + '/' + mm + '/' + yr,
-        label: dd + '/' + mm
-      });
+    const parsed = parseDateCell_(rawRow[idx], dispRow[idx], tzOpt);
+    if (parsed) parsedCols.push({ idx: idx, parsed: parsed });
+  }
+  if (parsedCols.length === 0) return { sessionDates: sessionDates, columns: columns };
+
+  const curNow = new Date();
+  const curYear = curNow.getFullYear();
+  const curMonth = curNow.getMonth() + 1;
+  let runningYear = curYear;
+
+  let firstExplicitPos = -1;
+  for (let i = 0; i < parsedCols.length; i++) {
+    if (parsedCols[i].parsed.year) { firstExplicitPos = i; break; }
+  }
+  if (firstExplicitPos > 0) {
+    let rollbacks = 0;
+    for (let i = 1; i <= firstExplicitPos; i++) {
+      const pm = parsedCols[i - 1].parsed.month;
+      const cm = parsedCols[i].parsed.month;
+      if (cm < pm && (pm - cm) >= 6) rollbacks++;
     }
+    runningYear = parsedCols[firstExplicitPos].parsed.year - rollbacks;
+  } else if (firstExplicitPos === -1) {
+    let totalRollovers = 0;
+    for (let i = 1; i < parsedCols.length; i++) {
+      const pm = parsedCols[i - 1].parsed.month;
+      const cm = parsedCols[i].parsed.month;
+      if (cm < pm && (pm - cm) >= 6) totalRollovers++;
+    }
+    const firstMonth = parsedCols[0].parsed.month;
+    if (firstMonth > curMonth + 2) {
+      runningYear = curYear - (totalRollovers > 0 ? totalRollovers : 1);
+    }
+  }
+
+  let prevMonth = null;
+  for (let i = 0; i < parsedCols.length; i++) {
+    const idx = parsedCols[i].idx;
+    const parsed = parsedCols[i].parsed;
+    let yr = parsed.year;
+    if (!yr) {
+      if (prevMonth !== null && parsed.month < prevMonth && (prevMonth - parsed.month) >= 6) {
+        runningYear++;
+      }
+      yr = runningYear;
+    } else {
+      runningYear = yr;
+    }
+    prevMonth = parsed.month;
+    const dd = ('0' + parsed.day).slice(-2);
+    const mm = ('0' + parsed.month).slice(-2);
+    const dayKey = yr + '-' + mm + '-' + dd;
+    const colNumber = baseColNumber + (idx - startIdx0);
+    sessionDates.push(dayKey);
+    columns.push({
+      colIdx0: colNumber - 1,
+      colNumber: colNumber,
+      day: parsed.day,
+      month: parsed.month,
+      year: yr,
+      dayKey: dayKey,
+      displayDate: dd + '/' + mm + '/' + yr,
+      label: dd + '/' + mm
+    });
   }
   return { sessionDates: sessionDates, columns: columns };
 }
@@ -3464,25 +3745,40 @@ function mergeAndSaveClassSessionDates_(classId, sessionDates, extraMetaFields) 
  * `previousCells` lists only the touched cells, and `afterModifiedMs` is the file's modified time after the write.
  * `restoreCells` (Undo) keeps the legacy cell-by-cell restore.
  */
-function updateTargetAttendanceFile_(targetInfo, classId, className, targetDay, targetMonth, cellsToWrite, restoreCells, expectedSheetMarks) {
+function updateTargetAttendanceFile_(targetInfo, classId, className, targetDay, targetMonth, cellsToWrite, restoreCells, expectedSheetMarks, targetYear) {
   const markStyle = getAttendanceStyle_();
 
   return withTargetSpreadsheet_(targetInfo, classId, className, true, function(ss, sheet) {
+    const ssTz = (ss && typeof ss.getSpreadsheetTimeZone === 'function' ? ss.getSpreadsheetTimeZone() : '') || reportTz_();
     const layout = detectSheetLayout_(sheet);
     const lastCol = Math.max(sheet.getLastColumn(), layout.dateStartCol + 35);
     const numCols = Math.min(lastCol - layout.dateStartCol + 1, 100);
 
     const dateRowValues = sheet.getRange(layout.dateRow, layout.dateStartCol, 1, numCols).getValues()[0];
     const dateRowDisplay = sheet.getRange(layout.dateRow, layout.dateStartCol, 1, numCols).getDisplayValues()[0];
-    const scannedDates = scanSheetDateColumns_(dateRowValues, dateRowDisplay, 0, numCols, layout.dateStartCol);
+    const scannedDates = scanSheetDateColumns_(dateRowValues, dateRowDisplay, 0, numCols, layout.dateStartCol, ssTz);
     const refreshedSessionDates = scannedDates.sessionDates;
     const dateColPositions = scannedDates.columns;
+    const effYear = Number(targetYear) || null;
     let targetCol = -1;
 
-    for (let i = 0; i < dateColPositions.length; i++) {
-      if (dateColPositions[i].day === targetDay && dateColPositions[i].month === targetMonth) {
-        targetCol = dateColPositions[i].colNumber;
-        break;
+    if (effYear) {
+      for (let i = 0; i < dateColPositions.length; i++) {
+        if (dateColPositions[i].day === targetDay && dateColPositions[i].month === targetMonth && dateColPositions[i].year === effYear) {
+          targetCol = dateColPositions[i].colNumber;
+          break;
+        }
+      }
+    }
+    if (targetCol === -1 && !effYear) {
+      const curYr = new Date().getFullYear();
+      for (let i = 0; i < dateColPositions.length; i++) {
+        if (dateColPositions[i].day === targetDay && dateColPositions[i].month === targetMonth) {
+          if (targetCol === -1 || dateColPositions[i].year === curYr) {
+            targetCol = dateColPositions[i].colNumber;
+            if (dateColPositions[i].year === curYr) break;
+          }
+        }
       }
     }
 
@@ -3560,7 +3856,8 @@ function updateTargetAttendanceFile_(targetInfo, classId, className, targetDay, 
       for (let i = 0; i < restoreCells.length; i++) {
         const item = restoreCells[i];
         const cell = sheet.getRange(item.row, targetCol);
-        cell.setValue(item.val || '');
+        const val = (item.val !== undefined && item.val !== null) ? item.val : '';
+        cell.setValue(safeSheetCell_(val));
         cell.setBackground(item.bg || null);
       }
       return stats;
@@ -3578,7 +3875,7 @@ function updateTargetAttendanceFile_(targetInfo, classId, className, targetDay, 
     const idAndNameRows = infoRange.getValues();
     const idDispCol = sheet.getRange(layout.dataStartRow, layout.idCol, numRows, 1).getDisplayValues();
     for (let i = 0; i < idAndNameRows.length; i++) {
-      idAndNameRows[i][layout.idCol - 1] = typeof pickStudentIdCell_ === 'function' ? pickStudentIdCell_(idAndNameRows[i][layout.idCol - 1], idDispCol[i][0]) : idAndNameRows[i][layout.idCol - 1];
+      idAndNameRows[i][layout.idCol - 1] = pickStudentIdCellSync_(idAndNameRows[i][layout.idCol - 1], idDispCol[i][0]);
     }
     let infoBgs = null;
     let infoFontColors = null;
@@ -3659,7 +3956,7 @@ function updateTargetAttendanceFile_(targetInfo, classId, className, targetDay, 
     Object.keys(writeGroups).forEach(function(k) {
       const grp = writeGroups[k];
       const rl = sheet.getRangeList(grp.a1);
-      rl.setValue(grp.text);
+      rl.setValue(safeSheetCell_(grp.text));
       if (!grp.keepBg) rl.setBackground(grp.bg || null);
       rl.setHorizontalAlignment('center');
     });
@@ -3723,8 +4020,17 @@ function readDayColumnMarks_(vals, bgs, rowSids, style) {
     const cu = String(raw === undefined || raw === null ? '' : raw).trim().toUpperCase();
     const sm = classifyMarkFromStyle_(cu, bgRaw, style);
     const bgType = classifySheetCellColor_(bgRaw);
+    const bgNorm = normalizeHexKey_(bgRaw);
+    const stObj = style || {};
+    const styleUsesBg = bgNorm && (
+      normalizeHexKey_(stObj.presentBg) === bgNorm ||
+      normalizeHexKey_(stObj.lateBg) === bgNorm ||
+      normalizeHexKey_(stObj.excusedBg) === bgNorm ||
+      normalizeHexKey_(stObj.absentBg) === bgNorm
+    );
     let st;
-    if (sm === 'E' || sm === 'L' || sm === 'P') st = sm;
+    if (bgType === 'RED' && !styleUsesBg) st = 'RED_SKIP';
+    else if (sm === 'E' || sm === 'L' || sm === 'P') st = sm;
     else if (sm === 'A_MANUAL') st = '-';
     else if (bgType === 'RED') st = 'RED_SKIP';
     else if (bgType === 'ORANGE' || cu === 'E' || cu === 'P_EXCUSED') st = 'E';
@@ -3827,6 +4133,7 @@ function isRound2SessionSync_(sessionId, sessionLabel) {
 function getGroupedSessionsByClassDate_(masterSs) {
   const sessSheet = masterSs.getSheetByName('Sessions_Log');
   if (!sessSheet) throw new Error('Sheet \'Sessions_Log\' not found.');
+  const ssTz = (masterSs && typeof masterSs.getSpreadsheetTimeZone === 'function' ? masterSs.getSpreadsheetTimeZone() : '') || reportTz_();
   const data = sessSheet.getDataRange().getValues();
   const displayData = sessSheet.getDataRange().getDisplayValues();
 
@@ -3860,11 +4167,26 @@ function getGroupedSessionsByClassDate_(masterSs) {
     const closedManuallyStr = String(displayData[i][6] || '').trim();
 
     let day = null, month = null, year = null, openedAtMs = 0;
-    if (openedAtRaw instanceof Date && !isNaN(openedAtRaw.getTime())) {
-      day = openedAtRaw.getDate();
-      month = openedAtRaw.getMonth() + 1;
-      year = openedAtRaw.getFullYear();
+    if (isDateLikeSync_(openedAtRaw)) {
       openedAtMs = openedAtRaw.getTime();
+      let fmtOk = false;
+      try {
+        if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.formatDate === 'function') {
+          const iso = Utilities.formatDate(openedAtRaw, ssTz, 'yyyy-MM-dd');
+          const pts = String(iso || '').split('-');
+          if (pts.length === 3) {
+            year = parseInt(pts[0], 10);
+            month = parseInt(pts[1], 10);
+            day = parseInt(pts[2], 10);
+            fmtOk = !!(year && month && day);
+          }
+        }
+      } catch (e) {}
+      if (!fmtOk) {
+        day = openedAtRaw.getDate();
+        month = openedAtRaw.getMonth() + 1;
+        year = openedAtRaw.getFullYear();
+      }
     } else {
       const m = openedAtStr.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
       if (m) {
@@ -3872,12 +4194,17 @@ function getGroupedSessionsByClassDate_(masterSs) {
         month = parseInt(m[2], 10);
         day = parseInt(m[3], 10);
       }
+      const pm = Date.parse(openedAtStr);
+      if (!isNaN(pm)) openedAtMs = pm;
     }
     if (!day || !month) continue;
 
     let closesAtMs = 0;
-    if (closesAtRaw instanceof Date && !isNaN(closesAtRaw.getTime())) {
+    if (isDateLikeSync_(closesAtRaw)) {
       closesAtMs = closesAtRaw.getTime();
+    } else if (closesAtRaw) {
+      const cm = Date.parse(String(closesAtRaw));
+      if (!isNaN(cm)) closesAtMs = cm;
     }
     const isClosed = closedManuallyStr.length > 0 || (closesAtMs > 0 && Date.now() > closesAtMs);
 
@@ -3933,57 +4260,94 @@ function getClassEndTimeOnCalendarMs_(masterSs, classId, now, openedAtMs) {
   try {
     const cal = CalendarApp.getDefaultCalendar();
     const events = cal.getEventsForDay(now);
+    const escId = String(classId || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const idRe = escId ? new RegExp('(?:^|[^A-Za-z0-9])' + escId + '(?:[^A-Za-z0-9]|$)', 'i') : null;
+    let latestCalEndMs = 0;
     for (let i = 0; i < events.length; i++) {
+      if (typeof events[i].isAllDayEvent === 'function' && events[i].isAllDayEvent()) continue;
       const title = events[i].getTitle() || '';
-      if (title.indexOf(classId) !== -1) {
-        return events[i].getEndTime().getTime();
+      if (idRe && idRe.test(title)) {
+        const endT = events[i].getEndTime().getTime();
+        if (endT > latestCalEndMs) latestCalEndMs = endT;
       }
     }
+    if (latestCalEndMs > 0) return latestCalEndMs;
   } catch (e) {}
 
   let endHour = 17, endMin = 30;
+  let hasExplicitPeriod = false;
   try {
-    const cfgSheet = masterSs.getSheetByName('Classes_Config');
-    if (cfgSheet) {
-      const cfg = cfgSheet.getDataRange().getValues();
-      for (let i = 1; i < cfg.length; i++) {
-        if (String(cfg[i][0] || '').trim() === classId) {
-          const cname = String(cfg[i][1] || '');
-          if (cname.indexOf('13-15') !== -1 || cname.indexOf('131415') !== -1 || cname.toLowerCase().indexOf('evening') !== -1 || cname.toLowerCase().indexOf('tối') !== -1) {
-            endHour = 20; endMin = 0;
-          } else if (cname.indexOf('10-12') !== -1 || cname.indexOf('101112') !== -1) {
-            endHour = 17; endMin = 30;
-          } else if (cname.indexOf('7-9') !== -1 || cname.indexOf('789') !== -1) {
-            endHour = 15; endMin = 0;
-          } else if (cname.indexOf('4-6') !== -1 || cname.indexOf('456') !== -1) {
-            endHour = 11; endMin = 30;
-          } else if (cname.indexOf('1-3') !== -1 || cname.indexOf('123') !== -1) {
-            endHour = 9; endMin = 0;
-          }
-          break;
-        }
-      }
+    const rawMeta = PropertiesService.getScriptProperties().getProperty('QR_CLASS_SCHEDULE_META_MAP');
+    const meta = rawMeta ? (JSON.parse(rawMeta)[classId] || null) : null;
+    if (meta && Number(meta.endPeriod) >= 1 && Number(meta.endPeriod) <= 18) {
+      const ep = Number(meta.endPeriod);
+      const totalMin = ep <= 6 ? 390 + ep * 50 : 750 + (ep - 6) * 50;
+      endHour = Math.floor(totalMin / 60);
+      endMin = totalMin % 60;
+      hasExplicitPeriod = true;
     }
   } catch (e) {}
 
+  if (!hasExplicitPeriod) {
+    try {
+      const cfgSheet = masterSs.getSheetByName('Classes_Config');
+      if (cfgSheet) {
+        const cfg = cfgSheet.getDataRange().getValues();
+        for (let i = 1; i < cfg.length; i++) {
+          if (String(cfg[i][0] || '').trim() === classId) {
+            const rawName = String(cfg[i][1] || '');
+            // Strip full dates like 21-3-2026 or 21/03/2026 before checking period ranges
+            const cleaned = rawName.replace(/\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/g, ' ');
+            const compactM = cleaned.match(/(?:ti[eế]t|t|ca)?\s*\b(123|456|789|101112|131415|161718)\b/i);
+            const rangeM = cleaned.match(/(?:ti[eế]t|t|periods?)?\s*[:.]?\s*\b(\d{1,2})\s*[-–→to]\s*(\d{1,2})\b/i);
+            let sp = 0, ep = 0;
+            if (compactM) {
+              const pMap = { '123': [1, 3], '456': [4, 6], '789': [7, 9], '101112': [10, 12], '131415': [13, 15], '161718': [16, 18] };
+              const pair = pMap[compactM[1]];
+              if (pair) { sp = pair[0]; ep = pair[1]; }
+            } else if (rangeM) {
+              const sNum = parseInt(rangeM[1], 10);
+              const eNum = parseInt(rangeM[2], 10);
+              if (sNum >= 1 && eNum >= sNum && eNum <= 18 && (eNum - sNum) <= 6) {
+                sp = sNum; ep = eNum;
+              }
+            }
+            if (ep >= 1) {
+              const totalMin = ep <= 6 ? 390 + ep * 50 : 750 + (ep - 6) * 50;
+              endHour = Math.floor(totalMin / 60);
+              endMin = totalMin % 60;
+              hasExplicitPeriod = true;
+            } else if (/\b(evening|t[oố]i)\b/i.test(cleaned)) {
+              endHour = 20; endMin = 0;
+              hasExplicitPeriod = true;
+            }
+            break;
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
+  let openedWindowEndMs = 0;
   if (openedAtMs > 0) {
     const openedDate = new Date(openedAtMs);
     const h = openedDate.getHours() + openedDate.getMinutes() / 60;
-    if (h >= 17.25) {
-      endHour = 20; endMin = 0;
-    } else if (h >= 14.75) {
-      endHour = 17; endMin = 30;
-    } else if (h >= 12.25) {
-      endHour = 15; endMin = 0;
-    } else if (h >= 8.75) {
-      endHour = 11; endMin = 30;
-    } else {
-      endHour = 9; endMin = 0;
-    }
+    let oh = 9, om = 0;
+    if (h >= 17.25) { oh = 20; om = 0; }
+    else if (h >= 14.75) { oh = 17; om = 30; }
+    else if (h >= 12.25) { oh = 15; om = 0; }
+    else if (h >= 8.75) { oh = 11; om = 30; }
+    openedWindowEndMs = Math.max(new Date(now.getFullYear(), now.getMonth(), now.getDate(), oh, om, 0).getTime(), openedAtMs);
   }
 
-  const fallbackEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), endHour, endMin, 0);
-  return Math.max(fallbackEnd.getTime(), openedAtMs || 0);
+  const periodEndMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), endHour, endMin, 0).getTime();
+  if (hasExplicitPeriod) {
+    return Math.max(periodEndMs, openedWindowEndMs);
+  }
+  if (openedWindowEndMs > 0) {
+    return openedWindowEndMs;
+  }
+  return periodEndMs;
 }
 
 function getMergedAttendanceStatusMap_(masterSs, classId, sessionGroup, pre) {
@@ -3997,7 +4361,9 @@ function getMergedAttendanceStatusMap_(masterSs, classId, sessionGroup, pre) {
   const preClassValues = pre && pre.classValues ? pre.classValues[classId] : null;
   const classSheet = pre && pre.classValues ? null : masterSs.getSheetByName(classId);
   if (classSheet || preClassValues) {
-    const values = preClassValues || classSheet.getDataRange().getValues();
+    const cRg = classSheet ? classSheet.getDataRange() : null;
+    const values = preClassValues || cRg.getValues();
+    const dispValues = preClassValues ? preClassValues : (typeof cRg.getDisplayValues === 'function' ? cRg.getDisplayValues() : values);
     if (values.length > 1) {
       const headers = values[0].map(function(h) { return String(h).trim(); });
       const matchedFinalCols = [];
@@ -4014,7 +4380,8 @@ function getMergedAttendanceStatusMap_(masterSs, classId, sessionGroup, pre) {
       }
 
       for (let r = 1; r < values.length; r++) {
-        const sid = normalizeStudentId_(values[r][1], values[r][2]);
+        const rawSid = pickStudentIdCellSync_(values[r][1], dispValues[r] ? dispValues[r][1] : values[r][1]);
+        const sid = normalizeStudentId_(rawSid, values[r][2]);
         if (!sid) continue;
         const key = sid.toUpperCase();
         allKeys[key] = true;
@@ -4029,6 +4396,15 @@ function getMergedAttendanceStatusMap_(masterSs, classId, sessionGroup, pre) {
     }
   }
 
+  const rosterStrippedMap = {};
+  Object.keys(allKeys).forEach(function(k) {
+    if (/^0\d+$/.test(k)) {
+      const stripped = k.replace(/^0+/, '') || '0';
+      if (!rosterStrippedMap[stripped]) rosterStrippedMap[stripped] = k;
+      else rosterStrippedMap[stripped] = '__AMBIGUOUS__';
+    }
+  });
+
   const sessionIdSet = {};
   let hasP2Session = Boolean(sessionGroup.p2Opened);
   for (let i = 0; i < sessionGroup.sessionIds.length; i++) {
@@ -4040,16 +4416,22 @@ function getMergedAttendanceStatusMap_(masterSs, classId, sessionGroup, pre) {
   const preAttData = pre && pre.attData ? pre.attData : null;
   const attSheet = preAttData ? null : masterSs.getSheetByName('Attendance_Log');
   if (attSheet || preAttData) {
-    const attData = preAttData || attSheet.getDataRange().getValues();
+    const aRg = attSheet ? attSheet.getDataRange() : null;
+    const attData = preAttData || aRg.getValues();
+    const attDisp = preAttData ? preAttData : (typeof aRg.getDisplayValues === 'function' ? aRg.getDisplayValues() : attData);
     for (let i = 1; i < attData.length; i++) {
       const rowSessId = String(attData[i][2] || '').trim();
       const rowClassId = String(attData[i][3] || '').trim();
       if (sessionIdSet[rowSessId] && rowClassId === classId) {
-        const sid = normalizeStudentId_(attData[i][4]);
+        const rawAttSid = pickStudentIdCellSync_(attData[i][4], attDisp[i] ? attDisp[i][4] : attData[i][4]);
+        const sid = normalizeStudentId_(rawAttSid);
         const st = String(attData[i][5] || '').trim().toUpperCase();
         const src = String(attData[i][9] || '').trim();
         if (sid && (st === 'P' || st === 'E' || st === 'L' || st === '-')) {
-          const key = sid.toUpperCase();
+          let key = sid.toUpperCase();
+          if (!allKeys[key] && /^\d+$/.test(key) && rosterStrippedMap[key] && rosterStrippedMap[key] !== '__AMBIGUOUS__') {
+            key = rosterStrippedMap[key];
+          }
           allKeys[key] = true;
           const isManual = (src === 'TEACHER_MANUAL');
           const isR2 = isRound2SessionSync_(rowSessId, '');
@@ -4097,7 +4479,9 @@ function updateMasterClassSheet_(masterSs, classId, sessionGroup, statusMap) {
 
   const classSheet = masterSs.getSheetByName(classId);
   if (!classSheet) return;
-  const values = classSheet.getDataRange().getValues();
+  const cRg = classSheet.getDataRange();
+  const values = cRg.getValues();
+  const dispValues = typeof cRg.getDisplayValues === 'function' ? cRg.getDisplayValues() : values;
   if (values.length <= 1) return;
 
   const headers = values[0].map(function(h) { return String(h).trim(); });
@@ -4116,8 +4500,9 @@ function updateMasterClassSheet_(masterSs, classId, sessionGroup, statusMap) {
 
   if (sessionColIdx === -1) {
     sessionColIdx = Math.max(headers.length, 5);
-    classSheet.getRange(1, sessionColIdx + 1).setValue(sessionGroup.primaryLabel);
-    headers[sessionColIdx] = sessionGroup.primaryLabel;
+    const safeHdr = safeSheetCell_(sessionGroup.primaryLabel);
+    classSheet.getRange(1, sessionColIdx + 1).setValue(safeHdr);
+    headers[sessionColIdx] = safeHdr;
   }
 
   const numStudents = values.length - 1;
@@ -4125,9 +4510,10 @@ function updateMasterClassSheet_(masterSs, classId, sessionGroup, statusMap) {
   const totalsOut = [];
 
   for (let r = 1; r < values.length; r++) {
-    const sid = normalizeStudentId_(values[r][1], values[r][2]);
-    const st = sid ? (statusMap[sid.toUpperCase()] || '-') : String(values[r][sessionColIdx] || '-');
-    sessionColOut.push([st]);
+    const rawSid = pickStudentIdCellSync_(values[r][1], dispValues[r] ? dispValues[r][1] : values[r][1]);
+    const sid = normalizeStudentId_(rawSid, values[r][2]);
+    const st = sid ? (statusMap[sid.toUpperCase()] || '-') : safeSheetCell_(String(values[r][sessionColIdx] || '-'));
+    sessionColOut.push([safeSheetCell_(st)]);
 
     let totalP = 0;
     let totalL = 0;
@@ -4161,7 +4547,7 @@ function appendAuditLog_(masterSs, actor, action, target, details) {
     const pad = function(n) { return n < 10 ? '0' + n : '' + n; };
     const ts = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + ' ' +
                pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
-    auditSheet.appendRow([ts, actor, action, target, details]);
+    auditSheet.appendRow([safeSheetCell_(ts), safeSheetCell_(actor), safeSheetCell_(action), safeSheetCell_(target), safeSheetCell_(details)]);
   } catch (e) {}
 }
 
@@ -4186,7 +4572,10 @@ function escapeHtml_(str) {
     .split(openAngle).join('&lt;')
     .split(closeAngle).join('&gt;')
     .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+    .replace(/'/g, '&#39;')
+    .replace(/\[/g, '&#91;')
+    .replace(/\]/g, '&#93;')
+    .replace(/=/g, '&#61;');
 }
 
 function showAlert_(msg) {
@@ -4253,10 +4642,30 @@ function getReportRecipient_(cfg) {
 }
 
 function assertReportAdmin_() {
-  let ownerEmail = '', me = '';
-  try { const o = SpreadsheetApp.getActiveSpreadsheet().getOwner(); ownerEmail = o ? String(o.getEmail() || '').toLowerCase() : ''; } catch (e) {}
-  try { me = String(Session.getEffectiveUser().getEmail() || '').toLowerCase(); } catch (e) {}
-  if (ownerEmail && me && ownerEmail !== me) throw new Error('Only the Sheet owner can change report settings');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let effEmail = '', actEmail = '';
+  try { effEmail = String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
+  try { actEmail = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) {}
+  const me = effEmail || actEmail;
+
+  if (ss && typeof ss.getOwner === 'function') {
+    let ownerEmail = '';
+    try {
+      const o = ss.getOwner();
+      ownerEmail = o ? String(o.getEmail() || '').trim().toLowerCase() : '';
+    } catch (e) {}
+    if (!ownerEmail || !me || ownerEmail !== me) {
+      throw new Error('Only the Sheet owner can change report settings');
+    }
+    if (actEmail && effEmail && actEmail !== ownerEmail) {
+      throw new Error('Only the Sheet owner can change report settings');
+    }
+    return;
+  }
+
+  if (!me) {
+    throw new Error('Only the Sheet owner can change report settings');
+  }
 }
 
 function applyReportTrigger_(enabled) {
@@ -4371,7 +4780,9 @@ function reportTrailingStreak_(statuses, pred) {
 // Reads class data through Code.gs helpers and returns plain data for the mail.
 function buildWeeklyReportData_(ss, cfg, nowMs, prevIds) {
   const todayKey = reportDayKey_(nowMs);
-  const startKey = reportDayKey_(nowMs - 6 * 86400000);
+  const tParts = String(todayKey).split('-');
+  const startDt = new Date(Date.UTC(Number(tParts[0]), Number(tParts[1]) - 1, Number(tParts[2]) - 6));
+  const startKey = startDt.getUTCFullYear() + '-' + syncPad2_(startDt.getUTCMonth() + 1) + '-' + syncPad2_(startDt.getUTCDate());
   const rulesMap = getClassRulesMap_();
   const classes = getClassesMap(ss, true);
   const wanted = cfg.classIds.length ? cfg.classIds : Object.keys(classes);
@@ -4388,7 +4799,7 @@ function buildWeeklyReportData_(ss, cfg, nowMs, prevIds) {
     let firstDay = '';
     sids.forEach(function (sid) {
       (stats[sid].history || []).forEach(function (h) {
-        if (!h || !h.dayKey) return;
+        if (!h || !h.dayKey || !/^\d{4}-\d{2}-\d{2}$/.test(String(h.dayKey))) return;
         if (!firstDay || h.dayKey < firstDay) firstDay = h.dayKey;
         if (h.dayKey >= startKey && h.dayKey <= todayKey && h.finalStatus !== 'OPEN') weekDays[h.dayKey] = true;
       });
@@ -4408,7 +4819,7 @@ function buildWeeklyReportData_(ss, cfg, nowMs, prevIds) {
       const name = (roster[sid] && roster[sid].fullName) || sid;
       const hist = (st.history || []).filter(function (h) { return h && h.finalStatus !== 'OPEN'; });
       hist.forEach(function (h) {
-        if (h.dayKey < startKey || h.dayKey > todayKey) return;
+        if (!h.dayKey || !/^\d{4}-\d{2}-\d{2}$/.test(String(h.dayKey)) || h.dayKey < startKey || h.dayKey > todayKey) return;
         counted++;
         if (h.finalStatus === 'P' || h.finalStatus === 'L') present++;
         if (h.finalStatus === 'E') excused++;

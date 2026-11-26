@@ -947,36 +947,43 @@ function buildFrontendEnv(opts = {}) {
     assert.deepStrictEqual(Array.from(after.enrolledClasses.map(c => c.classId)), ['C1', 'C2']);
   });
 
-  console.log('--- Edge Case #6: Full version sync 3.14.1 across all files ---');
-  await check('Version 3.14.1 synchronized across backend, sync.txt, index.html, JS headers, and changelog.md', () => {
-    assert.strictEqual(path.basename(backendPath), 'code3.14.1.text');
+  console.log('--- Edge Case #6: Full version sync across all files ---');
+  await check('SYSTEM_VERSION synchronized across backend, sync.txt, index.html, JS headers, and changelog.md', () => {
+    const codeFiles = fs.readdirSync(ROOT).filter(f => /^code\d+\.\d+\.\d+\.text$/.test(f));
+    assert.strictEqual(codeFiles.length, 1, 'Expected exactly 1 code<X.Y.Z>.text file at repo root, found: ' + JSON.stringify(codeFiles));
+    const verMatch = backendSrc.match(/const SYSTEM_VERSION = '([\d.]+)';/);
+    assert.ok(verMatch, 'SYSTEM_VERSION must exist in backend');
+    const ver = verMatch[1];
+    assert.strictEqual(path.basename(backendPath), `code${ver}.text`);
     assert.ok(!fs.existsSync(path.join(ROOT, 'code3.14.0.text')), 'code3.14.0.text must be removed');
-    assert.ok(backendSrc.includes("const SYSTEM_VERSION = '3.14.1';"));
-    assert.ok(backendSrc.includes('(v3.14.1)'));
+    if (ver !== '3.14.1') assert.ok(!fs.existsSync(path.join(ROOT, 'code3.14.1.text')), 'stale code3.14.1.text must be removed');
+    assert.ok(backendSrc.includes(`(v${ver})`));
 
     const syncLines = syncSrc.split(/\r?\n/);
-    assert.ok(syncLines[2].includes('(v3.14.1)'), 'sync.txt line 3 must be v3.14.1');
-    assert.ok(syncLines[5].includes('Companion    : Code.gs (code3.14.1.text)'), 'sync.txt line 6 must reference code3.14.1.text');
+    assert.ok(syncLines[2].includes(`(v${ver})`), `sync.txt line 3 must be v${ver}`);
+    assert.ok(syncLines[5].includes(`Companion    : Code.gs (code${ver}.text)`), `sync.txt line 6 must reference code${ver}.text`);
 
     const htmlVersions = indexHtml.match(/\?v=[\d.]+/g) || [];
     assert.strictEqual(htmlVersions.length, 5);
-    htmlVersions.forEach(v => assert.strictEqual(v, '?v=3.14.1'));
+    htmlVersions.forEach(v => assert.strictEqual(v, `?v=${ver}`));
 
-    assert.ok(scheduleSrc.includes('(v3.14.1)'));
-    assert.ok(studentSrc.includes('v3.14.1'));
-    assert.ok(teacherSrc.includes('v3.14.1'));
-    assert.ok(teacherSrc.includes('code3.14.1.text') && !teacherSrc.includes('code3.14.0.text'));
+    assert.ok(scheduleSrc.includes(`(v${ver})`));
+    assert.ok(studentSrc.includes(`v${ver}`));
+    assert.ok(teacherSrc.includes(`v${ver}`));
+    assert.ok(teacherSrc.includes(`code${ver}.text`) && !teacherSrc.includes('code3.14.0.text'));
 
-    assert.ok(changelogMd.includes('### Version `v3.14.1`'));
+    assert.ok(changelogMd.includes(`### Version \`v${ver}\``));
     const cmpIdx = changelogMd.indexOf('## Quick Comparison');
     assert.ok(cmpIdx !== -1);
     const cmpSection = changelogMd.slice(cmpIdx);
-    assert.ok(cmpSection.includes('v3.14.1'));
+    assert.ok(cmpSection.includes(`v${ver}`));
+    assert.ok(cmpSection.includes(`?v=${ver}`));
     assert.ok(!cmpSection.includes('?v=3.12.0'), 'stale ?v=3.12.0 must be fixed in Quick Comparison');
     assert.ok(!cmpSection.includes('?v=3.14.0'), 'stale ?v=3.14.0 must be fixed in Quick Comparison');
+    if (ver !== '3.14.1') assert.ok(!cmpSection.includes('?v=3.14.1'), 'stale ?v=3.14.1 must be updated in Quick Comparison');
   });
 
-  console.log('\nALL v3.14.1 MULTI-CLASS STUDENT TESTS PASSED (7 core + 6 edge cases)!');
+  console.log('\nALL MULTI-CLASS STUDENT TESTS PASSED (7 core + 6 edge cases)!');
 })().catch(err => {
   console.error(err);
   process.exit(1);
