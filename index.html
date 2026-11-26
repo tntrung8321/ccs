@@ -9,10 +9,10 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
-  <title>ClassCheck — Hệ Thống Điểm Danh Định Vị</title>
+  <title data-i18n="app_title">ClassCheck — Hệ Thống Điểm Danh Định Vị</title>
 
   <!-- Modular Utilitarian Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=3.14.3" />
+  <link rel="stylesheet" href="css/styles.css?v=3.14.4" />
 </head>
 <body>
 
@@ -33,44 +33,8 @@
       <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
       <circle cx="12" cy="7" r="4"></circle>
     </symbol>
-    <symbol id="ic-users" viewBox="0 0 24 24">
-      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-      <circle cx="9" cy="7" r="4"></circle>
-      <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-      <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-    </symbol>
-    <symbol id="ic-refresh" viewBox="0 0 24 24">
-      <polyline points="23 4 23 10 17 10"></polyline>
-      <polyline points="1 20 1 14 7 14"></polyline>
-      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-    </symbol>
-    <symbol id="ic-maximize" viewBox="0 0 24 24">
-      <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path>
-    </symbol>
-    <symbol id="ic-sliders" viewBox="0 0 24 24">
-      <line x1="4" y1="21" x2="4" y2="14"></line>
-      <line x1="4" y1="10" x2="4" y2="3"></line>
-      <line x1="12" y1="21" x2="12" y2="12"></line>
-      <line x1="12" y1="8" x2="12" y2="3"></line>
-      <line x1="20" y1="21" x2="20" y2="16"></line>
-      <line x1="20" y1="12" x2="20" y2="3"></line>
-      <line x1="1" y1="14" x2="7" y2="14"></line>
-      <line x1="9" y1="8" x2="15" y2="8"></line>
-      <line x1="17" y1="16" x2="23" y2="16"></line>
-    </symbol>
     <symbol id="ic-check" viewBox="0 0 24 24">
       <polyline points="20 6 9 17 4 12"></polyline>
-    </symbol>
-    <symbol id="ic-eye" viewBox="0 0 24 24">
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-      <circle cx="12" cy="12" r="3"></circle>
-    </symbol>
-    <symbol id="ic-shuffle" viewBox="0 0 24 24">
-      <polyline points="16 3 21 3 21 8"></polyline>
-      <line x1="4" y1="20" x2="21" y2="3"></line>
-      <polyline points="21 16 21 21 16 21"></polyline>
-      <line x1="15" y1="15" x2="21" y2="21"></line>
-      <line x1="4" y1="4" x2="9" y2="9"></line>
     </symbol>
     <symbol id="ic-database" viewBox="0 0 24 24">
       <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
@@ -106,16 +70,16 @@
         <span class="compact-guard-icon">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
         </span>
-        <div id="t-ios-guard" class="compact-guard-title">Không dùng trình duyệt trong Zalo / Messenger</div>
+        <div id="t-ios-guard" class="compact-guard-title" data-i18n="ios_guard_zalo_title">Mở bằng Chrome/Safari, không dùng trình duyệt trong Zalo / Messenger / Google Lens</div>
       </div>
       <div class="compact-guard-steps">
         <div class="compact-guard-step">
           <span class="compact-guard-badge">1</span>
-          <span id="t-ios-guard-step1">Bấm nút ••• góc trên phải → chọn Mở bằng trình duyệt.</span>
+          <span id="t-ios-guard-step1" data-i18n="ios_guard_zalo_step1">Bấm ••• góc trên phải → chọn Mở bằng trình duyệt.</span>
         </div>
         <div class="compact-guard-step">
           <span class="compact-guard-badge">2</span>
-          <span id="t-ios-guard-step2">Hoặc chép link bên dưới dán vào Safari / Chrome:</span>
+          <span id="t-ios-guard-step2" data-i18n="ios_guard_zalo_step2">Hoặc chép link bên dưới dán vào Safari / Chrome:</span>
         </div>
       </div>
       <div class="compact-guard-actions">
@@ -147,11 +111,11 @@
 
         <div id="student-has-courses" class="hidden">
           <div class="student-id-pill" style="margin-bottom:10px;">
-            <span id="stu-bound-info">Sinh viên</span>
+            <span id="stu-bound-info" data-i18n="nav_student">Sinh viên</span>
           </div>
 
           <label id="lbl-student-inst" class="hidden" data-i18n="stu_select_lecturer">Giảng viên:</label>
-          <select id="sel-student-inst" aria-label="Trường / Institution" class="hidden" onchange="onStudentInstChange(false)"></select>
+          <select id="sel-student-inst" aria-label="Giảng viên" data-i18n-aria="aria_student_inst" class="hidden" onchange="onStudentInstChange(false)"></select>
 
           <label for="sel-student-class" data-i18n="stu_select_class">Lớp học phần:</label>
           <select id="sel-student-class" style="margin-bottom:0;"></select>
@@ -175,7 +139,7 @@
         <!-- ONBOARDING / LINK NEW COURSE SUB-PANEL (SHOWN ONLY BEFORE FIRST STUDENT ID BINDING) -->
         <div id="box-add-course" class="hidden" style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border-subtle);">
           <label id="lbl-student-id" for="inp-student-id" data-i18n="stu_id_label">Mã số sinh viên:</label>
-          <input type="text" id="inp-student-id" aria-label="MSSV / Student ID" data-i18n-placeholder="stu_id_placeholder" placeholder="Nhập mã số sinh viên..." autocomplete="off" />
+          <input type="text" id="inp-student-id" aria-label="Mã số sinh viên" data-i18n-aria="aria_student_id" data-i18n-placeholder="stu_id_placeholder" placeholder="Nhập mã số sinh viên..." autocomplete="off" />
 
           <button type="button" id="btn-submit-onboard" class="btn btn-primary" onclick="promptStudentOnboardConfirm()" data-i18n="stu_register_btn">Lưu và Liên kết thiết bị</button>
 
@@ -193,15 +157,8 @@
           </div>
         </div>
 
-        <!-- Hidden anti-cheat state nodes -->
-        <div id="student-shield-box" class="hidden">
-          <span id="shield-browser-status"></span>
-          <span id="shield-device-status"></span>
-          <span id="shield-id-status"></span>
-        </div>
-
         <!-- UTILITARIAN ACADEMIC STUDENT ATTENDANCE SUMMARY + EXPANDABLE SHEET HISTORY BOX -->
-        <div id="stu-attendance-summary" class="stu-att-summary-bar" onclick="toggleStudentAttendanceHistory()" title="Bấm để xem chi tiết điểm chuyên cần và lịch sử điểm danh">
+        <div id="stu-attendance-summary" class="stu-att-summary-bar" onclick="toggleStudentAttendanceHistory()" data-i18n-title="stu_att_summary_title" title="Bấm để xem chi tiết điểm chuyên cần và lịch sử điểm danh">
           <div class="stu-att-header-row">
             <div class="stu-att-chips">
               <span class="att-stat-item"><span class="att-dot dot-p"></span><span data-i18n="stu_att_p">Có mặt</span>: <strong>0</strong></span>
@@ -240,11 +197,11 @@
           <div class="perm-guide-steps">
             <div class="perm-step-row">
               <span class="perm-step-badge">1</span>
-              <span id="perm-guide-step1">Bấm nút ••• hoặc biểu tượng Menu (hoặc 2 thanh trượt) trên thanh địa chỉ.</span>
+              <span id="perm-guide-step1" data-i18n="perm_guide_default_step1">Bấm nút ••• hoặc biểu tượng Menu (hoặc 2 thanh trượt) trên thanh địa chỉ.</span>
             </div>
             <div class="perm-step-row">
               <span class="perm-step-badge">2</span>
-              <span id="perm-guide-step2">Chọn Cài đặt trang web (hoặc Quyền) → Vị trí → Cho phép.</span>
+              <span id="perm-guide-step2" data-i18n="perm_guide_default_step2">Chọn Cài đặt trang web (hoặc Quyền) → Vị trí → Cho phép.</span>
             </div>
           </div>
         </div>
@@ -256,7 +213,7 @@
 
         <!-- ROUND 2: 4-DIGIT 10S PIN ENTRY PAD (SHOWN ONLY WHEN LECTURER ENABLES PIN_10S IN P2) -->
         <div id="stu-p2-pin-box" class="stu-p2-pin-box hidden">
-          <div id="stu-p2-pin-gps-banner" class="stu-p2-pin-gps-banner">
+          <div id="stu-p2-pin-gps-banner" class="stu-p2-pin-gps-banner" data-i18n="stu_p2_pin_gps_banner_default">
             Đã khóa tọa độ GPS • Nhập 4 số trên bảng chiếu
           </div>
           <div class="stu-p2-pin-slots" id="stu-p2-pin-slots-wrap" onclick="focusStudentPin10Input()">
@@ -274,9 +231,6 @@
 
         <!-- INLINE CONTEXTUAL FEEDBACK FOR CHECK-IN -->
         <div id="checkin-inline-status" class="inline-feedback hidden" role="status" aria-live="polite"></div>
-
-        <!-- TODAY'S VERIFIED RECEIPT PERSISTENCE -->
-        <div id="student-today-receipt" class="receipt-card hidden"></div>
       </div>
 
     </section>
@@ -327,12 +281,12 @@
               <svg class="icon"><use href="#ic-crosshair"></use></svg>
               <span data-i18n="tea_panel1_title">1. Điều khiển Phiên điểm danh</span>
             </div>
-            <span id="tea-session-badge" class="badge-err">PHIÊN ĐANG ĐÓNG</span>
+            <span id="tea-session-badge" class="badge-err" data-i18n="tea_session_closed_default">PHIÊN ĐANG ĐÓNG</span>
           </div>
 
           <!-- REAL-TIME CLASS SELECTION & OVERVIEW BOX -->
           <div class="teacher-class-overview">
-            <select id="sel-tea-class" aria-label="Lớp học phần / Class" onchange="onTeacherClassChange()" style="margin-bottom:0;"></select>
+            <select id="sel-tea-class" aria-label="Lớp học phần" data-i18n-aria="aria_tea_class" onchange="onTeacherClassChange()" style="margin-bottom:0;"></select>
             <div id="tea-schedule-hint" class="schedule-hint-bar"></div>
             <div id="tea-course-progress-strip" class="course-progress-strip hidden"></div>
           </div>
@@ -343,7 +297,7 @@
               <div class="timer-big" id="tea-countdown">00:00</div>
 
               <div class="counter-badge">
-                <span id="tea-live-count">0 / 0 Có mặt</span>
+                <span id="tea-live-count" data-i18n="tea_live_count_default">0 / 0 Có mặt</span>
                 <div style="font-size:0.78rem; font-weight:500; color:var(--muted); margin-top:2px;" id="tea-live-breakdown">
                   P: 0 | L: 0 | A: 0 | E: 0
                 </div>
@@ -376,12 +330,12 @@
                 </div>
 
                 <!-- Live 10-Second Rotating PIN Projector Box (Shown when Round 2 is open with PIN_10S) -->
-                <div id="tea-p2-pin-projector-box" class="p2-projector-pin-card hidden" ondblclick="togglePinSpotlightMode(event)" title="Nhấp đúp chuột (Double-click) để phóng to PIN toàn màn hình">
+                <div id="tea-p2-pin-projector-box" class="p2-projector-pin-card hidden" ondblclick="togglePinSpotlightMode(event)" data-i18n-title="tea_pin_proj_title_attr" title="Nhấp đúp chuột (Double-click) để phóng to PIN toàn màn hình">
                   <div class="p2-projector-pin-title" id="lbl-tea-pin-projector-title" data-i18n="tea_pin_proj_title">MÃ PIN ĐIỂM DANH PHIÊN 2 (ĐỔI MỖI 10 GIÂY)</div>
                   <div class="p2-pin-spotlight-meta" id="tea-pin-spotlight-meta">
                     <span id="tea-pin-spot-timer">00:00</span>
                     <span class="spot-meta-sep">•</span>
-                    <span id="tea-pin-spot-count">0 / 0 Có mặt</span>
+                    <span id="tea-pin-spot-count" data-i18n="tea_live_count_default">0 / 0 Có mặt</span>
                   </div>
                   <div class="p2-projector-pin-digits" id="tea-pin10s-digits">
                     <span class="p2-pin-digit" id="tea-pin10s-d0">-</span>
@@ -393,7 +347,7 @@
                     <div class="p2-projector-pin-bar-fill" id="tea-pin10s-bar-fill"></div>
                   </div>
                   <div class="p2-projector-pin-footer">
-                    <span id="tea-pin10s-sub">Đổi mã mới sau: 10s</span>
+                    <span id="tea-pin10s-sub" data-i18n="tea_pin10s_sub_default">Đổi mã mới sau: 10s</span>
                     <button type="button" id="btn-tea-switch-1tap" class="btn btn-outline btn-sm p2-switch-1tap-btn" onclick="switchRound2QrMode('STATIC')" ondblclick="event.stopPropagation()" data-i18n="tea_switch_1tap_btn">
                       Chuyển về 1-Chạm (Không PIN)
                     </button>
@@ -417,7 +371,7 @@
                     <input type="checkbox" id="chk-use-student-avg3" onchange="onAdvStudentGpsToggle()" />
                     <span data-i18n="tea_adv_gps_label">Bật chế độ định vị GPS dự phòng (Khi thiết bị giảng viên không có GPS)</span>
                   </label>
-                  <div id="tea-gps-anchor-hint" style="font-size:0.72rem; color:var(--muted); margin-top:4px; line-height:1.35;">
+                  <div id="tea-gps-anchor-hint" data-i18n="tea_adv_gps_hint_default" style="font-size:0.72rem; color:var(--muted); margin-top:4px; line-height:1.35;">
                     Mặc định: Đánh giá khoảng cách theo vị trí của Giảng viên (Tự động chuyển sang chế độ dự phòng nếu thiết bị Giảng viên không có định vị GPS).
                   </div>
                   <div id="slot-center-btn-adv">
@@ -465,18 +419,18 @@
 
           <div class="roster-toolbar">
             <div class="roster-filter-bar">
-              <button type="button" id="tab-filter-all" class="filter-tab active" data-roster-filter="ALL" onclick="setRosterFilter('ALL')">Tất cả (0)</button>
-              <button type="button" id="tab-filter-present" class="filter-tab" data-roster-filter="PRESENT" onclick="setRosterFilter('PRESENT')">Có mặt (0)</button>
-              <button type="button" id="tab-filter-absent" class="filter-tab" data-roster-filter="ABSENT" onclick="setRosterFilter('ABSENT')">Vắng (0)</button>
-              <button type="button" id="tab-filter-suspect" class="filter-tab" data-roster-filter="SUSPECT" onclick="setRosterFilter('SUSPECT')">Nghi vấn (0)</button>
+              <button type="button" id="tab-filter-all" class="filter-tab active" data-roster-filter="ALL" onclick="setRosterFilter('ALL')" data-i18n="tea_tab_all_default">Tất cả (0)</button>
+              <button type="button" id="tab-filter-present" class="filter-tab" data-roster-filter="PRESENT" onclick="setRosterFilter('PRESENT')" data-i18n="tea_tab_present_default">Có mặt (0)</button>
+              <button type="button" id="tab-filter-absent" class="filter-tab" data-roster-filter="ABSENT" onclick="setRosterFilter('ABSENT')" data-i18n="tea_tab_absent_default">Vắng (0)</button>
+              <button type="button" id="tab-filter-suspect" class="filter-tab" data-roster-filter="SUSPECT" onclick="setRosterFilter('SUSPECT')" data-i18n="tea_tab_suspect_default">Nghi vấn (0)</button>
               <button type="button" id="btn-open-history-modal" class="filter-tab filter-tab-history" onclick="openAttendanceHistoryManagerModal()" data-i18n="tea_history_btn">Lịch sử</button>
               <div id="tea-round-segmented" class="round-segmented hidden">
-                <button type="button" id="seg-round-p1" class="seg-btn" data-round-view="P1" onclick="setTeacherRosterRoundView('P1')">Phiên 1</button>
-                <button type="button" id="seg-round-p2" class="seg-btn" data-round-view="P2" onclick="setTeacherRosterRoundView('P2')">Phiên 2</button>
-                <button type="button" id="seg-round-final" class="seg-btn active" data-round-view="FINAL" onclick="setTeacherRosterRoundView('FINAL')">Kết quả cuối</button>
+                <button type="button" id="seg-round-p1" class="seg-btn" data-round-view="P1" onclick="setTeacherRosterRoundView('P1')" data-i18n="tea_round_p1">Phiên 1</button>
+                <button type="button" id="seg-round-p2" class="seg-btn" data-round-view="P2" onclick="setTeacherRosterRoundView('P2')" data-i18n="tea_round_p2">Phiên 2</button>
+                <button type="button" id="seg-round-final" class="seg-btn active" data-round-view="FINAL" onclick="setTeacherRosterRoundView('FINAL')" data-i18n="tea_round_final">Kết quả cuối</button>
               </div>
             </div>
-            <input type="text" id="inp-roster-search" aria-label="Tìm sinh viên / Search students" data-i18n-placeholder="tea_search_placeholder" placeholder="Tìm họ tên hoặc mã số sinh viên (Nhấn Enter để đánh dấu Có mặt)..." oninput="renderTeacherRoster()" onkeydown="handleRosterSearchKeydown(event)" style="margin-bottom:0;" />
+            <input type="text" id="inp-roster-search" aria-label="Tìm sinh viên" data-i18n-aria="aria_roster_search" data-i18n-placeholder="tea_search_placeholder" placeholder="Tìm họ tên hoặc mã số sinh viên (Nhấn Enter để đánh dấu Có mặt)..." oninput="renderTeacherRoster()" onkeydown="handleRosterSearchKeydown(event)" style="margin-bottom:0;" />
           </div>
 
           <div id="tea-roster-container" class="roster-list"></div>
@@ -492,7 +446,7 @@
           </div>
 
           <div class="btn-row">
-            <button type="button" id="btn-reg-gate-toggle" class="btn btn-outline btn-sm" onclick="teacherToggleRegGate()">
+            <button type="button" id="btn-reg-gate-toggle" class="btn btn-outline btn-sm" onclick="teacherToggleRegGate()" data-i18n="tea_reg_gate_default">
               ĐK thiết bị: MỞ
             </button>
             <button type="button" id="btn-tea-rebuild-sheet" class="btn btn-outline btn-sm" onclick="teacherRebuildSheet()" data-i18n="tea_rebuild_sheet_btn">
@@ -505,7 +459,7 @@
           <div id="tea-admin-inline-status" class="inline-feedback hidden" role="status" aria-live="polite"></div>
 
           <details id="tea-rules-box" class="rules-box hidden">
-            <summary id="tea-rules-summary">Quy chế chuyên cần</summary>
+            <summary id="tea-rules-summary" data-i18n="tea_rules_summary_default">Quy chế chuyên cần</summary>
             <div id="tea-rules-body" class="rules-body"></div>
           </details>
         </div>
@@ -534,7 +488,7 @@
   <!-- CLASS CENTER PICKER (LEAFLET + OPENSTREETMAP, LOADED ON DEMAND) -->
   <div id="center-modal" class="modal-backdrop hidden no-print" onclick="if(event.target===this)closeCenterModal()">
     <div class="modal-card modal-wide center-modal-card" role="dialog" aria-modal="true" aria-labelledby="center-modal-title" tabindex="-1">
-      <div id="center-modal-title" class="modal-title">Đặt tâm lớp</div>
+      <div id="center-modal-title" class="modal-title" data-i18n="tea_set_center_btn">Đặt tâm lớp</div>
       <div class="modal-body">
         <div id="center-map" class="center-map"></div>
         <div class="center-info">
@@ -546,9 +500,9 @@
         <div id="center-modal-msg" class="alert alert-warn hidden" role="status"></div>
       </div>
       <div class="btn-row">
-        <button type="button" id="btn-center-mylocation" class="btn btn-outline" onclick="onCenterMyLocationClick()">Vị trí của tôi</button>
-        <button type="button" id="btn-center-cancel" class="btn btn-outline" onclick="closeCenterModal()">Hủy</button>
-        <button type="button" id="btn-center-confirm" class="btn btn-primary" onclick="confirmCenterModal()" disabled>Xác nhận</button>
+        <button type="button" id="btn-center-mylocation" class="btn btn-outline" onclick="onCenterMyLocationClick()" data-i18n="tea_center_my_location">Vị trí của tôi</button>
+        <button type="button" id="btn-center-cancel" class="btn btn-outline" onclick="closeCenterModal()" data-i18n="tea_cancel_open_btn">Hủy</button>
+        <button type="button" id="btn-center-confirm" class="btn btn-primary" onclick="confirmCenterModal()" disabled data-i18n="modal_confirm_btn_short">Xác nhận</button>
       </div>
     </div>
   </div>
@@ -556,19 +510,19 @@
   <!-- CENTERED FLOATING CONFIRMATION POPUP (STACKS ABOVE ALL VIEWS & MODALS) -->
   <div id="confirm-modal" class="modal-backdrop modal-backdrop-confirm hidden no-print" onclick="if(event.target===this)closeConfirmModal()">
     <div class="modal-card modal-card-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-modal-title" tabindex="-1">
-      <div id="confirm-modal-title" class="modal-title">Xác nhận</div>
+      <div id="confirm-modal-title" class="modal-title" data-i18n="modal_confirm_title">Xác nhận</div>
       <div id="confirm-modal-body" class="modal-body"></div>
       <div class="btn-row">
-        <button type="button" id="confirm-modal-cancel" class="btn btn-outline" onclick="closeConfirmModal()">Hủy</button>
-        <button type="button" id="confirm-modal-ok" class="btn btn-primary">Xác nhận</button>
+        <button type="button" id="confirm-modal-cancel" class="btn btn-outline" onclick="closeConfirmModal()" data-i18n="tea_cancel_open_btn">Hủy</button>
+        <button type="button" id="confirm-modal-ok" class="btn btn-primary" data-i18n="modal_confirm_btn_short">Xác nhận</button>
       </div>
     </div>
   </div>
 
   <!-- MODULAR APPLICATION SCRIPTS -->
-  <script src="js/attendance-rules.js?v=3.14.3"></script>
-  <script src="js/schedule-config.js?v=3.14.3"></script>
-  <script src="js/student.js?v=3.14.3"></script>
-  <script src="js/teacher.js?v=3.14.3"></script>
+  <script src="js/attendance-rules.js?v=3.14.4"></script>
+  <script src="js/schedule-config.js?v=3.14.4"></script>
+  <script src="js/student.js?v=3.14.4"></script>
+  <script src="js/teacher.js?v=3.14.4"></script>
 </body>
 </html>

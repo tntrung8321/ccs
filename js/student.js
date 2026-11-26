@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * STUDENT CONTROLLER (js/student.js — v3.14.3)
+ * STUDENT CONTROLLER (js/student.js — v3.14.4)
  *  - Course & Lecturer Selector with Real-Time Period / Calendar Auto-Select
  *  - Official Attendance Score (Base 10.0), Same-Day Session Merging, Near-Limit Warning & Exam Ban (CẤM THI)
  *  - Live Classroom Group Assignment Card (#stu-group-card)
@@ -68,6 +68,7 @@ let isCheckingGps = false;
 let checkInCooldownTimer = null;
 let stuAttHistoryExpanded = false;
 let studentLivePollTimer = null;
+let studentModeEpoch = 0;
 let lastStudentWakeSyncMs = 0;
 window.lockedRound2GpsPos = null; // Pre-locked live GPS coordinate during Round 2 10-second PIN entry
 window.pinBoxOpenedAtMs = 0;
@@ -79,13 +80,7 @@ document.addEventListener('visibilitychange', () => {
     const pinBox = document.getElementById('stu-p2-pin-box');
     if (pinBox && !pinBox.classList.contains('hidden')) {
       cancelStudentPin10sModal();
-      showStatus(
-        currentLang === 'en'
-          ? 'PIN pad closed because you left the browser. Please check the projector and tap again.'
-          : 'Đã đóng khung nhập PIN do bạn rời trình duyệt. Vui lòng nhìn bảng chiếu và bấm lại.',
-        'warn',
-        'checkin-inline-status'
-      );
+      showStatus(t('stu_pin_closed_left_browser'), 'warn', 'checkin-inline-status');
     }
   } else if (!document.hidden && currentMode === 'STUDENT') {
     const now = Date.now();
@@ -129,13 +124,17 @@ window.addEventListener('DOMContentLoaded', () => {
     switchMode('TEACHER');
   } else {
     syncStudentViewportScrollLock();
+    syncStudentLiveScheduleFromServer();
+    startStudentLiveSessionPolling();
   }
-  syncStudentLiveScheduleFromServer();
-  startStudentLiveSessionPolling();
 });
 
 function startStudentLiveSessionPolling() {
-  if (studentLivePollTimer) clearInterval(studentLivePollTimer);
+  if (studentLivePollTimer) {
+    clearInterval(studentLivePollTimer);
+    studentLivePollTimer = null;
+  }
+  if (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT') return;
   studentLivePollTimer = setInterval(() => {
     if (!document.hidden && currentMode === 'STUDENT' && !isSubmitting) {
       // Idle (no open session on the last PING): poll every 10s instead of 5s to spare the server quota.
@@ -144,6 +143,22 @@ function startStudentLiveSessionPolling() {
       syncStudentLiveScheduleFromServer();
     }
   }, 5000);
+}
+
+function stopStudentLiveSessionPolling() {
+  studentModeEpoch++;
+  if (studentLivePollTimer) {
+    clearInterval(studentLivePollTimer);
+    studentLivePollTimer = null;
+  }
+  if (checkInCooldownTimer) {
+    clearInterval(checkInCooldownTimer);
+    checkInCooldownTimer = null;
+  }
+  const pinBox = document.getElementById('stu-p2-pin-box');
+  if (pinBox && !pinBox.classList.contains('hidden')) {
+    cancelStudentPin10sModal();
+  }
 }
 
 let studentAnySessionOpen = true;
@@ -156,9 +171,12 @@ let lastAutoFocusedOpenSessionId = '';
  * while preserving 100% of existing student profile data.
  */
 async function syncStudentLiveScheduleFromServer() {
+  if (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT') return;
+  const epoch = studentModeEpoch;
   if (typeof ensureDeviceVaultReady === 'function') {
     try { await ensureDeviceVaultReady(); } catch (e) {}
   }
+  if (epoch !== studentModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT')) return;
   const profiles = getStudentProfiles();
   const instIds = Object.keys(profiles);
   const activeInst = safeGetLocal('cc_active_inst', instIds[0] || '');
@@ -174,6 +192,7 @@ async function syncStudentLiveScheduleFromServer() {
       if (pingCred && pingCred.length >= 20) pingPayload.credential = pingCred;
     }
     const pingRes = await callBackend(apiUrl, pingPayload, 1);
+    if (epoch !== studentModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT')) return;
     if (pingRes && pingRes.ok) {
       studentAnySessionOpen = Array.isArray(pingRes.classes) ? pingRes.classes.some(c => c && c.sessionOpenNow) : true;
       if (stuPendingUnlock && !stuPendingUnlock.submitting) {
@@ -396,15 +415,13 @@ function onStudentInstChange(preserveManualSelection = false) {
     ? currentSelectedVal
     : (scheduleMatch.matchedClassId || '');
 
-  const unselectedLabel = I18N[currentLang].stu_unselected_class_opt || '-- Chưa chọn lớp - Ngoài khung giờ --';
+  const unselectedLabel = t('stu_unselected_class_opt');
   const optionsHtml = [
     `<option value="" ${autoClassId === '' ? 'selected' : ''}>${escapeHtml(unselectedLabel)}</option>`
   ].concat(
     enrolled.map(c => {
       const isSelected = c.classId === autoClassId;
-      const openTag = c.sessionOpenNow
-        ? (currentLang === 'en' ? ' [SESSION OPEN]' : ' [ĐANG MỞ ĐIỂM DANH]')
-        : '';
+      const openTag = c.sessionOpenNow ? t('stu_opt_session_open_tag') : '';
       return `<option value="${escapeHtml(c.classId)}" ${isSelected ? 'selected' : ''}>${escapeHtml(formatClassOptionLabel(c) + openTag)}</option>`;
     })
   );
@@ -421,10 +438,10 @@ function onStudentInstChange(preserveManualSelection = false) {
     updateStudentClassSelectionUI(selInst, scheduleMatch);
   };
 
-  document.getElementById('stu-bound-info').textContent =
-    currentLang === 'en'
-      ? `${p.fullName} — Student ID: ${p.studentId}`
-      : `${p.fullName} — Mã số sinh viên: ${p.studentId}`;
+  document.getElementById('stu-bound-info').textContent = t('stu_bound_info_fmt', {
+    fullName: p.fullName,
+    studentId: p.studentId
+  });
 }
 
 function updateStudentClassSelectionUI(instId, scheduleMatch) {
@@ -439,27 +456,19 @@ function updateStudentClassSelectionUI(instId, scheduleMatch) {
   if (hintBar) {
     if (scheduleMatch && !scheduleMatch.isOffHours && scheduleMatch.matchedClassId) {
       hintBar.className = 'schedule-hint-bar matched';
-      hintBar.textContent = currentLang === 'en'
-        ? `Scheduled class: ${scheduleMatch.label}`
-        : `Theo lịch học: ${scheduleMatch.label}`;
+      hintBar.textContent = t('stu_hint_scheduled', { label: scheduleMatch.label });
       hintBar.classList.remove('hidden');
     } else if (scheduleMatch && scheduleMatch.source === 'MULTIPLE_OPEN' && !selectedClassId) {
       hintBar.className = 'schedule-hint-bar off-hours';
-      hintBar.textContent = currentLang === 'en'
-        ? 'Multiple classes are currently open for attendance — Please select your class manually.'
-        : 'Đang có nhiều lớp mở điểm danh cùng lúc — Vui lòng chọn đúng lớp của bạn.';
+      hintBar.textContent = t('stu_hint_multiple_open');
       hintBar.classList.remove('hidden');
     } else if (!selectedClassId) {
       hintBar.className = 'schedule-hint-bar off-hours';
-      hintBar.textContent = currentLang === 'en'
-        ? 'Outside scheduled hours — Please select a class section manually.'
-        : 'Ngoài giờ lịch học — Vui lòng chọn lớp học phần thủ công.';
+      hintBar.textContent = t('stu_hint_off_hours');
       hintBar.classList.remove('hidden');
     } else {
       hintBar.className = 'schedule-hint-bar';
-      hintBar.textContent = currentLang === 'en'
-        ? `Selected class: ${selectedClassId}`
-        : `Lớp đang chọn: ${selectedClassId}`;
+      hintBar.textContent = t('stu_hint_selected', { classId: selectedClassId });
       hintBar.classList.remove('hidden');
     }
   }
@@ -731,16 +740,15 @@ function renderStudentGroupCard(studentId, classObj) {
     return;
   }
 
-  const isEn = currentLang === 'en';
   const memberNames = (myGroup.members || []).map(m => {
     const isMe = String(m.studentId || '').trim().toUpperCase() === sid;
-    return isMe ? `<strong>${escapeHtml(m.fullName)} (${isEn ? 'You' : 'Bạn'})</strong>` : escapeHtml(m.fullName);
+    return isMe ? `<strong>${escapeHtml(m.fullName)} (${escapeHtml(t('stu_group_you'))})</strong>` : escapeHtml(m.fullName);
   }).join(' • ');
 
   card.innerHTML = `
     <div class="stu-group-header">
-      <span>${isEn ? `Assigned Discussion Group: Group #${escapeHtml(String(myGroup.groupNumber))}` : `Nhóm thảo luận trên lớp: Nhóm ${escapeHtml(String(myGroup.groupNumber))}`}</span>
-      <span>${(myGroup.members || []).length} ${isEn ? 'members' : 'thành viên'}</span>
+      <span>${escapeHtml(t('stu_group_header', { num: String(myGroup.groupNumber) }))}</span>
+      <span>${(myGroup.members || []).length} ${escapeHtml(t('stu_group_members_unit'))}</span>
     </div>
     <div class="stu-group-members">${memberNames}</div>
   `;
@@ -807,7 +815,6 @@ function renderStudentAttendanceSummary(instId, classId) {
   const scoreVal = typeof st.attendanceScore === 'number' ? st.attendanceScore : baseVal;
   const equivVal = typeof st.equivAbsences === 'number' ? st.equivAbsences : 0;
   const examStatus = st.examStatus || 'OK';
-  const isEn = currentLang === 'en';
   const absLimitTxt = showAbsLimit ? `/${banAbsVal}` : '';
   const historyList = Array.isArray(st.history) ? st.history : [];
 
@@ -821,25 +828,19 @@ function renderStudentAttendanceSummary(instId, classId) {
   let warningBannerHtml = '';
   if (examStatus === 'BAN') {
     const banReason = st.manualExamBan
-      ? (isEn
-          ? `Marked ineligible for exam on official class sheet (Score: ${scoreVal}/${baseVal} • Equiv. absences: ${equivVal}x)`
-          : `Đã xử lý cấm thi trên danh sách lớp (Điểm CC: ${scoreVal}đ • Vắng quy đổi: ${equivVal} buổi)`)
-      : (isEn
-          ? `Score: ${scoreVal}/${baseVal} • Equivalent absences: ${equivVal}${absLimitTxt} sessions (Exceeds permitted limit)`
-          : `Điểm chuyên cần: ${scoreVal}đ • Vắng quy đổi: ${equivVal}${absLimitTxt} buổi (Vượt mức quy định)`);
+      ? t('stu_att_ban_manual', { score: scoreVal, base: baseVal, equiv: equivVal })
+      : t('stu_att_ban_rule', { score: scoreVal, base: baseVal, equiv: equivVal, limit: absLimitTxt });
     warningBannerHtml = `
       <div id="stu-att-warning-banner" class="stu-att-warning-banner">
-        <span class="exam-ban-badge">${isEn ? 'EXAM BANNED (CẤM THI)' : 'CẤM THI'}</span>
+        <span class="exam-ban-badge">${escapeHtml(t('stu_att_ban_badge'))}</span>
         <span>${escapeHtml(banReason)}</span>
       </div>
     `;
   } else if (examStatus === 'WARN') {
-    const warnText = isEn
-      ? `Score: ${scoreVal}/${baseVal} • Equiv. absences: ${equivVal}${absLimitTxt} sessions — Near exam ban threshold!`
-      : `Điểm chuyên cần: ${scoreVal}đ • Vắng quy đổi: ${equivVal}${absLimitTxt} buổi — Cảnh báo sát mức cấm thi!`;
+    const warnText = t('stu_att_warn_text', { score: scoreVal, base: baseVal, equiv: equivVal, limit: absLimitTxt });
     warningBannerHtml = `
       <div id="stu-att-warning-banner" class="stu-att-warning-banner">
-        <span class="exam-warn-badge">${isEn ? 'WARNING' : 'CẢNH BÁO'}</span>
+        <span class="exam-warn-badge">${escapeHtml(t('stu_att_warn_badge'))}</span>
         <span>${escapeHtml(warnText)}</span>
       </div>
     `;
@@ -849,21 +850,21 @@ function renderStudentAttendanceSummary(instId, classId) {
 
   function formatStatusRowBadge(statusChar) {
     if (statusChar === 'P') {
-      return `<span class="att-dot dot-p"></span><span>${isEn ? 'Present' : 'Có mặt'}</span>`;
+      return `<span class="att-dot dot-p"></span><span>${escapeHtml(t('stu_att_p'))}</span>`;
     }
     if (statusChar === 'L') {
-      return `<span class="att-dot dot-l"></span><span>${isEn ? `Late (-${rl.deductL}pt)` : `Đi trễ (-${rl.deductL}đ)`}</span>`;
+      return `<span class="att-dot dot-l"></span><span>${escapeHtml(t('stu_att_late_deduct', { deduct: rl.deductL }))}</span>`;
     }
     if (statusChar === 'E') {
-      return `<span class="att-dot dot-e"></span><span>${isEn ? `Excused (-${rl.deductE}pt, ${rl.eToAbsence}x)` : `Có phép (-${rl.deductE}đ, ${rl.eToAbsence}x)`}</span>`;
+      return `<span class="att-dot dot-e"></span><span>${escapeHtml(t('stu_att_excused_deduct', { deduct: rl.deductE, ratio: rl.eToAbsence }))}</span>`;
     }
-    return `<span class="att-dot dot-a"></span><span>${isEn ? `Absent (-${rl.deductA}pt, 1x)` : `Vắng (-${rl.deductA}đ, 1x)`}</span>`;
+    return `<span class="att-dot dot-a"></span><span>${escapeHtml(t('stu_att_absent_deduct', { deduct: rl.deductA }))}</span>`;
   }
 
   const scoreMetaRowHtml = `
     <div class="att-history-row" style="font-weight:700;">
-      <span class="att-history-time">${isEn ? 'Attendance Score' : 'Điểm chuyên cần'}: ${scoreVal} / 10</span>
-      <span class="att-history-status">${isEn ? 'Equiv. Absences' : 'Vắng quy đổi'}: ${equivVal}${showAbsLimit ? ' / ' + banAbsVal : ''}</span>
+      <span class="att-history-time">${escapeHtml(t('stu_att_score_label'))}: ${scoreVal} / 10</span>
+      <span class="att-history-status">${escapeHtml(t('stu_att_equiv_label'))}: ${equivVal}${showAbsLimit ? ' / ' + banAbsVal : ''}</span>
     </div>
   `;
 
@@ -877,7 +878,7 @@ function renderStudentAttendanceSummary(instId, classId) {
           </div>
         `;
       }).join('')
-    : `<div class="att-history-empty">${isEn ? 'No attendance sessions recorded yet.' : 'Chưa có dữ liệu buổi điểm danh nào.'}</div>`;
+    : `<div class="att-history-empty">${escapeHtml(t('stu_att_empty_history'))}</div>`;
 
   const historyHtml = scoreMetaRowHtml + historyRowsHtml;
 
@@ -885,10 +886,10 @@ function renderStudentAttendanceSummary(instId, classId) {
   bar.innerHTML = `
     <div class="stu-att-header-row">
       <div class="stu-att-chips">
-        <span class="att-stat-item"><span class="att-dot dot-p"></span><span>${isEn ? 'Present' : 'Có mặt'}:</span> <strong>${countP}</strong></span>
-        <span class="att-stat-item"><span class="att-dot dot-l"></span><span>${isEn ? 'Late' : 'Đi trễ'}:</span> <strong>${countL}</strong></span>
-        <span class="att-stat-item"><span class="att-dot dot-e"></span><span>${isEn ? 'Excused' : 'Có phép'}:</span> <strong>${countE}</strong></span>
-        <span class="att-stat-item"><span class="att-dot dot-a"></span><span>${isEn ? 'Absent' : 'Vắng'}:</span> <strong>${countA}</strong></span>
+        <span class="att-stat-item"><span class="att-dot dot-p"></span><span>${escapeHtml(t('stu_att_p'))}:</span> <strong>${countP}</strong></span>
+        <span class="att-stat-item"><span class="att-dot dot-l"></span><span>${escapeHtml(t('stu_att_l'))}:</span> <strong>${countL}</strong></span>
+        <span class="att-stat-item"><span class="att-dot dot-e"></span><span>${escapeHtml(t('stu_att_e'))}:</span> <strong>${countE}</strong></span>
+        <span class="att-stat-item"><span class="att-dot dot-a"></span><span>${escapeHtml(t('stu_att_a'))}:</span> <strong>${countA}</strong></span>
       </div>
       <svg class="att-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
     </div>
@@ -923,18 +924,10 @@ async function handleStudentPreCheckGps() {
     if (dot) dot.className = 'status-dot dot-err';
     const isAppleQr = check.webViewType === 'APPLE_CODE_SCANNER';
     if (readout) {
-      readout.textContent = currentLang === 'en'
-        ? (isAppleQr ? 'iPhone Code Scanner blocked (Open Safari)' : 'In-app browser blocked (Open Safari/Chrome)')
-        : (isAppleQr ? 'Đang mở bằng Trình quét mã iPhone (Hãy mở Safari)' : 'Đang mở trong Zalo/Messenger (Hãy mở Safari/Chrome)');
+      readout.textContent = t(isAppleQr ? 'stu_gps_apple_scanner_readout' : 'stu_gps_inapp_readout');
     }
     showStatus(
-      currentLang === 'en'
-        ? (isAppleQr
-            ? 'Do not use iPhone Code Scanner (auto-wipes storage). Please copy link above and open in Safari.'
-            : 'Do not check in inside Zalo or Messenger. Please open your main browser (Safari, Chrome).')
-        : (isAppleQr
-            ? 'Không dùng "Trình quét mã" của iPhone (tự xóa bộ nhớ). Hãy bấm Sao chép link phía trên và mở bằng Safari.'
-            : 'Không điểm danh trong Zalo/Messenger. Hãy mở bằng trình duyệt chính (Safari, Chrome).'),
+      t(isAppleQr ? 'stu_gps_apple_scanner_err' : 'stu_gps_inapp_err'),
       'err',
       'checkin-inline-status'
     );
@@ -944,9 +937,7 @@ async function handleStudentPreCheckGps() {
   if (btn) btn.disabled = true;
   if (dot) dot.className = 'status-dot dot-busy';
   if (readout) {
-    readout.textContent = currentLang === 'en'
-      ? 'Checking GPS location...'
-      : 'Đang kiểm tra định vị GPS...';
+    readout.textContent = t('stu_gps_checking');
   }
 
   try {
@@ -956,30 +947,24 @@ async function handleStudentPreCheckGps() {
     if (spoofCheck.hardBlock) {
       if (dot) dot.className = 'status-dot dot-err';
       if (readout) {
-        readout.textContent = currentLang === 'en'
-          ? 'Invalid GPS signal detected.'
-          : 'Tín hiệu định vị GPS không hợp lệ.';
+        readout.textContent = t('stu_gps_invalid_readout');
       }
     } else {
       const accVal = Math.round(pos.coords.accuracy);
       if (accVal > 100) {
         if (dot) dot.className = 'status-dot dot-busy';
         if (readout) {
-          readout.textContent = currentLang === 'en'
-            ? `GPS accuracy is low (±${accVal}m) — Enable Precise Location`
-            : `Sai số GPS đang lớn (±${accVal}m) — Hãy bật Vị trí chính xác`;
+          readout.textContent = t('stu_gps_low_acc_readout', { acc: accVal });
         }
         showStatus(
-          currentLang === 'en'
-            ? `Location is on, but accuracy is too coarse (±${accVal}m). Please enable "Precise Location" in your browser/phone settings and turn on Wi-Fi.`
-            : `Đã mở Vị trí nhưng sai số đang quá lớn (±${accVal}m). Vui lòng bật mục "Vị trí chính xác" (Precise Location) trong cài đặt trình duyệt và bật Wi-Fi để điểm danh.`,
+          t('stu_gps_low_acc_warn', { acc: accVal }),
           'warn',
           'checkin-inline-status'
         );
         if (typeof pulseButtonConfirm === 'function') {
           pulseButtonConfirm(
             'btn-check-gps',
-            currentLang === 'en' ? `LOW ACC (±${accVal}m)` : `SAI SỐ (±${accVal}m)`,
+            t('stu_gps_low_acc_btn', { acc: accVal }),
             'warn',
             1300
           );
@@ -988,15 +973,13 @@ async function handleStudentPreCheckGps() {
         window.lastVerifiedLiveGps = { pos: pos, verifiedAtMs: Date.now() };
         if (dot) dot.className = 'status-dot dot-ok';
         if (readout) {
-          readout.textContent = currentLang === 'en'
-            ? `GPS ready (Accuracy ±${accVal}m)`
-            : `Đã bật GPS (Sai số ±${accVal}m)`;
+          readout.textContent = t('stu_gps_ready_readout', { acc: accVal });
         }
         hideStatus('checkin-inline-status');
         if (typeof pulseButtonConfirm === 'function') {
           pulseButtonConfirm(
             'btn-check-gps',
-            currentLang === 'en' ? `GPS OK (±${accVal}m)` : `GPS TỐT (±${accVal}m)`,
+            t('stu_gps_ok_btn', { acc: accVal }),
             'success',
             1300
           );
@@ -1007,9 +990,7 @@ async function handleStudentPreCheckGps() {
     if (dot) dot.className = 'status-dot dot-err';
     if (err && err.code === 1) {
       if (readout) {
-        readout.textContent = currentLang === 'en'
-          ? 'Location permission blocked'
-          : 'Chưa cấp quyền Vị trí';
+        readout.textContent = t('stu_gps_perm_blocked');
       }
       if (typeof showGpsPermissionGuideBox === 'function') {
         showGpsPermissionGuideBox();
@@ -1017,9 +998,7 @@ async function handleStudentPreCheckGps() {
       hideStatus('checkin-inline-status');
     } else {
       if (readout) {
-        readout.textContent = currentLang === 'en'
-          ? 'Weak GPS signal — Turn on Wi-Fi & Location'
-          : 'Sóng GPS yếu — Hãy bật Wi-Fi & Vị trí';
+        readout.textContent = t('stu_gps_weak_signal');
       }
       if (typeof formatGpsErrorGuide === 'function') {
         showStatus(formatGpsErrorGuide(err), 'err', 'checkin-inline-status');
@@ -1028,6 +1007,9 @@ async function handleStudentPreCheckGps() {
   } finally {
     isCheckingGps = false;
     if (btn) btn.disabled = false;
+    if (typeof window !== 'undefined' && window._pendingReloadVersion && typeof maybeScheduleSilentVersionReload_ === 'function') {
+      maybeScheduleSilentVersionReload_(window._pendingReloadVersion);
+    }
   }
 }
 
@@ -1049,26 +1031,19 @@ function promptStudentOnboardConfirm() {
   }
   const studentId = document.getElementById('inp-student-id').value.trim().toUpperCase();
   if (!studentId) {
-    showStatus(
-      currentLang === 'en' ? 'Please enter your Student ID.' : 'Vui lòng nhập mã số sinh viên.',
-      'err',
-      'onboard-inline-status'
-    );
+    showStatus(t('stu_onboard_enter_id'), 'err', 'onboard-inline-status');
     document.getElementById('inp-student-id').focus();
     return;
   }
-  const isEn = currentLang === 'en';
   openConfirmModal(
-    isEn ? 'Confirm Device Link' : 'Xác nhận Liên kết Thiết bị',
-    isEn
-      ? `Permanently bind this browser to Student ID [${studentId}]? Each phone/browser can only link to 1 Student ID.`
-      : `Xác nhận liên kết cố định trình duyệt này với MSSV [${studentId}]? Mỗi thiết bị chỉ được gắn với 1 MSSV duy nhất.`,
-    isEn ? 'Confirm Link' : 'Xác nhận liên kết',
+    t('stu_onboard_confirm_title'),
+    t('stu_onboard_confirm_body', { id: studentId }),
+    t('stu_onboard_confirm_btn'),
     async () => {
       await submitStudentOnboarding();
     },
     {
-      busyLabel: isEn ? 'Confirmed — Linking...' : 'Đã xác nhận — Đang liên kết...'
+      busyLabel: t('stu_onboard_confirm_busy')
     }
   );
 }
@@ -1085,13 +1060,7 @@ async function submitStudentOnboarding() {
     checkIosStandaloneNotice();
     const isAppleQr = check.webViewType === 'APPLE_CODE_SCANNER';
     showStatus(
-      currentLang === 'en'
-        ? (isAppleQr
-            ? 'Do not link your device inside iPhone Code Scanner (auto-wipes storage). Please copy link above and open in Safari.'
-            : 'Please open in your main browser (Safari, Chrome, Edge), not inside Zalo or Messenger.')
-        : (isAppleQr
-            ? 'Không liên kết thiết bị trong "Trình quét mã" của iPhone (tự xóa bộ nhớ khi đóng). Hãy chép link phía trên và mở bằng Safari.'
-            : 'Vui lòng mở bằng trình duyệt chính (Safari, Chrome, Cốc Cốc, Edge), không mở trong Zalo/Messenger.'),
+      t(isAppleQr ? 'stu_onboard_apple_scanner_err' : 'stu_onboard_inapp_err'),
       'err',
       'onboard-inline-status'
     );
@@ -1102,11 +1071,7 @@ async function submitStudentOnboarding() {
   const studentId = document.getElementById('inp-student-id').value.trim().toUpperCase();
 
   if (!studentId) {
-    showStatus(
-      currentLang === 'en' ? 'Please enter your Student ID.' : 'Vui lòng nhập mã số sinh viên.',
-      'err',
-      'onboard-inline-status'
-    );
+    showStatus(t('stu_onboard_enter_id'), 'err', 'onboard-inline-status');
     return false;
   }
 
@@ -1125,11 +1090,7 @@ async function submitStudentOnboarding() {
       .catch(() => {});
   }
 
-  showStatus(
-    currentLang === 'en' ? 'Verifying Student ID with server...' : 'Đang xác thực mã số sinh viên với máy chủ...',
-    'warn',
-    'onboard-inline-status'
-  );
+  showStatus(t('stu_onboard_verifying'), 'warn', 'onboard-inline-status');
 
   if (typeof ensureDeviceVaultReady === 'function') {
     await ensureDeviceVaultReady();
@@ -1138,7 +1099,7 @@ async function submitStudentOnboarding() {
     const privCheck = await detectPrivateBrowsingMode();
     if (privCheck && privCheck.isPrivate) {
       if (btnSubmit) btnSubmit.disabled = false;
-      showStatus(I18N[currentLang].ERR_PRIVATE_BROWSING, 'err', 'onboard-inline-status');
+      showStatus(t('ERR_PRIVATE_BROWSING'), 'err', 'onboard-inline-status');
       return false;
     }
   }
@@ -1146,11 +1107,7 @@ async function submitStudentOnboarding() {
   const pingRes = await callBackend(apiUrl, { action: 'PING' });
   if (!pingRes || !pingRes.ok) {
     if (btnSubmit) btnSubmit.disabled = false;
-    showStatus(
-      currentLang === 'en' ? 'Cannot connect to server. Please check your network.' : 'Không kết nối được tới máy chủ. Vui lòng kiểm tra mạng.',
-      'err',
-      'onboard-inline-status'
-    );
+    showStatus(t('stu_onboard_net_err'), 'err', 'onboard-inline-status');
     return false;
   }
 
@@ -1196,12 +1153,7 @@ async function submitStudentOnboarding() {
 
   hideStatus('onboard-inline-status');
   if (typeof pulseButtonConfirm === 'function') {
-    await pulseButtonConfirm(
-      'btn-submit-onboard',
-      currentLang === 'en' ? 'DEVICE LINKED' : 'ĐÃ LIÊN KẾT THIẾT BỊ',
-      'success',
-      550
-    );
+    await pulseButtonConfirm('btn-submit-onboard', t('stu_onboard_linked_btn'), 'success', 550);
   }
   document.getElementById('box-add-course').classList.add('hidden');
   renderStudentCourseSelectors();
@@ -1259,14 +1211,11 @@ function openStudentPin10sBox(pos) {
   const box = document.getElementById('stu-p2-pin-box');
   const banner = document.getElementById('stu-p2-pin-gps-banner');
   const inp = document.getElementById('inp-stu-pin10');
-  const isEn = currentLang === 'en';
   const accVal = (window.lockedRound2GpsPos && window.lockedRound2GpsPos.coords && window.lockedRound2GpsPos.coords.accuracy)
     ? Math.round(window.lockedRound2GpsPos.coords.accuracy)
     : null;
   if (banner) {
-    banner.textContent = isEn
-      ? `GPS Locked${accVal ? ` (±${accVal}m)` : ''} • Enter 4 digits on projector`
-      : `Đã khóa tọa độ GPS${accVal ? ` (±${accVal}m)` : ''} • Nhập 4 số trên bảng chiếu`;
+    banner.textContent = t('stu_pin_gps_banner_fmt', { accPart: accVal ? ` (±${accVal}m)` : '' });
   }
   if (inp) inp.value = '';
   renderStudentPin10Slots('');
@@ -1290,6 +1239,9 @@ function cancelStudentPin10sModal() {
   window.lockedRound2GpsPos = null;
   const selClassEl = document.getElementById('sel-student-class');
   syncStudentCheckInButtonState(selClassEl ? selClassEl.value : '', false);
+  if (typeof window !== 'undefined' && window._pendingReloadVersion && typeof maybeScheduleSilentVersionReload_ === 'function') {
+    maybeScheduleSilentVersionReload_(window._pendingReloadVersion);
+  }
 }
 
 async function onStudentPin10Input(rawVal) {
@@ -1301,13 +1253,7 @@ async function onStudentPin10Input(rawVal) {
     window.pinLastCleanVal = '';
     window.pinFirstKeyAtMs = 0;
     renderStudentPin10Slots('');
-    showStatus(
-      currentLang === 'en'
-        ? 'Please type each digit directly from the projector (pasting is disabled).'
-        : 'Vui lòng bấm trực tiếp từng chữ số trên bảng chiếu (không dán mã).',
-      'warn',
-      'checkin-inline-status'
-    );
+    showStatus(t('stu_pin_no_paste'), 'warn', 'checkin-inline-status');
     return;
   }
   if (clean.length === 0) {
@@ -1383,7 +1329,7 @@ function ensureClassInStudentProfile_(instId, classId, className, sessionMeta) {
       entry.activeRound = Number(sessionMeta.activeRound);
       changed = true;
     }
-    if (sessionMeta.activeSessionId !== undefined && String(entry.activeSessionId || '') !== String(sessionMeta.activeSessionId)) {
+    if (sessionMeta.activeSessionId && String(entry.activeSessionId || '') !== String(sessionMeta.activeSessionId)) {
       entry.activeSessionId = String(sessionMeta.activeSessionId);
       changed = true;
     }
@@ -1434,9 +1380,7 @@ async function handleOneTapGpsCheckIn() {
     if (btn) btn.disabled = true;
     if (dot) dot.className = 'status-dot dot-busy';
     if (readout) {
-      readout.textContent = currentLang === 'en'
-        ? 'Locking live GPS before PIN entry...'
-        : 'Đang khóa vị trí GPS trước khi nhập PIN...';
+      readout.textContent = t('stu_pin_locking_gps');
     }
     try {
       if (typeof ensureDeviceVaultReady === 'function') {
@@ -1448,16 +1392,14 @@ async function handleOneTapGpsCheckIn() {
       const spoofCheck = inspectGpsForSpoofing(pos, trailReadings);
       if (spoofCheck.hardBlock) {
         if (dot) dot.className = 'status-dot dot-err';
-        showStatus(currentLang === 'en' ? 'Invalid GPS signal.' : 'Tín hiệu định vị GPS không hợp lệ.', 'err', 'checkin-inline-status');
+        showStatus(t('stu_gps_invalid_short'), 'err', 'checkin-inline-status');
         if (btn) btn.disabled = false;
         return;
       }
       const accVal = Math.round(pos.coords.accuracy);
       if (dot) dot.className = 'status-dot dot-ok';
       if (readout) {
-        readout.textContent = currentLang === 'en'
-          ? `GPS locked (±${accVal}m) — Enter 4-digit PIN`
-          : `Đã khóa GPS (±${accVal}m) — Nhập 4 số PIN`;
+        readout.textContent = t('stu_pin_gps_locked_readout', { acc: accVal });
       }
       hideStatus('checkin-inline-status');
       if (classId && selClassEl) {
@@ -1509,11 +1451,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
   if (!profile) {
     document.getElementById('box-add-course').classList.remove('hidden');
     syncStudentViewportScrollLock();
-    showStatus(
-      currentLang === 'en' ? 'Please enter and save your Student ID before checking in.' : 'Vui lòng nhập và lưu mã số sinh viên ở khung phía trên trước khi điểm danh.',
-      'err',
-      'checkin-inline-status'
-    );
+    showStatus(t('stu_checkin_need_id'), 'err', 'checkin-inline-status');
     const inpIdEl = document.getElementById('inp-student-id');
     if (inpIdEl) inpIdEl.focus();
     return;
@@ -1523,13 +1461,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
   const classId = resolveEffectiveStudentClassId_(profile, instId, forcedClassId);
 
   if (!classId) {
-    showStatus(
-      currentLang === 'en'
-        ? 'No class section selected. Please select your class above before checking in.'
-        : 'Bạn chưa chọn lớp học phần. Vui lòng chọn lớp học ở ô phía trên trước khi bấm Điểm danh.',
-      'warn',
-      'checkin-inline-status'
-    );
+    showStatus(t('stu_checkin_need_class'), 'warn', 'checkin-inline-status');
     if (selClassEl) selClassEl.focus();
     return;
   }
@@ -1539,13 +1471,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
     checkIosStandaloneNotice();
     const isAppleQr = check.webViewType === 'APPLE_CODE_SCANNER';
     showStatus(
-      currentLang === 'en'
-        ? (isAppleQr
-            ? 'Do not check in inside iPhone Code Scanner (auto-wipes storage). Please copy link above and open in Safari.'
-            : 'Do not check in inside Zalo or Messenger. Please open your registered browser.')
-        : (isAppleQr
-            ? 'Không điểm danh trong "Trình quét mã" của iPhone (tự xóa bộ nhớ). Hãy chép link phía trên và mở bằng Safari.'
-            : 'Không điểm danh trong Zalo/Messenger. Hãy mở bằng trình duyệt đã đăng ký.'),
+      t(isAppleQr ? 'stu_checkin_apple_err' : 'stu_checkin_inapp_err'),
       'err',
       'checkin-inline-status'
     );
@@ -1561,24 +1487,16 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
 
   btn.disabled = true;
   if (btnLabel) {
-    btnLabel.textContent = I18N[currentLang].stu_submitting_btn || 'Đang gửi dữ liệu...';
+    btnLabel.textContent = t('stu_submitting_btn');
   } else {
-    btn.textContent = I18N[currentLang].stu_submitting_btn || 'Đang gửi dữ liệu...';
+    btn.textContent = t('stu_submitting_btn');
   }
 
   if (dot) dot.className = 'status-dot dot-busy';
   if (readout) {
-    readout.textContent = currentLang === 'en'
-      ? 'Verifying live GPS location...'
-      : 'Đang lấy tọa độ định vị GPS...';
+    readout.textContent = t('stu_checkin_verifying_gps_readout');
   }
-  showStatus(
-    currentLang === 'en'
-      ? 'Verifying GPS location and submitting attendance...'
-      : 'Đang kiểm tra vị trí định vị GPS và gửi điểm danh...',
-    'warn',
-    'checkin-inline-status'
-  );
+  showStatus(t('stu_checkin_submitting_status'), 'warn', 'checkin-inline-status');
 
   try {
     // Always acquire fresh live GPS on check-in (or use the just-locked Round 2 GPS fix during 10s PIN entry)
@@ -1593,9 +1511,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
       if (dot) dot.className = 'status-dot dot-err';
       if (gpsErr && gpsErr.code === 1) {
         if (readout) {
-          readout.textContent = currentLang === 'en'
-            ? 'Location permission blocked'
-            : 'Chưa cấp quyền Vị trí';
+          readout.textContent = t('stu_gps_perm_blocked');
         }
         if (typeof showGpsPermissionGuideBox === 'function') {
           showGpsPermissionGuideBox();
@@ -1603,13 +1519,11 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
         hideStatus('checkin-inline-status');
       } else {
         if (readout) {
-          readout.textContent = currentLang === 'en'
-            ? 'Weak GPS signal — Turn on Wi-Fi & Location'
-            : 'Sóng GPS yếu — Hãy bật Wi-Fi & Vị trí';
+          readout.textContent = t('stu_gps_weak_signal');
         }
         const errMsg = typeof formatGpsErrorGuide === 'function'
           ? formatGpsErrorGuide(gpsErr)
-          : I18N[currentLang].ERR_GPS_UNAVAILABLE;
+          : t('ERR_GPS_UNAVAILABLE');
         showStatus(errMsg, 'err', 'checkin-inline-status');
       }
       resetCheckInButtonImmediate();
@@ -1621,7 +1535,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
     const spoofCheck = inspectGpsForSpoofing(pos, trailReadings);
     if (spoofCheck.hardBlock) {
       if (dot) dot.className = 'status-dot dot-err';
-      showStatus(currentLang === 'en' ? 'Invalid GPS signal.' : 'Tín hiệu định vị GPS không hợp lệ.', 'err', 'checkin-inline-status');
+      showStatus(t('stu_gps_invalid_short'), 'err', 'checkin-inline-status');
       resetCheckInButtonImmediate();
       return;
     }
@@ -1629,9 +1543,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
     const accVal = Math.round(pos.coords.accuracy);
     if (dot) dot.className = 'status-dot dot-ok';
     if (readout) {
-      readout.textContent = currentLang === 'en'
-        ? `GPS ready (Accuracy ±${accVal}m)`
-        : `Đã bật GPS thành công (Sai số ±${accVal}m)`;
+      readout.textContent = t('stu_checkin_gps_ready_readout', { acc: accVal });
     }
 
     if (!isPin10Attempt) {
@@ -1641,7 +1553,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
       if (typeof detectPrivateBrowsingMode === 'function') {
         const privCheck = await detectPrivateBrowsingMode();
         if (privCheck && privCheck.isPrivate) {
-          showStatus(I18N[currentLang].ERR_PRIVATE_BROWSING, 'err', 'checkin-inline-status');
+          showStatus(t('ERR_PRIVATE_BROWSING'), 'err', 'checkin-inline-status');
           resetCheckInButtonImmediate();
           return;
         }
@@ -1730,17 +1642,13 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
         if (typeof pulseButtonConfirm === 'function') {
           pulseButtonConfirm(
             'btn-start-checkin',
-            currentLang === 'en' ? 'NETWORK ERROR — RETRY' : 'LỖI MẠNG — THỬ LẠI',
+            t('stu_checkin_net_retry_btn'),
             'danger',
             1150,
             { skipSaveOrig: true }
           );
         }
-        showStatus(
-          currentLang === 'en' ? 'Network connection error, please try again.' : 'Lỗi kết nối mạng, vui lòng thử bấm lại.',
-          'err',
-          'checkin-inline-status'
-        );
+        showStatus(t('stu_checkin_net_retry_status'), 'err', 'checkin-inline-status');
       }
     } else {
       const errCode = res ? res.code : 'ERR_UNKNOWN';
@@ -1775,10 +1683,10 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
       }
       startCheckInButtonCooldown(3);
       const shortErrBtnLabel = errCode === 'ERR_SESSION_CLOSED'
-        ? (currentLang === 'en' ? 'SESSION IS CLOSED' : 'PHIÊN ĐIỂM DANH ĐANG ĐÓNG')
+        ? t('stu_err_btn_closed')
         : (errCode === 'ERR_LOCATION_OUT_OF_RANGE' || errCode === 'ERR_OUT_OF_RANGE')
-          ? (currentLang === 'en' ? 'OUTSIDE CLASSROOM RADIUS' : 'NGOÀI BÁN KÍNH PHÒNG HỌC')
-          : (currentLang === 'en' ? 'CHECK-IN NOT COMPLETED' : 'CHƯA ĐIỂM DANH ĐƯỢC');
+          ? t('stu_err_btn_out_of_range')
+          : t('stu_err_btn_failed');
       if (typeof pulseButtonConfirm === 'function') {
         pulseButtonConfirm('btn-start-checkin', shortErrBtnLabel, 'danger', 1150, { skipSaveOrig: true });
       }
@@ -1787,9 +1695,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
         const sched = resolveActiveClassBySchedule(profile.enrolledClasses, new Date());
         if (sched.matchedClassId && sched.matchedClassId !== classId) {
           showStatus(
-            currentLang === 'en'
-              ? `Attendance for ${classId} is closed. Hint: ${sched.matchedClassId} is currently scheduled — please check your selected class.`
-              : `Cổng điểm danh lớp ${classId} đang đóng. Gợi ý: Theo khung giờ hiện tại, lớp ${sched.matchedClassId} đang trong ca học — hãy kiểm tra xem bạn có chọn nhầm lớp không.`,
+            t('stu_wrong_class_hint', { classId, matchedId: sched.matchedClassId }),
             'warn',
             'checkin-inline-status'
           );
@@ -1811,13 +1717,16 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
     }
   } finally {
     isSubmitting = false;
+    if (typeof window !== 'undefined' && window._pendingReloadVersion && typeof maybeScheduleSilentVersionReload_ === 'function') {
+      maybeScheduleSilentVersionReload_(window._pendingReloadVersion);
+    }
   }
 }
 
 function resetCheckInButtonImmediate() {
   isSubmitting = false;
   const btn = document.getElementById('btn-start-checkin');
-  const defaultText = I18N[currentLang].stu_one_tap_checkin_btn || 'ĐIỂM DANH NGAY';
+  const defaultText = t('stu_one_tap_checkin_btn');
   if (btn) {
     btn.disabled = false;
     btn.classList.remove('btn-pulse-success', 'btn-pulse-warn', 'btn-pulse-danger', 'btn-pulse-neutral', 'btn-checkin-done-P', 'btn-checkin-done-L');
@@ -1827,13 +1736,23 @@ function resetCheckInButtonImmediate() {
 
 function startCheckInButtonCooldown(seconds) {
   const btn = document.getElementById('btn-start-checkin');
-  if (checkInCooldownTimer) clearInterval(checkInCooldownTimer);
+  if (checkInCooldownTimer) {
+    clearInterval(checkInCooldownTimer);
+    checkInCooldownTimer = null;
+  }
+  if (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT') return;
   let rem = seconds;
   if (btn) btn.disabled = true;
   checkInCooldownTimer = setInterval(() => {
+    if (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT') {
+      clearInterval(checkInCooldownTimer);
+      checkInCooldownTimer = null;
+      return;
+    }
     rem--;
     if (rem <= 0) {
       clearInterval(checkInCooldownTimer);
+      checkInCooldownTimer = null;
       const selClassEl = document.getElementById('sel-student-class');
       syncStudentCheckInButtonState(selClassEl ? selClassEl.value : '', false);
     }
@@ -1848,7 +1767,6 @@ function syncStudentCheckInButtonState(classId, animatePulse = false) {
     checkInCooldownTimer = null;
   }
 
-  const isEn = currentLang === 'en';
   const todayKey = getTodayDateKey();
   let todayRec = null;
 
@@ -1893,7 +1811,7 @@ function syncStudentCheckInButtonState(classId, animatePulse = false) {
   // If Round 2 is currently open and student has only checked in Round 1 (or not at all), unlock button for Round 2
   if (isRound2OpenNow && !hasCheckedInRound2) {
     isSubmitting = false;
-    const r2Label = I18N[currentLang].stu_round2_checkin_btn || (isEn ? 'CHECK-IN ROUND 2' : 'ĐIỂM DANH LẦN 2');
+    const r2Label = t('stu_round2_checkin_btn');
     btn.disabled = false;
     btn.classList.remove('btn-pulse-success', 'btn-pulse-warn', 'btn-pulse-danger', 'btn-pulse-neutral', 'btn-checkin-done-P', 'btn-checkin-done-L');
     btn.classList.add('btn-checkin-round2');
@@ -1908,10 +1826,10 @@ function syncStudentCheckInButtonState(classId, animatePulse = false) {
     const timeSuffix = shortTime ? ` • ${shortTime}` : '';
     const isR2Rec = Number(todayRec.round || 1) === 2;
     const labelText = isR2Rec
-      ? (isEn ? `CHECKED IN ROUND 2${timeSuffix}` : `ĐÃ ĐIỂM DANH LẦN 2${timeSuffix}`)
+      ? t('stu_done_r2_btn', { timeSuffix })
       : isLate
-        ? (isEn ? `RECORDED LATE (L)${timeSuffix}` : `ĐÃ GHI NHẬN ĐI TRỄ (L)${timeSuffix}`)
-        : (isEn ? `CHECKED IN PRESENT (P)${timeSuffix}` : `ĐÃ ĐIỂM DANH CÓ MẶT (P)${timeSuffix}`);
+        ? t('stu_done_late_btn', { timeSuffix })
+        : t('stu_done_present_btn', { timeSuffix });
     const svgHtml = '<svg class="icon icon-lg"><use href="#ic-check"></use></svg>';
 
     btn.disabled = true;
@@ -1947,8 +1865,6 @@ function saveTodayStudentReceipt(classId, receiptObj) {
 }
 
 function renderTodayStudentReceipt(classId, animatePulse = false) {
-  const box = document.getElementById('student-today-receipt');
-  if (box) box.classList.add('hidden');
   if (classId) {
     const key = `cc_receipt_${classId}_${getTodayDateKey()}`;
     const raw = safeGetLocal(key, null);

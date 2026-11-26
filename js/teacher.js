@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * LECTURER CONTROLLER (js/teacher.js — v3.14.3)
+ * LECTURER CONTROLLER (js/teacher.js — v3.14.4)
  *  - Sheet-Based Rotating 6-Digit Session Code & Master Key Authentication
  *  - Zero-Flicker Session & Class Restoration on Browser Refresh (F5)
  *  - Real-Time Class Auto-Selection (Google Calendar + Period Slots 123/456/789/10-12/13-15)
@@ -33,6 +33,8 @@ let teacherLastClockSyncAtMs = 0;
 let teacherClockSyncTimer = null;
 let teacherPin10sTicker = null;
 let teacherPin10sClockSyncedForSesId = '';
+let teacherCountdownExpiryRefreshTimer = null;
+let teacherModeEpoch = 0;
 
 function updateTeacherClockOffsetFromServer(serverNowMs, rttMs = 0) {
   const srv = Number(serverNowMs || 0);
@@ -47,11 +49,14 @@ function getTeacherSyncedNowMs() {
 }
 
 async function syncTeacherServerClockOffset() {
+  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
+  const epoch = teacherModeEpoch;
   const auth = getTeacherAuth();
   const apiUrl = auth && auth.apiUrl ? auth.apiUrl : DEFAULT_LECTURER_API;
   const t0 = Date.now();
   try {
     const res = await callBackend(apiUrl, { action: 'PING', clockOnly: true }, 1);
+    if (epoch !== teacherModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER')) return;
     const t1 = Date.now();
     const srvMs = res ? Number(res.serverNowMs || res.serverTimeMs || (res.serverTime ? new Date(res.serverTime).getTime() : 0)) : 0;
     if (res && res.ok && srvMs > 0) {
@@ -80,10 +85,7 @@ function togglePinSpotlightMode(e, forceState) {
   box.classList.toggle('pin-spotlight-active', nextState);
   const hintEl = document.getElementById('tea-pin-spotlight-hint');
   if (hintEl) {
-    const isEn = currentLang === 'en';
-    hintEl.textContent = nextState
-      ? (isEn ? 'Double-click anywhere or press Esc to exit full-screen PIN' : 'Nhấp đúp chuột hoặc nhấn phím Esc để thu nhỏ về bảng điều khiển')
-      : (isEn ? 'Double-click PIN box to expand full-screen • Press Esc to exit' : 'Nhấp đúp vào khung PIN để phóng to toàn màn hình • Nhấn Esc để thu nhỏ');
+    hintEl.textContent = t(nextState ? 'tea_pin_spot_hint_active' : 'tea_pin_spot_hint');
   }
   if (nextState) {
     if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
@@ -96,6 +98,8 @@ function togglePinSpotlightMode(e, forceState) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (e.defaultPrevented) return;
+    if (typeof getTopmostOpenModal_ === 'function' && getTopmostOpenModal_()) return;
     const box = document.getElementById('tea-p2-pin-projector-box');
     if (box && box.classList.contains('pin-spotlight-active')) {
       exitPinSpotlightMode();
@@ -115,10 +119,15 @@ function newTeacherRequestId() {
 }
 
 function stopAllTeacherTimers() {
+  teacherModeEpoch++;
   if (typeof stopTeacherPolling === 'function') stopTeacherPolling();
   if (teacherCountdownTimer) {
     clearInterval(teacherCountdownTimer);
     teacherCountdownTimer = null;
+  }
+  if (teacherCountdownExpiryRefreshTimer) {
+    clearTimeout(teacherCountdownExpiryRefreshTimer);
+    teacherCountdownExpiryRefreshTimer = null;
   }
   stopTeacherPin10sProjectorLoop();
   teacherPin10sClockSyncedForSesId = '';
@@ -189,13 +198,15 @@ function updateProjectorPin10sUI() {
   const subEl = document.getElementById('tea-pin10s-sub');
   if (subEl) {
     const remSec = Math.ceil(remMs / 1000);
-    subEl.textContent = currentLang === 'en'
-      ? `Next PIN in: ${remSec}s`
-      : `Đổi mã mới sau: ${remSec}s`;
+    subEl.textContent = t('tea_pin_next_in', { sec: remSec });
   }
 }
 
 function syncProjectorPin10sLifecycle(ses) {
+  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') {
+    stopTeacherPin10sProjectorLoop();
+    return;
+  }
   const isPin10sOpen = Boolean(
     ses &&
     ses.isOpen &&
@@ -224,17 +235,18 @@ function syncProjectorPin10sLifecycle(ses) {
 }
 
 let lastTeacherWakeSyncMs = 0;
-['visibilitychange', 'pageshow', 'focus'].forEach(ev => {
-  window.addEventListener(ev, () => {
-    if (!document.hidden && currentMode === 'TEACHER' && getTeacherAuth()) {
-      const now = Date.now();
-      if (now - lastTeacherWakeSyncMs > 800) {
-        lastTeacherWakeSyncMs = now;
-        refreshTeacherState(true);
-      }
+function onTeacherWakeEvent_() {
+  if (!document.hidden && currentMode === 'TEACHER' && getTeacherAuth()) {
+    const now = Date.now();
+    if (now - lastTeacherWakeSyncMs > 800) {
+      lastTeacherWakeSyncMs = now;
+      refreshTeacherState(true);
     }
-  });
-});
+  }
+}
+document.addEventListener('visibilitychange', onTeacherWakeEvent_);
+window.addEventListener('pageshow', onTeacherWakeEvent_);
+window.addEventListener('focus', onTeacherWakeEvent_);
 
 function toggleTeacherApiBox() {
   document.getElementById('box-tea-api-advanced').classList.toggle('hidden');
@@ -245,14 +257,12 @@ function resetToDefaultLecturerApi() {
   safeRemoveLocal('cc_teacher_auth');
   safeRemoveSession('cc_teacher_auth');
   safeRemoveSession('cc_tea_state_cache');
-  showStatus(
-    currentLang === 'en' ? 'Restored default server URL.' : 'Đã khôi phục đường dẫn máy chủ mặc định.',
-    'success'
-  );
+  showStatus(t('tea_reset_url_ok'), 'success');
 }
 
 async function restoreTeacherSessionOnLoad(auth) {
-  if (!auth) return;
+  if (!auth || (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER')) return;
+  const epoch = ++teacherModeEpoch;
   const apiInput = document.getElementById('inp-tea-api');
   const tokenInput = document.getElementById('inp-tea-token');
   if (apiInput) apiInput.value = normalizeApiUrl(auth.apiUrl);
@@ -278,6 +288,7 @@ async function restoreTeacherSessionOnLoad(auth) {
     } catch (e) {}
   }
 
+  if (epoch !== teacherModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER')) return;
   startTeacherPolling();
   await refreshTeacherState(true);
 }
@@ -292,24 +303,12 @@ async function loginTeacher() {
   document.getElementById('inp-tea-api').value = apiUrl;
 
   if (!apiUrl || !token) {
-    showStatus(
-      currentLang === 'en'
-        ? 'Please enter the login code (6 digits from menu 4) or your Master Key.'
-        : 'Vui lòng nhập mã đăng nhập (6 số từ menu 4) hoặc khóa chính (Master Key).',
-      'err',
-      'tea-login-inline-status'
-    );
+    showStatus(t('tea_login_missing_token'), 'err', 'tea-login-inline-status');
     return;
   }
 
   if (loginBtn) loginBtn.disabled = true;
-  showStatus(
-    currentLang === 'en'
-      ? 'Verifying login code...'
-      : 'Đang xác thực mã đăng nhập...',
-    'warn',
-    'tea-login-inline-status'
-  );
+  showStatus(t('tea_login_verifying'), 'warn', 'tea-login-inline-status');
   let res = null;
   try {
     res = await callBackend(apiUrl, {
@@ -339,13 +338,15 @@ async function loginTeacher() {
   safeSetLocal('cc_tea_selected_class', '');
 
   if (typeof pulseButtonConfirm === 'function') {
-    await pulseButtonConfirm('btn-tea-login', currentLang === 'en' ? 'VERIFIED' : 'ĐÃ XÁC THỰC', 'success', 420);
+    await pulseButtonConfirm('btn-tea-login', t('tea_login_verified_btn'), 'success', 420);
   }
+  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
 
   document.getElementById('card-teacher-login').classList.add('hidden');
   document.getElementById('box-teacher-dashboard').classList.remove('hidden');
   hideStatus();
   await applyTeacherState(res, true);
+  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
   startTeacherPolling();
 }
 
@@ -371,10 +372,12 @@ function logoutTeacher() {
 }
 
 async function refreshTeacherState(force = false) {
+  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
   const auth = getTeacherAuth();
   if (!auth || document.hidden) return;
   if ((isPollingTeacher || teacherControlInFlightCount > 0) && !force) return;
 
+  const epoch = teacherModeEpoch;
   const selEl = document.getElementById('sel-tea-class');
   const selClass = (selEl && selEl.value) ? selEl.value : selectedTeacherClassId;
 
@@ -386,18 +389,14 @@ async function refreshTeacherState(force = false) {
       classId: selClass
     }, 1);
 
+    if (epoch !== teacherModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER')) return;
     if (teacherControlInFlightCount > 0 && !force) return;
 
     if (res && res.ok) {
       await applyTeacherState(res, false);
     } else if (res && res.code === 'ERR_UNAUTHORIZED') {
       logoutTeacher();
-      showStatus(
-        currentLang === 'en'
-          ? 'The login code has changed or expired. Please sign in again with the new code (menu 4).'
-          : 'Mã đăng nhập đã thay đổi hoặc hết hạn. Vui lòng đăng nhập lại bằng mã mới (menu 4).',
-        'warn'
-      );
+      showStatus(t('tea_login_expired'), 'warn');
     }
   } finally {
     isPollingTeacher = false;
@@ -443,6 +442,8 @@ function compareStudentsVietnameseAZ(a, b) {
 
 async function applyTeacherState(state, isInitialLoad = false, isFromCache = false) {
   if (!state) return;
+  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
+  const epoch = teacherModeEpoch;
   if (!isFromCache && (state.serverNowMs || state.serverTimeMs)) {
     if (!teacherLastClockSyncAtMs) {
       updateTeacherClockOffsetFromServer(state.serverNowMs || state.serverTimeMs, 500);
@@ -516,6 +517,7 @@ async function applyTeacherState(state, isInitialLoad = false, isFromCache = fal
           teacherToken: auth.token,
           classId: selectedTeacherClassId
         }, 1);
+        if (epoch !== teacherModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER')) return;
         if (switchedRes && switchedRes.ok) {
           await applyTeacherState(switchedRes, false, false);
           return;
@@ -523,17 +525,17 @@ async function applyTeacherState(state, isInitialLoad = false, isFromCache = fal
       }
     }
   }
+  if (epoch !== teacherModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER')) return;
 
   const sel = document.getElementById('sel-tea-class');
-  const isEn = currentLang === 'en';
-  const unselectedLabel = I18N[currentLang].tea_unselected_class_opt || '-- Chưa chọn lớp - Ngoài khung giờ --';
+  const unselectedLabel = t('tea_unselected_class_opt');
 
   const optionsHtml = [
     `<option value="" ${selectedTeacherClassId === '' ? 'selected' : ''}>${escapeHtml(unselectedLabel)}</option>`
   ].concat(
     cleanClasses.map(c => {
       const isSelected = c.classId === selectedTeacherClassId;
-      const openTag = c.sessionOpenNow ? (isEn ? ' [OPEN]' : ' [ĐANG MỞ]') : '';
+      const openTag = c.sessionOpenNow ? t('tea_opt_open_tag') : '';
       return `<option value="${escapeHtml(c.classId)}" ${isSelected ? 'selected' : ''}>${escapeHtml(formatClassOptionLabel(c) + openTag)}</option>`;
     })
   );
@@ -549,13 +551,11 @@ async function applyTeacherState(state, isInitialLoad = false, isFromCache = fal
   renderTeacherRulesPanel(activeCfg);
 
   if (activeCfg) {
-    document.getElementById('btn-reg-gate-toggle').textContent = isEn
-      ? `Device Reg: ${activeCfg.regOpen ? 'OPEN' : 'LOCKED'}`
-      : `ĐK thiết bị: ${activeCfg.regOpen ? 'MỞ' : 'KHÓA'}`;
+    document.getElementById('btn-reg-gate-toggle').textContent = t('tea_reg_gate_status', {
+      state: t(activeCfg.regOpen ? 'tea_reg_state_open' : 'tea_reg_state_locked')
+    });
   } else {
-    document.getElementById('btn-reg-gate-toggle').textContent = isEn
-      ? 'Device Reg: --'
-      : 'ĐK thiết bị: --';
+    document.getElementById('btn-reg-gate-toggle').textContent = t('tea_reg_gate_status', { state: '--' });
   }
 
   updateTeacherRoundSegmentedControlUI();
@@ -591,24 +591,17 @@ async function applyTeacherState(state, isInitialLoad = false, isFromCache = fal
 
 function updateTeacherClassOverviewUI(activeCfg, ses, scheduleMatch) {
   const hintBar = document.getElementById('tea-schedule-hint');
-  const isEn = currentLang === 'en';
 
   if (hintBar) {
     if (scheduleMatch && !scheduleMatch.isOffHours && scheduleMatch.matchedClassId) {
       hintBar.className = 'schedule-hint-bar matched';
-      hintBar.textContent = isEn
-        ? `Scheduled class: ${scheduleMatch.label}`
-        : `Theo lịch dạy: ${scheduleMatch.label}`;
+      hintBar.textContent = t('tea_hint_scheduled', { label: scheduleMatch.label });
     } else if (!activeCfg) {
       hintBar.className = 'schedule-hint-bar off-hours';
-      hintBar.textContent = isEn
-        ? 'Outside scheduled teaching hours — Select a class manually to open a make-up session.'
-        : 'Ngoài khung giờ dạy — Vui lòng chọn lớp thủ công nếu mở điểm danh bù.';
+      hintBar.textContent = t('tea_hint_off_hours');
     } else {
       hintBar.className = 'schedule-hint-bar';
-      hintBar.textContent = isEn
-        ? `Selected class: ${activeCfg.classId}`
-        : `Lớp đang chọn: ${activeCfg.classId}`;
+      hintBar.textContent = t('tea_hint_selected', { classId: activeCfg.classId });
     }
   }
 }
@@ -629,14 +622,8 @@ function promptOpenSessionConfirm() {
   if (triggerBtn && triggerBtn.disabled) return;
 
   const classId = document.getElementById('sel-tea-class').value;
-  const isEn = currentLang === 'en';
   if (!classId) {
-    showStatus(
-      isEn
-        ? 'Please select a class section from the dropdown above before opening an attendance session.'
-        : 'Vui lòng chọn một lớp học phần ở danh sách phía trên trước khi mở phiên điểm danh.',
-      'warn'
-    );
+    showStatus(t('tea_open_select_class_first'), 'warn');
     document.getElementById('sel-tea-class').focus();
     return;
   }
@@ -656,21 +643,17 @@ function promptOpenSessionConfirm() {
     const safeShort = escapeHtml(todayShort);
     const makeUpBodyHtml = `
       <div style="margin-bottom:10px; color:var(--warn-text); font-weight:600; line-height:1.45;">
-        ${isEn
-          ? `[WARNING] Today (${safeShort}) is NOT in the regular Sheet schedule for [${safeCid}].`
-          : `[CẢNH BÁO] Hôm nay (${safeShort}) KHÔNG nằm trong lịch trình cột ngày trên Sheet của lớp [${safeCid}].`}
+        ${escapeHtml(t('tea_makeup_warn_text', { date: safeShort, classId: safeCid }))}
       </div>
       <label class="checkbox-row" for="chk-modal-makeup-session" style="margin:0; padding:9px 10px; background:var(--warn-bg); border:1px solid var(--warn-border); border-radius:7px; font-size:0.81rem; font-weight:700; color:#92400e; cursor:pointer; align-items:flex-start;">
         <input type="checkbox" id="chk-modal-makeup-session" style="margin-top:2px;" />
-        <span>${isEn
-          ? `I confirm opening a MAKE-UP session for [${safeCid}] (Auto-add column ${safeShort} to schedule & Sheet)`
-          : `Tôi xác nhận mở phiên DẠY BÙ cho lớp [${safeCid}] (Tự động thêm cột ngày ${safeShort} vào lịch & Sheet)`}</span>
+        <span>${escapeHtml(t('tea_makeup_chk_label', { classId: safeCid, date: safeShort }))}</span>
       </label>
     `;
     openConfirmModal(
-      isEn ? 'Confirm Make-up Session' : 'Xác nhận Mở Phiên Dạy Bù',
+      t('tea_makeup_confirm_title'),
       '',
-      isEn ? 'Confirm Make-up Session' : 'Xác nhận mở phiên dạy bù',
+      t('tea_makeup_confirm_btn'),
       async () => {
         if (triggerBtn) triggerBtn.disabled = true;
         try {
@@ -684,7 +667,7 @@ function promptOpenSessionConfirm() {
         htmlBody: makeUpBodyHtml,
         confirmClass: 'btn btn-accent',
         initialConfirmDisabled: true,
-        busyLabel: isEn ? 'Confirmed — Opening Session...' : 'Đã xác nhận — Đang mở phiên...',
+        busyLabel: t('tea_open_busy'),
         onMount: (confirmBtnEl) => {
           const chk = document.getElementById('chk-modal-makeup-session');
           if (chk) {
@@ -699,11 +682,9 @@ function promptOpenSessionConfirm() {
   }
 
   openConfirmModal(
-    isEn ? 'Open Attendance Session' : 'Xác nhận Mở Phiên Điểm Danh',
-    isEn
-      ? `Confirm opening Round 1 attendance session for class [${classId}] right now?`
-      : `Xác nhận mở phiên điểm danh cho lớp [${classId}] ngay bây giờ?`,
-    isEn ? 'Confirm Open' : 'Xác nhận mở phiên',
+    t('tea_open_confirm_title'),
+    t('tea_open_confirm_body', { classId }),
+    t('tea_open_confirm_btn'),
     async () => {
       if (triggerBtn) triggerBtn.disabled = true;
       try {
@@ -715,7 +696,7 @@ function promptOpenSessionConfirm() {
     },
     {
       confirmClass: 'btn btn-accent',
-      busyLabel: isEn ? 'Confirmed — Opening Session...' : 'Đã xác nhận — Đang mở phiên...'
+      busyLabel: t('tea_open_busy')
     }
   );
 }
@@ -747,7 +728,6 @@ function syncSessionControlButtonsState(ses, hasSelectedClass = true) {
   const btnExtend = document.getElementById('btn-tea-extend');
   const btnCancelMistaken = document.getElementById('btn-tea-cancel-mistaken');
   const btnClose = document.getElementById('btn-tea-close');
-  const isEn = currentLang === 'en';
 
   const hasTodaySession = Boolean(hasSelectedClass && ses && ses.sessionId);
   const isOpenNow = Boolean(hasTodaySession && ses.isOpen);
@@ -773,25 +753,23 @@ function syncSessionControlButtonsState(ses, hasSelectedClass = true) {
       p2LaunchStrip.classList.add('hidden');
       btnOpenTrigger.classList.remove('hidden', 'btn-pulse-success', 'btn-pulse-warn', 'btn-pulse-danger');
       btnOpenTrigger.disabled = false;
-      btnOpenTrigger.innerHTML = '<svg class="icon"><use href="#ic-check"></use></svg><span>' + (isEn ? 'Round 2 Open: 1-Tap GPS (Tap to re-enable 10s PIN)' : 'Đang mở Phiên 2: 1-Chạm GPS (Bấm để bật lại Mã PIN 10s)') + '</span>';
+      btnOpenTrigger.innerHTML = '<svg class="icon"><use href="#ic-check"></use></svg><span>' + escapeHtml(t('tea_r2_1tap_btn')) + '</span>';
     } else {
       p2LaunchStrip.classList.add('hidden');
       btnOpenTrigger.classList.remove('hidden');
       btnOpenTrigger.disabled = Boolean(isOpenNow || (hasTodaySession && p2Opened));
       if (hasTodaySession && !isOpenNow && p2Opened) {
         btnOpenTrigger.classList.remove('btn-pulse-success', 'btn-pulse-warn', 'btn-pulse-danger');
-        btnOpenTrigger.innerHTML = '<svg class="icon"><use href="#ic-check"></use></svg><span>' + (isEn ? 'Completed Round 1 & Round 2 Today' : 'Đã hoàn tất Phiên 1 & Phiên 2 hôm nay') + '</span>';
+        btnOpenTrigger.innerHTML = '<svg class="icon"><use href="#ic-check"></use></svg><span>' + escapeHtml(t('tea_completed_r1_r2')) + '</span>';
       } else {
-        btnOpenTrigger.innerHTML = '<svg class="icon"><use href="#ic-check"></use></svg><span data-i18n="tea_open_trigger_btn">' + (isEn ? 'Open Attendance Session' : 'Mở phiên điểm danh') + '</span>';
+        btnOpenTrigger.innerHTML = '<svg class="icon"><use href="#ic-check"></use></svg><span data-i18n="tea_open_trigger_btn">' + escapeHtml(t('tea_open_trigger_btn')) + '</span>';
       }
     }
   }
 
   if (btnExtend) {
     btnExtend.disabled = !hasTodaySession || (!isOpenNow && p2Opened);
-    btnExtend.textContent = isP1ClosedReadyForP2
-      ? (isEn ? 'Reopen P1 (+2m)' : 'Mở lại P1 (+2p)')
-      : (isEn ? '+2 Mins' : '+2 Phút');
+    btnExtend.textContent = isP1ClosedReadyForP2 ? t('tea_reopen_p1_short') : t('tea_extend_btn');
   }
   if (btnCancelMistaken) btnCancelMistaken.disabled = !hasTodaySession;
   if (btnClose) btnClose.disabled = !isOpenNow;
@@ -800,23 +778,30 @@ function syncSessionControlButtonsState(ses, hasSelectedClass = true) {
 }
 
 function setupTeacherCountdown(ses, hasSelectedClass = true) {
-  if (teacherCountdownTimer) clearInterval(teacherCountdownTimer);
+  if (teacherCountdownTimer) {
+    clearInterval(teacherCountdownTimer);
+    teacherCountdownTimer = null;
+  }
+  if (teacherCountdownExpiryRefreshTimer) {
+    clearTimeout(teacherCountdownExpiryRefreshTimer);
+    teacherCountdownExpiryRefreshTimer = null;
+  }
+  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
   const badge = document.getElementById('tea-session-badge');
   const timerEl = document.getElementById('tea-countdown');
-  const isEn = currentLang === 'en';
 
   syncSessionControlButtonsState(ses, hasSelectedClass);
 
   if (!hasSelectedClass) {
     badge.className = 'badge-neutral';
-    badge.textContent = isEn ? 'NO CLASS SELECTED' : 'CHƯA CHỌN LỚP';
+    badge.textContent = t('tea_badge_no_class');
     timerEl.textContent = '--:--';
     return;
   }
 
   if (!ses) {
     badge.className = 'badge-neutral';
-    badge.textContent = isEn ? 'NO SESSION TODAY' : 'CHƯA MỞ PHIÊN HÔM NAY';
+    badge.textContent = t('tea_badge_no_session');
     timerEl.textContent = '00:00';
     return;
   }
@@ -824,43 +809,49 @@ function setupTeacherCountdown(ses, hasSelectedClass = true) {
   const isRound2Ses = Number(ses.round || 1) === 2 || Boolean(teacherState && teacherState.round2OpenedToday);
   if (!ses.isOpen) {
     badge.className = 'badge-err';
-    badge.textContent = isRound2Ses
-      ? (isEn ? 'ROUND 2 CLOSED' : 'ĐÃ ĐÓNG PHIÊN 2')
-      : (isEn ? 'ROUND 1 CLOSED' : 'ĐÃ ĐÓNG PHIÊN 1');
+    badge.textContent = t(isRound2Ses ? 'tea_badge_r2_closed' : 'tea_badge_r1_closed');
     timerEl.textContent = '00:00';
     return;
   }
 
   const updateTick = () => {
     const now = getTeacherSyncedNowMs();
-    const enNow = currentLang === 'en';
     const isR2 = Number(ses.round || 1) === 2;
     if (now > ses.closesAtMs) {
       ses.isOpen = false;
       badge.className = 'badge-err';
-      badge.textContent = isR2
-        ? (enNow ? 'ROUND 2 CLOSED' : 'ĐÃ ĐÓNG PHIÊN 2')
-        : (enNow ? 'ROUND 1 CLOSED' : 'ĐÃ ĐÓNG PHIÊN 1');
+      badge.textContent = t(isR2 ? 'tea_badge_r2_closed' : 'tea_badge_r1_closed');
       timerEl.textContent = '00:00';
       syncSessionControlButtonsState(ses, hasSelectedClass);
-      clearInterval(teacherCountdownTimer);
-      setTimeout(() => refreshTeacherState(true), 1200);
+      if (teacherCountdownTimer) {
+        clearInterval(teacherCountdownTimer);
+        teacherCountdownTimer = null;
+      }
+      if (teacherCountdownExpiryRefreshTimer) {
+        clearTimeout(teacherCountdownExpiryRefreshTimer);
+      }
+      teacherCountdownExpiryRefreshTimer = setTimeout(() => {
+        teacherCountdownExpiryRefreshTimer = null;
+        if (currentMode === 'TEACHER' && getTeacherAuth()) {
+          refreshTeacherState(true);
+        }
+      }, 1200);
       return;
     }
     if (isR2) {
       const remSec = Math.max(0, Math.floor((ses.closesAtMs - now) / 1000));
       badge.className = 'badge-ok';
-      badge.textContent = enNow ? 'ROUND 2 OPEN (VERIFICATION)' : 'ĐANG MỞ ĐIỂM DANH PHIÊN 2';
+      badge.textContent = t('tea_badge_r2_open');
       timerEl.textContent = formatMmSs(remSec);
     } else if (now <= ses.presentUntilMs) {
       const remSec = Math.max(0, Math.floor((ses.presentUntilMs - now) / 1000));
       badge.className = 'badge-ok';
-      badge.textContent = enNow ? 'OPEN — RECORDING PRESENT (P)' : 'ĐANG MỞ — GHI NHẬN CÓ MẶT (P)';
+      badge.textContent = t('tea_badge_p1_present');
       timerEl.textContent = formatMmSs(remSec);
     } else {
       const remSec = Math.max(0, Math.floor((ses.closesAtMs - now) / 1000));
       badge.className = 'badge-warn';
-      badge.textContent = enNow ? 'OPEN — RECORDING LATE (L)' : 'ĐANG MỞ — GHI NHẬN ĐI TRỄ (L)';
+      badge.textContent = t('tea_badge_p1_late');
       timerEl.textContent = formatMmSs(remSec);
     }
   };
@@ -877,16 +868,7 @@ function onAdvStudentGpsToggle() {
   const chk = document.getElementById('chk-use-student-avg3');
   const hint = document.getElementById('tea-gps-anchor-hint');
   if (!hint) return;
-  const isEn = currentLang === 'en';
-  if (chk && chk.checked) {
-    hint.textContent = isEn
-      ? 'Fallback mode enabled: System automatically determines fallback classroom center when lecturer device has no GPS.'
-      : 'Chế độ dự phòng đang bật: Hệ thống tự động xác định tâm phòng học dự phòng khi thiết bị giảng viên không có GPS.';
-  } else {
-    hint.textContent = isEn
-      ? 'Default: Distance is evaluated from the Lecturer location (Automatically switches to fallback mode if the Lecturer device has no GPS).'
-      : 'Mặc định: Đánh giá khoảng cách theo vị trí của Giảng viên (Tự động chuyển sang chế độ dự phòng nếu thiết bị Giảng viên không có định vị GPS).';
-  }
+  hint.textContent = t((chk && chk.checked) ? 'tea_adv_gps_hint_on' : 'tea_adv_gps_hint_default');
 }
 
 function probeLecturerDeviceGpsFast() {
@@ -953,11 +935,22 @@ function getTeacherAnchorInfo() {
 function anchorPendingLine(code, confirmedCount, isEn) {
   const n = Number(confirmedCount);
   const prog = confirmedCount !== null && confirmedCount !== undefined && confirmedCount !== '' && isFinite(n) ? ` (${n}/3)` : '';
+  const useEn = typeof isEn === 'boolean' ? isEn : (typeof getUiLang_ === 'function' && getUiLang_() === 'en');
   if (code === 'NEW_PLACE_PENDING') {
-    return (isEn ? 'New location - waiting for 3 students to confirm' : 'Vị trí mới — chờ 3 sinh viên xác nhận') + prog;
+    const msg = (typeof t === 'function' && typeof isEn !== 'boolean')
+      ? t('tea_anchor_new_place')
+      : (typeof I18N === 'object' && I18N
+          ? (useEn ? I18N.en.tea_anchor_new_place : I18N.vi.tea_anchor_new_place)
+          : (useEn ? 'New location - waiting for 3 students to confirm' : 'Vị trí mới — chờ 3 sinh viên xác nhận'));
+    return msg + prog;
   }
   if (code === 'DUAL_PENDING') {
-    return (isEn ? 'Locating the class - waiting for 3 students to check in' : 'Đang xác định vị trí lớp — chờ 3 sinh viên điểm danh') + prog;
+    const msg = (typeof t === 'function' && typeof isEn !== 'boolean')
+      ? t('tea_anchor_dual_pending')
+      : (typeof I18N === 'object' && I18N
+          ? (useEn ? I18N.en.tea_anchor_dual_pending : I18N.vi.tea_anchor_dual_pending)
+          : (useEn ? 'Locating the class - waiting for 3 students to check in' : 'Đang xác định vị trí lớp — chờ 3 sinh viên điểm danh'));
+    return msg + prog;
   }
   return '';
 }
@@ -994,29 +987,24 @@ function renderAnchorAlert() {
   const ses = teacherState && teacherState.activeSession;
   box.textContent = '';
   if (!ai || !ses || !selectedTeacherClassId) { box.classList.add('hidden'); return; }
-  const isEn = currentLang === 'en';
   const w = ai.warning && ai.warning.code ? ai.warning : null;
   const lines = [];
   const actions = [];
   const rosterList = (teacherState && teacherState.roster) || [];
-  const pendingLine = w ? anchorPendingLine(w.code, ai.confirmedCount, isEn) : '';
+  const pendingLine = w ? anchorPendingLine(w.code, ai.confirmedCount) : '';
   if (pendingLine) {
     lines.push(pendingLine);
   } else if (w && w.code === 'TEACHER_GPS_SUSPECT') {
     const d = w.distM !== undefined && w.distM !== null ? formatMetersLabel(w.distM) : '';
-    lines.push(isEn
-      ? `Several students were rejected at the same spot${d ? ' (~' + d + ')' : ''}. Lecturer GPS may be off.`
-      : `Nhiều sinh viên bị từ chối cùng một chỗ${d ? ' (~' + d + ')' : ''}. GPS giảng viên có thể bị lệch.`);
-    actions.push({ label: isEn ? 'Switch to fallback location' : 'Chuyển sang định vị dự phòng', fn: () => switchToFallbackFromAlert() });
+    lines.push(t('tea_anchor_gps_suspect', { distPart: d ? ' (~' + d + ')' : '' }));
+    actions.push({ label: t('tea_anchor_switch_fallback'), fn: () => switchToFallbackFromAlert() });
   } else if (w && w.code === 'ANCHOR_NO_CLUSTER') {
-    lines.push(isEn
-      ? 'No common student location cluster found yet.'
-      : 'Chưa tìm được cụm vị trí chung của sinh viên.');
-    actions.push({ label: isEn ? 'Set class center' : 'Đặt tâm lớp', fn: () => openCenterModalForSelectedClass() });
+    lines.push(t('tea_anchor_no_cluster'));
+    actions.push({ label: t('tea_set_center_btn'), fn: () => openCenterModalForSelectedClass() });
   }
   const prov = Number(ai.provisionalCount);
   if (isFinite(prov) && prov > 0) {
-    lines.push(isEn ? `Provisionally recorded: ${prov}` : `Ghi nhận tạm: ${prov} sinh viên`);
+    lines.push(t('tea_anchor_provisional', { count: prov }));
   }
   let reverted = Number(ai.revertedCount);
   if (!isFinite(reverted)) {
@@ -1024,7 +1012,7 @@ function renderAnchorAlert() {
       (Array.isArray(s.suspectReasons) && s.suspectReasons.indexOf('ANCHOR_OUTLIER_REVERTED') >= 0))).length;
   }
   if (reverted > 0) {
-    lines.push(isEn ? `Returned to absent: ${reverted}` : `Đã trả về vắng: ${reverted} sinh viên`);
+    lines.push(t('tea_anchor_reverted', { count: reverted }));
   }
   if (lines.length === 0) { box.classList.add('hidden'); return; }
   const span = document.createElement('span');
@@ -1086,7 +1074,6 @@ function showCenterMsg(text) {
 function updateCenterModalUi() {
   const st = centerModalState;
   if (!st) return;
-  const isEn = currentLang === 'en';
   const coordsEl = document.getElementById('center-modal-coords');
   const distEl = document.getElementById('center-modal-dist');
   const okBtn = document.getElementById('btn-center-confirm');
@@ -1094,7 +1081,7 @@ function updateCenterModalUi() {
   if (coordsEl) coordsEl.textContent = has ? `${st.lat.toFixed(5)}, ${st.lng.toFixed(5)}` : '--';
   if (distEl) {
     if (has && st.gps) {
-      distEl.textContent = (isEn ? 'Distance to device GPS: ' : 'Cách GPS máy: ') + formatMetersLabel(haversineMeters(st.lat, st.lng, st.gps.lat, st.gps.lng));
+      distEl.textContent = t('tea_center_dist_gps') + formatMetersLabel(haversineMeters(st.lat, st.lng, st.gps.lat, st.gps.lng));
       distEl.classList.remove('hidden');
     } else {
       distEl.textContent = '';
@@ -1147,11 +1134,7 @@ function initCenterMap(L) {
 function openCenterModalForSelectedClass() {
   const classId = (document.getElementById('sel-tea-class') || {}).value;
   if (!classId) {
-    showStatus(
-      currentLang === 'en' ? 'Please select a class section first.' : 'Vui lòng chọn lớp học phần trước.',
-      'warn',
-      'tea-session-inline-status'
-    );
+    showStatus(t('tea_select_class_first'), 'warn', 'tea-session-inline-status');
     return;
   }
   openCenterModal({ classId: classId, first: false, onDone: null });
@@ -1160,15 +1143,14 @@ function openCenterModalForSelectedClass() {
 function openCenterModal(opts) {
   const modal = document.getElementById('center-modal');
   if (!modal) return;
-  const isEn = currentLang === 'en';
   centerModalState = {
     classId: opts.classId, first: Boolean(opts.first), onDone: opts.onDone || null,
     lat: null, lng: null, source: '', gps: null, map: null, marker: null, busy: false
   };
-  document.getElementById('center-modal-title').textContent = isEn ? 'Set class center' : 'Đặt tâm lớp';
-  document.getElementById('btn-center-mylocation').textContent = isEn ? 'My location' : 'Vị trí của tôi';
-  document.getElementById('btn-center-cancel').textContent = isEn ? 'Cancel' : 'Hủy';
-  document.getElementById('btn-center-confirm').textContent = isEn ? 'Confirm' : 'Xác nhận';
+  document.getElementById('center-modal-title').textContent = t('tea_set_center_btn');
+  document.getElementById('btn-center-mylocation').textContent = t('tea_center_my_location');
+  document.getElementById('btn-center-cancel').textContent = t('tea_cancel_open_btn');
+  document.getElementById('btn-center-confirm').textContent = t('modal_confirm_btn_short');
   const inp = document.getElementById('inp-center-coords');
   inp.value = '';
   const savedCenter = (teacherState && teacherState.classCenter && String(teacherState.selectedClassId) === String(opts.classId)) ? teacherState.classCenter : null;
@@ -1178,20 +1160,25 @@ function openCenterModal(opts) {
     centerModalState.source = 'MAP';
     inp.value = `${centerModalState.lat.toFixed(6)}, ${centerModalState.lng.toFixed(6)}`;
   }
-  inp.placeholder = isEn ? 'Paste coordinates or Google Maps link' : 'Dán tọa độ hoặc link Google Maps';
+  inp.placeholder = t('tea_center_input_placeholder');
   const tzEl = document.getElementById('center-modal-tz');
   let tz = '';
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-  document.getElementById('lbl-center-tz').textContent = isEn ? `Time zone: ${tz}` : `Múi giờ: ${tz}`;
+  document.getElementById('lbl-center-tz').textContent = t('tea_center_tz_label', { tz });
   document.getElementById('chk-center-tz').checked = false;
   tzEl.classList.toggle('hidden', !(centerModalState.first && tz));
   showCenterMsg('');
   updateCenterModalUi();
+  if (typeof centerModalReturnFocusEl !== 'undefined') {
+    centerModalReturnFocusEl = document.activeElement;
+  }
   modal.classList.remove('hidden');
+  const centerCardEl = modal.querySelector('.modal-card');
+  if (centerCardEl && typeof centerCardEl.focus === 'function') centerCardEl.focus();
   loadLeafletLazy().then(L => initCenterMap(L)).catch(() => {
     const mapEl = document.getElementById('center-map');
     if (mapEl) mapEl.classList.add('hidden');
-    showCenterMsg(isEn ? 'Map could not be loaded. Coordinates can still be pasted.' : 'Không tải được bản đồ. Vẫn có thể dán tọa độ.');
+    showCenterMsg(t('tea_center_map_err'));
   });
   const mapElShow = document.getElementById('center-map');
   if (mapElShow) mapElShow.classList.remove('hidden');
@@ -1205,7 +1192,7 @@ async function applyCenterModalGps(forcePin) {
   if (centerModalState !== st) return;
   const c = pos && pos.coords;
   if (!c || typeof c.latitude !== 'number' || typeof c.longitude !== 'number' || (c.latitude === 0 && c.longitude === 0)) {
-    if (forcePin) showCenterMsg(currentLang === 'en' ? 'Could not get device location.' : 'Không lấy được vị trí của máy.');
+    if (forcePin) showCenterMsg(t('tea_center_no_gps'));
     return;
   }
   st.gps = { lat: c.latitude, lng: c.longitude };
@@ -1228,12 +1215,20 @@ function onCenterCoordsInput(value, report) {
   }
 }
 
-function closeCenterModal() {
+function closeCenterModal(force = false) {
+  const st = centerModalState;
+  if (st && st.busy && !force) return;
   const modal = document.getElementById('center-modal');
   if (modal) modal.classList.add('hidden');
-  const st = centerModalState;
   centerModalState = null;
   if (st && st.map) { try { st.map.remove(); } catch (e) {} }
+  if (typeof restoreModalFocus_ === 'function' && typeof centerModalReturnFocusEl !== 'undefined') {
+    restoreModalFocus_(centerModalReturnFocusEl);
+    centerModalReturnFocusEl = null;
+  }
+  if (typeof window !== 'undefined' && window._pendingReloadVersion && typeof maybeScheduleSilentVersionReload_ === 'function') {
+    maybeScheduleSilentVersionReload_(window._pendingReloadVersion);
+  }
 }
 
 async function confirmCenterModal() {
@@ -1241,14 +1236,17 @@ async function confirmCenterModal() {
   if (!st || st.lat === null || st.busy) return;
   const auth = getTeacherAuth();
   if (!auth) return;
-  const isEn = currentLang === 'en';
   const savedCenter = (teacherState && teacherState.classCenter && String(teacherState.selectedClassId) === String(st.classId)) ? teacherState.classCenter : null;
   const farM = centerPinFarMeters(savedCenter, st.lat, st.lng);
   const farKey = st.lat.toFixed(5) + ',' + st.lng.toFixed(5);
   if (farM !== null && st.farAck !== farKey) {
     st.farAck = farKey;
     const d = formatMetersLabel(farM);
-    showCenterMsg(isEn ? `${d} from the old center - press Confirm again to use it` : `Cách tâm cũ ${d} — bấm Xác nhận lần nữa để dùng`);
+    showCenterMsg(
+      typeof t === 'function'
+        ? t('tea_center_far_ack', { dist: d })
+        : `${d} from the old center / Cách tâm cũ ${d} — bấm Xác nhận lần nữa để dùng`
+    );
     return;
   }
   st.busy = true;
@@ -1275,15 +1273,19 @@ async function confirmCenterModal() {
   st.busy = false;
   if (res && res.ok) {
     const done = st.onDone;
-    closeCenterModal();
-    const msg = savedCenter
-      ? (isEn ? 'Applied to this session.' : 'Đã áp dụng cho phiên này.')
-      : (isEn ? 'Class center saved.' : 'Đã lưu tâm lớp.');
+    closeCenterModal(true);
+    const msg = typeof t === 'function'
+      ? t(savedCenter ? 'tea_center_applied_session' : 'tea_center_saved')
+      : (savedCenter ? 'Đã áp dụng cho phiên này. / Applied to this session.' : 'Đã lưu tâm lớp. / Class center saved.');
     showStatus(msg, 'success', 'tea-session-inline-status');
     if (done) await done();
     else if (typeof refreshTeacherState === 'function') refreshTeacherState(true);
   } else if (res && res.code === 'ERR_NO_SESSION') {
-    showCenterMsg(isEn ? 'Open a session first' : 'Hãy mở phiên trước');
+    showCenterMsg(
+      typeof t === 'function'
+        ? t('tea_center_err_no_session')
+        : 'Hãy mở phiên trước / Open a session first'
+    );
     updateCenterModalUi();
   } else {
     showCenterMsg(formatServerMessage(res && res.code ? res.code : 'ERR_NETWORK', res && res.params, res && res.message));
@@ -1291,35 +1293,18 @@ async function confirmCenterModal() {
   }
 }
 
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && centerModalState) closeCenterModal();
-});
-
 async function teacherStartSession(isMakeUpConfirmed = false) {
   const auth = getTeacherAuth();
   const classId = document.getElementById('sel-tea-class').value;
-  const isEn = currentLang === 'en';
   if (!auth || !classId) {
-    showStatus(
-      isEn
-        ? 'Please select a class section before opening an attendance session.'
-        : 'Vui lòng chọn lớp học phần trước khi mở phiên điểm danh.',
-      'warn',
-      'tea-session-inline-status'
-    );
+    showStatus(t('tea_start_need_class'), 'warn', 'tea-session-inline-status');
     return;
   }
 
   const advChk = document.getElementById('chk-use-student-avg3');
   const forceStudentAvg3 = Boolean(advChk && advChk.checked);
 
-  showStatus(
-    isEn
-      ? 'Locating classroom and opening attendance session...'
-      : 'Đang định vị phòng học và mở phiên điểm danh...',
-    'warn',
-    'tea-session-inline-status'
-  );
+  showStatus(t('tea_start_locating'), 'warn', 'tea-session-inline-status');
   const pos = forceStudentAvg3 ? null : await probeLecturerDeviceGpsFast();
   const hasTeacherGps = Boolean(
     !forceStudentAvg3 &&
@@ -1340,24 +1325,15 @@ async function teacherStartSession(isMakeUpConfirmed = false) {
   const anchorHintEl = document.getElementById('tea-gps-anchor-hint');
   if (anchorHintEl) {
     anchorHintEl.textContent = hasTeacherGps
-      ? (isEn
-          ? `Default: Evaluated from Lecturer location (Accuracy ±${acc}m).`
-          : `Mặc định: Đánh giá khoảng cách theo vị trí của Giảng viên (Sai số ±${acc}m).`)
-      : (isEn
-          ? 'Active: Fallback GPS location mode.'
-          : 'Đang bật: Chế độ định vị GPS dự phòng.');
+      ? t('tea_start_hint_gps', { acc })
+      : t('tea_start_hint_fallback');
   }
 
   await executeStartSessionRequest(auth, classId, hasTeacherGps, lat, lng, acc, anchorMode, isMakeUpConfirmed);
 }
 
 async function executeStartSessionRequest(auth, classId, useGps, lat, lng, gpsAccuracy = 0, anchorMode = 'TEACHER_GPS', isMakeUpConfirmed = false) {
-  const isEn = currentLang === 'en';
-  showStatus(
-    isEn ? `Opening attendance session for ${classId}...` : `Đang mở phiên điểm danh cho lớp ${classId}...`,
-    'warn',
-    'tea-session-inline-status'
-  );
+  showStatus(t('tea_start_opening', { classId }), 'warn', 'tea-session-inline-status');
 
   if (isMakeUpConfirmed) {
     const todayKey = getTodayDateKey();
@@ -1397,7 +1373,7 @@ async function executeStartSessionRequest(auth, classId, useGps, lat, lng, gpsAc
     if (typeof pulseButtonConfirm === 'function') {
       pulseButtonConfirm(
         'btn-tea-open-trigger',
-        isEn ? 'SESSION OPENED' : 'ĐÃ MỞ PHIÊN ĐIỂM DANH',
+        t('tea_start_opened_btn'),
         'success',
         1400,
         { skipRestoreHtml: true }
@@ -1405,12 +1381,8 @@ async function executeStartSessionRequest(auth, classId, useGps, lat, lng, gpsAc
     }
     showStatus(
       (useGps && !(res.anchorInfo && res.anchorInfo.source === 'STUDENT_CLUSTER'))
-        ? (isEn
-            ? `Opened session for ${classId} (Evaluated from Lecturer location ±${gpsAccuracy}m).`
-            : `Đã mở phiên lớp ${classId} (Đánh giá theo vị trí Giảng viên ±${gpsAccuracy}m).`)
-        : (isEn
-            ? `Opened session for ${classId} (Fallback GPS location mode).`
-            : `Đã mở phiên lớp ${classId} (Chế độ định vị GPS dự phòng).`),
+        ? t('tea_start_opened_gps', { classId, acc: gpsAccuracy })
+        : t('tea_start_opened_fallback', { classId }),
       'success',
       'tea-session-inline-status'
     );
@@ -1423,7 +1395,7 @@ async function executeStartSessionRequest(auth, classId, useGps, lat, lng, gpsAc
     });
   } else {
     showStatus(
-      res && (res.code || res.message) ? formatServerMessage(res.code, res.params, res.message) : (isEn ? 'Unable to open attendance session.' : 'Không thể mở phiên điểm danh.'),
+      res && (res.code || res.message) ? formatServerMessage(res.code, res.params, res.message) : t('tea_start_err'),
       'err',
       'tea-session-inline-status'
     );
@@ -1434,9 +1406,8 @@ function promptOpenRound2Confirm() {
   const btnR2 = document.getElementById('btn-tea-open-round2');
   if (btnR2 && btnR2.disabled) return;
   const classId = document.getElementById('sel-tea-class').value;
-  const isEn = currentLang === 'en';
   if (!classId) {
-    showStatus(isEn ? 'Please select a class section first.' : 'Vui lòng chọn lớp học phần trước.', 'warn');
+    showStatus(t('tea_select_class_first'), 'warn');
     return;
   }
   const minsInput = document.getElementById('inp-tea-p2-mins');
@@ -1445,22 +1416,18 @@ function promptOpenRound2Confirm() {
   const durationMinutes = Math.min(15, Math.max(1, isNaN(rawMins) ? 5 : rawMins));
   if (minsInput) minsInput.value = String(durationMinutes);
   const isPin10s = Boolean(pinChk && pinChk.checked);
-  const modeDesc = isPin10s
-    ? (isEn ? '10s Rotating PIN' : 'Mã PIN 10 giây')
-    : (isEn ? '1-Tap GPS' : '1-Chạm GPS');
+  const modeDesc = t(isPin10s ? 'tea_r2_mode_pin10' : 'tea_r2_mode_1tap');
 
   openConfirmModal(
-    isEn ? 'Open Round 2 Check-In' : 'Xác nhận Mở Điểm Danh Phiên 2',
-    isEn
-      ? `Open Round 2 check-in for [${classId}] (${durationMinutes} mins • ${modeDesc})? Note: Round 2 can only be opened once per class day.`
-      : `Mở điểm danh Phiên 2 cho lớp [${classId}] (${durationMinutes} phút • ${modeDesc})? Lưu ý: Mỗi buổi học chỉ mở Phiên 2 tối đa 1 lần.`,
-    isEn ? 'Confirm Open Round 2' : 'Xác nhận mở Phiên 2',
+    t('tea_r2_confirm_title'),
+    t('tea_r2_confirm_body', { classId, mins: durationMinutes, mode: modeDesc }),
+    t('tea_r2_confirm_btn'),
     async () => {
       await openRound2Session();
     },
     {
       confirmClass: 'btn btn-accent',
-      busyLabel: isEn ? 'Confirmed — Opening Round 2...' : 'Đã xác nhận — Đang mở Phiên 2...'
+      busyLabel: t('tea_r2_confirm_busy')
     }
   );
 }
@@ -1522,22 +1489,19 @@ function promptCloseSessionConfirm() {
   if (btnClose && btnClose.disabled) return;
   const classId = document.getElementById('sel-tea-class').value;
   const ses = teacherState && teacherState.activeSession;
-  const isEn = currentLang === 'en';
   if (!classId || !ses || !ses.isOpen) return;
   const roundNum = Number(ses.round || 1);
   openConfirmModal(
-    isEn ? 'Close Active Session' : 'Xác nhận Đóng Phiên Điểm Danh',
-    isEn
-      ? `Close the active Round ${roundNum} attendance session for class [${classId}] right now?`
-      : `Kết thúc phiên điểm danh Lần ${roundNum} đang mở của lớp [${classId}] ngay bây giờ?`,
-    isEn ? 'Close Session Now' : 'Đóng phiên ngay',
+    t('tea_close_confirm_title'),
+    t('tea_close_confirm_body', { round: roundNum, classId }),
+    t('tea_close_confirm_btn'),
     async () => {
       if (btnClose) btnClose.disabled = true;
       await teacherControlSession('CLOSE_NOW');
     },
     {
       confirmClass: 'btn btn-danger',
-      busyLabel: isEn ? 'Confirmed — Closing...' : 'Đã xác nhận — Đang đóng phiên...'
+      busyLabel: t('tea_close_confirm_busy')
     }
   );
 }
@@ -1545,9 +1509,8 @@ function promptCloseSessionConfirm() {
 async function teacherControlSession(subAction, extra = {}) {
   const auth = getTeacherAuth();
   const classId = document.getElementById('sel-tea-class').value;
-  const isEn = currentLang === 'en';
   if (!auth || !classId) {
-    showStatus(isEn ? 'Please select a class section first.' : 'Vui lòng chọn lớp học phần trước.', 'warn');
+    showStatus(t('tea_select_class_first'), 'warn');
     return;
   }
   const btnExtend = document.getElementById('btn-tea-extend');
@@ -1561,25 +1524,13 @@ async function teacherControlSession(subAction, extra = {}) {
     : '';
   if (subAction === 'EXTEND_2M') {
     if (btnExtend) btnExtend.disabled = true;
-    showStatus(
-      isEn ? 'Adding +2 minutes to session...' : 'Đang cộng thêm 2 phút cho phiên điểm danh...',
-      'warn',
-      'tea-session-inline-status'
-    );
+    showStatus(t('tea_ctrl_extending'), 'warn', 'tea-session-inline-status');
   } else if (subAction === 'CLOSE_NOW') {
     if (btnClose) btnClose.disabled = true;
-    showStatus(
-      isEn ? 'Closing attendance session...' : 'Đang đóng phiên điểm danh...',
-      'warn',
-      'tea-session-inline-status'
-    );
+    showStatus(t('tea_ctrl_closing'), 'warn', 'tea-session-inline-status');
   } else if (subAction === 'CANCEL_MISTAKEN_SESSION') {
     if (btnCancelMistaken) btnCancelMistaken.disabled = true;
-    showStatus(
-      isEn ? 'Deleting mistaken session...' : 'Đang xóa phiên mở nhầm...',
-      'warn',
-      'tea-session-inline-status'
-    );
+    showStatus(t('tea_ctrl_deleting'), 'warn', 'tea-session-inline-status');
   }
   teacherControlInFlightCount++;
   try {
@@ -1638,9 +1589,7 @@ async function teacherControlSession(subAction, extra = {}) {
         }
         await applyTeacherState(res, false);
         showStatus(
-          isEn
-            ? `Closed session & cleared marks, but your Google Sheet's Apps Script (Code.gs) is still on an older deployment (v3.6.0). Please paste the latest code3.14.3.text into Apps Script -> Deploy -> Manage deployments -> Edit -> New version to completely delete mistaken session rows.`
-            : `Đã dừng phiên và xóa điểm danh tạm thời, nhưng Apps Script (Code.gs) trên Google Sheet của bạn đang ở bản Deploy cũ (v3.6.0) chưa có lệnh xóa dòng phiên. Vui lòng dán bản code3.14.3.text mới vào Apps Script -> Deploy -> Manage deployments -> Edit -> New version!`,
+          t('tea_ctrl_legacy_cancel_warn', { codeFile: 'code3.14.4.text' }),
           'warn',
           'tea-session-inline-status'
         );
@@ -1650,52 +1599,30 @@ async function teacherControlSession(subAction, extra = {}) {
       await applyTeacherState(res, false);
       if (typeof pulseButtonConfirm === 'function') {
         if (subAction === 'EXTEND_2M') {
-          pulseButtonConfirm('btn-tea-extend', isEn ? '+2 MINS ADDED' : 'ĐÃ +2 PHÚT', 'success', 1200, { skipRestoreHtml: true });
-          showStatus(
-            isEn ? 'Extended attendance window by +2 minutes.' : 'Đã cộng thêm 2 phút cho phiên điểm danh.',
-            'success',
-            'tea-session-inline-status'
-          );
+          pulseButtonConfirm('btn-tea-extend', t('tea_ctrl_extended_btn'), 'success', 1200, { skipRestoreHtml: true });
+          showStatus(t('tea_ctrl_extended_msg'), 'success', 'tea-session-inline-status');
         } else if (subAction === 'OPEN_ROUND_2') {
           showStatus(
-            isEn
-              ? `Opened Round 2 verification check-in (${extra.qrMode === 'PIN_10S' ? '10s Rotating PIN' : '1-Tap GPS'}).`
-              : `Đã mở điểm danh Phiên 2 (${extra.qrMode === 'PIN_10S' ? 'Mã PIN 10 giây' : '1-Chạm GPS'}).`,
+            t('tea_ctrl_r2_opened_msg', { mode: t(extra.qrMode === 'PIN_10S' ? 'tea_r2_mode_pin10' : 'tea_r2_mode_1tap') }),
             'success',
             'tea-session-inline-status'
           );
         } else if (subAction === 'SET_QR_MODE') {
           const isPinMode = String(extra.qrMode || '').toUpperCase() === 'PIN_10S';
           showStatus(
-            isPinMode
-              ? (isEn
-                  ? 'Re-enabled 10s Rotating PIN for Round 2.'
-                  : 'Đã bật lại chế độ Mã PIN 10 giây cho Phiên 2.')
-              : (isEn
-                  ? 'Switched Round 2 to 1-Tap GPS (No PIN required). Previous PIN check-ins are preserved.'
-                  : 'Đã chuyển Phiên 2 về chế độ 1-Chạm (Không cần PIN). Sinh viên đã nhập đúng PIN trước đó được giữ nguyên.'),
+            t(isPinMode ? 'tea_ctrl_mode_pin10_msg' : 'tea_ctrl_mode_1tap_msg'),
             'success',
             'tea-session-inline-status'
           );
         } else if (subAction === 'CLOSE_NOW') {
-          pulseButtonConfirm('btn-tea-close', isEn ? 'SESSION CLOSED' : 'ĐÃ ĐÓNG PHIÊN', 'danger', 1200);
-          showStatus(
-            isEn ? `Closed attendance session for ${classId}.` : `Đã đóng phiên điểm danh của lớp ${classId}.`,
-            'success',
-            'tea-session-inline-status'
-          );
+          pulseButtonConfirm('btn-tea-close', t('tea_ctrl_closed_btn'), 'danger', 1200);
+          showStatus(t('tea_ctrl_closed_msg', { classId }), 'success', 'tea-session-inline-status');
         } else if (subAction === 'CANCEL_MISTAKEN_SESSION') {
-          pulseButtonConfirm('btn-tea-cancel-mistaken', isEn ? 'SESSION DELETED' : 'ĐÃ HỦY PHIÊN NHẦM', 'danger', 1300);
+          pulseButtonConfirm('btn-tea-cancel-mistaken', t('tea_ctrl_deleted_btn'), 'danger', 1300);
         }
       }
       if (subAction === 'CANCEL_MISTAKEN_SESSION') {
-        showStatus(
-          isEn
-            ? `Cancelled and removed the mistaken session for ${classId}.`
-            : `Đã hủy và xóa bỏ hoàn toàn phiên mở nhầm của lớp ${classId}.`,
-          'success',
-          'tea-session-inline-status'
-        );
+        showStatus(t('tea_ctrl_deleted_msg', { classId }), 'success', 'tea-session-inline-status');
       }
     } else if (res && res.code) {
       showStatus(
@@ -1708,6 +1635,9 @@ async function teacherControlSession(subAction, extra = {}) {
     teacherControlInFlightCount = Math.max(0, teacherControlInFlightCount - 1);
     const curSes = teacherState ? teacherState.activeSession : null;
     syncSessionControlButtonsState(curSes, Boolean(classId));
+    if (typeof window !== 'undefined' && window._pendingReloadVersion && typeof maybeScheduleSilentVersionReload_ === 'function') {
+      maybeScheduleSilentVersionReload_(window._pendingReloadVersion);
+    }
   }
 }
 
@@ -1715,39 +1645,31 @@ function promptCancelMistakenSession() {
   const btnCancelMistaken = document.getElementById('btn-tea-cancel-mistaken');
   if (btnCancelMistaken && btnCancelMistaken.disabled) return;
   const classId = document.getElementById('sel-tea-class').value;
-  const isEn = currentLang === 'en';
   if (!classId) {
-    showStatus(isEn ? 'Please select a class section first.' : 'Vui lòng chọn lớp học phần trước.', 'warn');
+    showStatus(t('tea_select_class_first'), 'warn');
     return;
   }
   const ses = teacherState && teacherState.activeSession;
   if (!ses || !ses.sessionId) {
-    showStatus(
-      isEn ? 'No recent session found to cancel for this class.' : 'Không có phiên nào gần đây để hủy cho lớp này.',
-      'warn',
-      'tea-session-inline-status'
-    );
+    showStatus(t('tea_cancel_no_session'), 'warn', 'tea-session-inline-status');
     return;
   }
   openConfirmModal(
-    isEn ? 'Cancel Mistaken Session' : 'Xác nhận Hủy Phiên Mở Nhầm',
-    isEn
-      ? `Are you sure you want to CANCEL and DELETE session [${ses.sessionLabel || ses.sessionId}] of class [${classId}]? This session will be completely removed from history and students will not be marked absent.`
-      : `Bạn có chắc chắn muốn HỦY và XÓA BỎ phiên [${ses.sessionLabel || ses.sessionId}] vừa mở nhầm của lớp [${classId}] không? Phiên này sẽ được gỡ hoàn toàn khỏi lịch sử và không tính vắng sinh viên.`,
-    isEn ? 'Delete Mistaken Session' : 'Xóa phiên mở nhầm',
+    t('tea_cancel_confirm_title'),
+    t('tea_cancel_confirm_body', { label: ses.sessionLabel || ses.sessionId, classId }),
+    t('tea_cancel_confirm_btn'),
     async () => {
       await teacherControlSession('CANCEL_MISTAKEN_SESSION');
     },
     {
       confirmClass: 'btn btn-danger',
-      busyLabel: isEn ? 'Confirmed — Deleting...' : 'Đã xác nhận — Đang xóa phiên...'
+      busyLabel: t('tea_cancel_confirm_busy')
     }
   );
 }
 
 function detectCoCheckInSuspects(roster) {
   const suspectMap = {};
-  const isEn = currentLang === 'en';
   (roster || []).forEach(s => {
     const rawSources = [s.source, s.p2Source, s.p1Source];
     for (let i = 0; i < rawSources.length; i++) {
@@ -1756,14 +1678,10 @@ function detectCoCheckInSuspects(roster) {
         const parts = srcStr.split('|');
         const isCoCheck = parts[0].startsWith('SUSPECT_WITH_');
         const partnerId = isCoCheck ? parts[0].replace('SUSPECT_WITH_', '') : '';
-        const defaultReason = isEn
-          ? `Duplicate device or coordinates with ${partnerId}`
-          : `Trùng thiết bị hoặc tọa độ với ${partnerId}`;
+        const defaultReason = t('tea_suspect_dup_reason', { id: partnerId });
         suspectMap[s.studentId] = parts[1] || defaultReason;
         if (isCoCheck && partnerId && partnerId !== 'DEVTOOLS' && partnerId !== 'PIN_RELAY' && !suspectMap[partnerId]) {
-          suspectMap[partnerId] = isEn
-            ? `Duplicate device or coordinates with ${s.studentId}`
-            : `Trùng thiết bị hoặc tọa độ với ${s.studentId}`;
+          suspectMap[partnerId] = t('tea_suspect_dup_reason', { id: s.studentId });
         }
         break;
       }
@@ -1776,7 +1694,6 @@ function updateTeacherRoundSegmentedControlUI() {
   const segWrap = document.getElementById('tea-round-segmented');
   if (!segWrap) return;
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
-  const isEn = currentLang === 'en';
   if (!p2Opened) {
     segWrap.classList.add('hidden');
     return;
@@ -1786,15 +1703,15 @@ function updateTeacherRoundSegmentedControlUI() {
   const btnP2 = document.getElementById('seg-round-p2');
   const btnFinal = document.getElementById('seg-round-final');
   if (btnP1) {
-    btnP1.textContent = isEn ? 'Round 1' : 'Phiên 1';
+    btnP1.textContent = t('tea_round_p1');
     btnP1.classList.toggle('active', activeRosterRoundView === 'P1');
   }
   if (btnP2) {
-    btnP2.textContent = isEn ? 'Round 2' : 'Phiên 2';
+    btnP2.textContent = t('tea_round_p2');
     btnP2.classList.toggle('active', activeRosterRoundView === 'P2');
   }
   if (btnFinal) {
-    btnFinal.textContent = isEn ? 'Final Result' : 'Kết quả cuối';
+    btnFinal.textContent = t('tea_round_final');
     btnFinal.classList.toggle('active', activeRosterRoundView === 'FINAL');
   }
 }
@@ -1846,11 +1763,10 @@ function renderTeacherRoster() {
   const container = document.getElementById('tea-roster-container');
   const suspectBanner = document.getElementById('tea-suspect-banner');
   if (!container) return;
-  const isEn = currentLang === 'en';
 
   if (!selectedTeacherClassId) {
     if (suspectBanner) suspectBanner.classList.add('hidden');
-    container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${isEn ? 'Please select a class section to view the student roster.' : 'Vui lòng chọn một lớp học phần để xem danh sách sinh viên.'}</div>`;
+    container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${escapeHtml(t('tea_roster_select_class'))}</div>`;
     return;
   }
 
@@ -1881,22 +1797,20 @@ function renderTeacherRoster() {
   const tabPresent = document.getElementById('tab-filter-present');
   const tabAbsent = document.getElementById('tab-filter-absent');
   const tabSuspect = document.getElementById('tab-filter-suspect');
-  if (tabAll) tabAll.textContent = isEn ? `All (${countAll})` : `Tất cả (${countAll})`;
-  if (tabPresent) tabPresent.textContent = isEn ? `Present (${countPresent})` : `Có mặt (${countPresent})`;
-  if (tabAbsent) tabAbsent.textContent = isEn ? `Absent (${countAbsent})` : `Vắng (${countAbsent})`;
-  if (tabSuspect) tabSuspect.textContent = isEn ? `Suspect (${countSuspect})` : `Nghi vấn (${countSuspect})`;
+  if (tabAll) tabAll.textContent = t('tea_tab_all_fmt', { count: countAll });
+  if (tabPresent) tabPresent.textContent = t('tea_tab_present_fmt', { count: countPresent });
+  if (tabAbsent) tabAbsent.textContent = t('tea_tab_absent_fmt', { count: countAbsent });
+  if (tabSuspect) tabSuspect.textContent = t('tea_tab_suspect_fmt', { count: countSuspect });
 
   if (!showRosterNames && !query) {
     if (suspectBanner) suspectBanner.classList.add('hidden');
-    container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${isEn ? 'Student roster is hidden on projector (Type a name or Student ID in the search box above for quick attendance).' : 'Đã ẩn danh sách sinh viên trên màn hình chiếu (Gõ họ tên hoặc mã số sinh viên ở ô tìm kiếm phía trên để điểm danh nhanh).'}</div>`;
+    container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${escapeHtml(t('tea_roster_hidden_msg'))}</div>`;
     return;
   }
 
   if (suspectIds.length > 0) {
     suspectBanner.classList.remove('hidden');
-    suspectBanner.textContent = isEn
-      ? `[VERIFICATION ALERT] Detected ${suspectIds.length} technical anomaly case(s) (duplicate hardware fingerprint, identical coordinates, or GPS tampering).`
-      : `[CẢNH BÁO KIỂM TRA] Phát hiện ${suspectIds.length} trường hợp nghi vấn kỹ thuật (trùng cấu hình máy, trùng tọa độ tuyệt đối hoặc can thiệp định vị GPS).`;
+    suspectBanner.textContent = t('tea_suspect_banner', { count: suspectIds.length });
   } else {
     suspectBanner.classList.add('hidden');
   }
@@ -1912,7 +1826,7 @@ function renderTeacherRoster() {
   });
 
   if (filtered.length === 0) {
-    container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${isEn ? 'No students match the current filter.' : 'Không có sinh viên nào khớp bộ lọc.'}</div>`;
+    container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${escapeHtml(t('tea_roster_no_match'))}</div>`;
     return;
   }
 
@@ -1984,9 +1898,14 @@ function renderTeacherRoster() {
 
   const isFinalReadOnly = Boolean(p2Opened && viewMode === 'FINAL');
   const noOpenSession = Boolean(teacherState && !teacherState.activeSession);
-  const readOnlyTitle = isEn
-    ? 'Final Result tab is read-only. Switch to Round 1 or Round 2 tab to mark manually.'
-    : 'Tab Kết quả cuối chỉ để xem. Chuyển sang tab Phiên 1 hoặc Phiên 2 để chấm tay.';
+  const readOnlyTitle = t('tea_roster_readonly_title');
+  const suspectTagLbl = t('tea_suspect_tag');
+  const titleP = isFinalReadOnly ? escapeHtml(readOnlyTitle) : escapeHtml(t('tea_mark_p_title'));
+  const titleL = isFinalReadOnly ? escapeHtml(readOnlyTitle) : escapeHtml(t('tea_mark_l_title'));
+  const titleE = isFinalReadOnly ? escapeHtml(readOnlyTitle) : escapeHtml(t('tea_mark_e_title'));
+  const titleDash = isFinalReadOnly ? escapeHtml(readOnlyTitle) : escapeHtml(t('tea_mark_dash_title'));
+  const unlockTitle = escapeHtml(t('tea_unlock_title'));
+  const unlockLbl = escapeHtml(t('tea_unlock_btn'));
 
   container.innerHTML = filtered.map(st => {
     const suspectNote = suspectMap[st.studentId];
@@ -2048,14 +1967,14 @@ function renderTeacherRoster() {
           ${cleanTime ? `<span style="font-size:0.75rem; color:var(--muted); font-family:var(--font-mono);">${escapeHtml(cleanTime)}</span>` : ''}
           ${badgeText ? `<span style="font-size:0.74rem; color:#0f766e; font-weight:600; font-family:var(--font-mono);">${escapeHtml(badgeText)}</span>` : ''}
           ${inlineP2DetailHtml}
-          ${suspectNote ? `<span class="suspect-tag">[${isEn ? 'SUSPECT' : 'NGHI VẤN'}] ${escapeHtml(suspectNote)}</span>` : ''}
+          ${suspectNote ? `<span class="suspect-tag">[${escapeHtml(suspectTagLbl)}] ${escapeHtml(suspectNote)}</span>` : ''}
         </div>
         <div class="roster-actions">
-          <button type="button" class="btn btn-outline btn-sm ${rowSt === 'P' ? 'btn-mark-active-P' : ''} ${readOnlyClass} ${pulseP}" ${disabledAttr} title="${isFinalReadOnly ? escapeHtml(readOnlyTitle) : (isEn ? 'Mark Present (P)' : 'Đánh dấu Có mặt (P)')}" onclick="teacherManualMark('${jsSid}','P','${targetRoundArg}')">P</button>
-          <button type="button" class="btn btn-outline btn-sm ${rowSt === 'L' ? 'btn-mark-active-L' : ''} ${readOnlyClass} ${pulseL}" ${disabledAttr} title="${isFinalReadOnly ? escapeHtml(readOnlyTitle) : (isEn ? 'Mark Late (L)' : 'Đánh dấu Đi trễ (L)')}" onclick="teacherManualMark('${jsSid}','L','${targetRoundArg}')">L</button>
-          <button type="button" class="btn btn-outline btn-sm ${rowSt === 'E' ? 'btn-mark-active-E' : ''} ${readOnlyClass} ${pulseE}" ${disabledAttr} title="${isFinalReadOnly ? escapeHtml(readOnlyTitle) : (isEn ? 'Mark Excused (E)' : 'Đánh dấu Có phép (E)')}" onclick="teacherManualMark('${jsSid}','E','${targetRoundArg}')">E</button>
-          <button type="button" class="btn btn-outline btn-sm ${rowSt === '-' && isFinalReadOnly ? 'btn-mark-active--' : ''} ${readOnlyClass} ${pulseDash}" ${disabledAttr} title="${isFinalReadOnly ? escapeHtml(readOnlyTitle) : (isEn ? 'Revoke attendance (-)' : 'Hủy điểm danh (-)')}" onclick="teacherManualMark('${jsSid}','-','${targetRoundArg}')">-</button>
-          <button type="button" id="btn-unlock-${safeSid}" class="btn btn-outline btn-sm${(teacherState && teacherState.pendingDevices && teacherState.pendingDevices[st.studentId]) ? ' btn-unlock-alert' : ''}" title="${isEn ? 'Reset device lock' : 'Đặt lại khóa thiết bị'}" onclick="teacherResetStudentDevice('${jsSid}', this)">${isEn ? 'Unlock' : 'Mở khóa'}</button>
+          <button type="button" class="btn btn-outline btn-sm ${rowSt === 'P' ? 'btn-mark-active-P' : ''} ${readOnlyClass} ${pulseP}" ${disabledAttr} title="${titleP}" onclick="teacherManualMark('${jsSid}','P','${targetRoundArg}')">P</button>
+          <button type="button" class="btn btn-outline btn-sm ${rowSt === 'L' ? 'btn-mark-active-L' : ''} ${readOnlyClass} ${pulseL}" ${disabledAttr} title="${titleL}" onclick="teacherManualMark('${jsSid}','L','${targetRoundArg}')">L</button>
+          <button type="button" class="btn btn-outline btn-sm ${rowSt === 'E' ? 'btn-mark-active-E' : ''} ${readOnlyClass} ${pulseE}" ${disabledAttr} title="${titleE}" onclick="teacherManualMark('${jsSid}','E','${targetRoundArg}')">E</button>
+          <button type="button" class="btn btn-outline btn-sm ${rowSt === '-' && isFinalReadOnly ? 'btn-mark-active--' : ''} ${readOnlyClass} ${pulseDash}" ${disabledAttr} title="${titleDash}" onclick="teacherManualMark('${jsSid}','-','${targetRoundArg}')">-</button>
+          <button type="button" id="btn-unlock-${safeSid}" class="btn btn-outline btn-sm${(teacherState && teacherState.pendingDevices && teacherState.pendingDevices[st.studentId]) ? ' btn-unlock-alert' : ''}" title="${unlockTitle}" onclick="teacherResetStudentDevice('${jsSid}', this)">${unlockLbl}</button>
         </div>
       </div>
     `;
@@ -2083,9 +2002,7 @@ async function handleRosterSearchKeydown(event) {
     searchInput.value = '';
     await teacherManualMark(target.studentId, 'P', p2Opened ? activeRosterRoundView : 'P1');
     showStatus(
-      currentLang === 'en'
-        ? `Marked PRESENT (P) for ${target.fullName} (${target.studentId}).`
-        : `Đã ghi nhận CÓ MẶT (P) nhanh cho ${target.fullName} (${target.studentId}).`,
+      t('tea_quick_marked_p', { name: target.fullName, id: target.studentId }),
       'success',
       'tea-session-inline-status'
     );
@@ -2107,14 +2024,9 @@ async function copyPresentStudentsList() {
   const presentPool = typeof getFinalPresentStudentsPool === 'function'
     ? getFinalPresentStudentsPool(list, p2Opened)
     : list.filter(s => s.status === 'P' || s.status === 'L');
-  const isEn = currentLang === 'en';
 
   if (presentPool.length === 0) {
-    showStatus(
-      isEn ? 'No present (P/L) students to copy yet.' : 'Chưa có sinh viên nào có mặt (P/L) để sao chép.',
-      'warn',
-      'tea-session-inline-status'
-    );
+    showStatus(t('tea_copy_none'), 'warn', 'tea-session-inline-status');
     return '';
   }
 
@@ -2135,15 +2047,13 @@ async function copyPresentStudentsList() {
   if (typeof pulseButtonConfirm === 'function') {
     pulseButtonConfirm(
       'btn-copy-present-list',
-      isEn ? `COPIED (${presentPool.length})` : `ĐÃ CHÉP (${presentPool.length})`,
+      t('tea_copy_done_btn', { count: presentPool.length }),
       'success',
       1200
     );
   }
   showStatus(
-    isEn
-      ? `Copied ${presentPool.length} present/late (P/L) students from Final Result.`
-      : `Đã sao chép danh sách ${presentPool.length} sinh viên có mặt/đi trễ (P/L) theo Kết quả cuối.`,
+    t('tea_copy_done_msg', { count: presentPool.length }),
     'success',
     'tea-session-inline-status'
   );
@@ -2156,12 +2066,8 @@ function triggerRandomSpotCheck() {
   const checkedIn = typeof getFinalPresentStudentsPool === 'function'
     ? getFinalPresentStudentsPool(list, p2Opened)
     : list.filter(s => s.status === 'P' || s.status === 'L');
-  const isEn = currentLang === 'en';
   if (checkedIn.length === 0) {
-    showStatus(
-      isEn ? 'No students have checked in during this session yet.' : 'Chưa có sinh viên nào có mặt (P/L) trong buổi này.',
-      'warn'
-    );
+    showStatus(t('tea_spot_none'), 'warn');
     return;
   }
 
@@ -2191,35 +2097,30 @@ function triggerRandomSpotCheck() {
   const htmlBody = `
     <div style="text-align:center; padding:10px 4px;">
       <div style="font-size:0.76rem; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; margin-bottom:6px;">
-        ${isEn ? `Called ${calledCount} / ${totalPresent} present students` : `Lượt gọi ${calledCount} / ${totalPresent} sinh viên có mặt`}
+        ${escapeHtml(t('tea_spot_called_hdr', { called: calledCount, total: totalPresent }))}
       </div>
       <div style="font-size:1.35rem; font-weight:800; color:var(--primary); line-height:1.3; margin-bottom:6px;">
         ${escapeHtml(displayName)}
       </div>
       <div style="font-size:0.8rem; color:var(--text-secondary); font-family:var(--font-mono);">
-        ${isEn ? `Final Status: ${effectiveStatus} • Checked in at: ${escapeHtml(displayTime)}` : `Kết quả: ${effectiveStatus} • Điểm danh lúc: ${escapeHtml(displayTime)}`}
+        ${escapeHtml(t('tea_spot_meta', { status: effectiveStatus, time: displayTime }))}
       </div>
     </div>
   `;
 
   openAppModal(
-    isEn ? 'Random Student Call' : 'Gọi Sinh viên Ngẫu nhiên',
+    t('tea_spot_modal_title'),
     '',
-    isEn ? 'Revoke & Lock (-)' : 'Hủy & Khóa (-)',
+    t('tea_spot_revoke_btn'),
     async () => {
       await teacherManualMark(pick.studentId, '-', p2Opened ? 'P2' : 'P1');
-      showStatus(
-        isEn
-          ? `Revoked attendance and locked re-submission in this session for ${displayName}.`
-          : `Đã hủy điểm danh và khóa nộp lại trong phiên này đối với ${displayName}.`,
-        'warn'
-      );
+      showStatus(t('tea_spot_revoked_msg', { name: displayName }), 'warn');
     },
     {
       htmlBody: htmlBody,
       confirmClass: 'btn btn-danger',
-      busyLabel: isEn ? 'Confirmed — Revoking...' : 'Đã xác nhận — Đang hủy điểm danh...',
-      extraLabel: isEn ? 'Call Next' : 'Gọi tiếp',
+      busyLabel: t('tea_spot_revoke_busy'),
+      extraLabel: t('tea_spot_next_btn'),
       extraClass: 'btn btn-primary',
       keepOpenOnConfirm: false,
       keepOpenOnExtra: true,
@@ -2364,7 +2265,6 @@ function renderTeacherCourseProgressStrip(activeCfg, ses) {
     return;
   }
 
-  const isEn = currentLang === 'en';
   const recordedDays = collectClassSessionDaysFromRoster();
   const recordedMap = {};
   recordedDays.forEach(d => {
@@ -2437,7 +2337,7 @@ function renderTeacherCourseProgressStrip(activeCfg, ses) {
   stripEl.innerHTML = `
     <div class="course-progress-header">
       <div class="course-progress-title">
-        <span>${isEn ? 'Course Progress:' : 'Tiến độ học phần:'} <strong>${completedCount} / ${totalSessions}</strong> ${isEn ? 'sessions' : 'buổi'}</span>
+        <span>${escapeHtml(t('tea_progress_title'))} <strong>${completedCount} / ${totalSessions}</strong> ${escapeHtml(t('tea_progress_unit'))}</span>
         <div class="course-progress-bar-track">
           <div class="course-progress-bar-fill" style="width:${pct}%;"></div>
         </div>
@@ -2458,13 +2358,9 @@ function refreshHistoryModalDateOptionsIfNeeded() {
 }
 
 function openAttendanceHistoryManagerModal(initialDayKey) {
-  const isEn = currentLang === 'en';
   const list = (teacherState && teacherState.roster) || [];
   if (!selectedTeacherClassId || list.length === 0) {
-    showStatus(
-      isEn ? 'Please select a class section first.' : 'Vui lòng chọn lớp học phần trước.',
-      'warn'
-    );
+    showStatus(t('tea_select_class_first'), 'warn');
     return;
   }
 
@@ -2488,7 +2384,7 @@ function openAttendanceHistoryManagerModal(initialDayKey) {
     <div id="hist-calendar-box" class="hist-calendar-card"></div>
     <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;">
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <input type="text" id="inp-hist-search" aria-label="${isEn ? 'Search student' : 'Tìm sinh viên'}" oninput="renderHistoryModalList()" placeholder="${isEn ? 'Search student name or ID...' : 'Tìm họ tên hoặc MSSV...'}" style="margin-bottom:0; padding:7px 10px; flex:1; min-width:180px;" />
+        <input type="text" id="inp-hist-search" aria-label="${escapeHtml(t('aria_roster_search'))}" oninput="renderHistoryModalList()" placeholder="${escapeHtml(t('tea_hist_search_placeholder'))}" style="margin-bottom:0; padding:7px 10px; flex:1; min-width:180px;" />
       </div>
       <div id="hist-selected-day-summary" class="hist-day-summary-bar"></div>
     </div>
@@ -2496,7 +2392,7 @@ function openAttendanceHistoryManagerModal(initialDayKey) {
   `;
 
   openAppModal(
-    isEn ? `Attendance Calendar & History — ${selectedTeacherClassId}` : `Lịch Điểm Danh & Lịch Sử — ${selectedTeacherClassId}`,
+    t('tea_hist_modal_title', { classId: selectedTeacherClassId }),
     '',
     '',
     null,
@@ -2514,7 +2410,7 @@ function openAttendanceHistoryManagerModal(initialDayKey) {
   if (!list[0] || !list[0].attendanceStats || !Array.isArray(list[0].attendanceStats.history)) {
     const rowsEl = document.getElementById('hist-modal-rows');
     if (rowsEl) {
-      rowsEl.innerHTML = `<div class="history-loading">${isEn ? 'Loading history...' : 'Đang tải lịch sử...'}</div>`;
+      rowsEl.innerHTML = `<div class="history-loading">${escapeHtml(t('tea_hist_loading'))}</div>`;
     }
     refreshTeacherState(true);
   }
@@ -2552,7 +2448,6 @@ function renderHistoryCalendarWidget() {
   const calBox = document.getElementById('hist-calendar-box');
   if (!calBox) return;
 
-  const isEn = currentLang === 'en';
   const selectedDayKey = historyModalSelectedDayKey || 'ALL';
 
   const days = collectClassSessionDaysFromRoster();
@@ -2596,12 +2491,11 @@ function renderHistoryCalendarWidget() {
 
   const yr = historyModalCalendarYear;
   const mo = historyModalCalendarMonth;
-  const monthNamesVi = ['Tháng 01', 'Tháng 02', 'Tháng 03', 'Tháng 04', 'Tháng 05', 'Tháng 06', 'Tháng 07', 'Tháng 08', 'Tháng 09', 'Tháng 10', 'Tháng 11', 'Tháng 12'];
-  const monthNamesEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  const monthTitle = isEn ? `${monthNamesEn[mo - 1]} ${yr}` : `${monthNamesVi[mo - 1]} / ${yr}`;
+  const monthNames = t('tea_hist_months').split('|');
+  const monthTitle = t('tea_hist_month_title_fmt', { month: monthNames[mo - 1] || '', year: yr });
 
-  const weekdays = isEn ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] : ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-  const weekdayHeaderHtml = weekdays.map(w => `<div class="hist-cal-weekday">${w}</div>`).join('');
+  const weekdays = t('tea_hist_weekdays').split('|');
+  const weekdayHeaderHtml = weekdays.map(w => `<div class="hist-cal-weekday">${escapeHtml(w)}</div>`).join('');
 
   const firstDate = new Date(yr, mo - 1, 1);
   const daysInMonth = new Date(yr, mo, 0).getDate();
@@ -2632,8 +2526,14 @@ function renderHistoryCalendarWidget() {
         isOpenNow ? 'cal-day-open' : 'cal-day-done',
         isSelected ? 'cal-day-selected' : ''
       ].filter(Boolean).join(' ');
+      const doneTitle = t('tea_hist_cell_done_title', {
+        num: sesNum || '',
+        date: getUiLang_() === 'en' ? dayKey : `${dd}/${mm}/${yr}`,
+        present: pPlusL,
+        total: tot
+      });
       cells.push(`
-        <button type="button" class="${cellClass}" onclick="selectHistoryCalendarDay('${escapeJsArg(dayKey)}')" title="${isEn ? `Session B${sesNum || ''} (${dayKey}): ${pPlusL}/${tot} Present` : `Buổi B${sesNum || ''} (${dd}/${mm}/${yr}): Có mặt ${pPlusL}/${tot}`}">
+        <button type="button" class="${cellClass}" onclick="selectHistoryCalendarDay('${escapeJsArg(dayKey)}')" title="${escapeHtml(doneTitle)}">
           <div class="cal-day-top">
             <span class="cal-day-num">${d}</span>
             <span class="${dotClass}"></span>
@@ -2645,17 +2545,17 @@ function renderHistoryCalendarWidget() {
       const isPastOff = dayKey < todayKey;
       if (isPastOff) {
         cells.push(`
-          <div class="hist-cal-cell cal-day-skipped" title="${isEn ? `No session opened on ${sched.displayDate} (Holiday / Rescheduled)` : `Ngày ${sched.displayDate} không mở điểm danh (Nghỉ lễ / Đổi lịch dạy bù)`}">
+          <div class="hist-cal-cell cal-day-skipped" title="${escapeHtml(t('tea_hist_cell_off_title', { date: sched.displayDate }))}">
             <div class="cal-day-top">
               <span class="cal-day-num">${d}</span>
               <span class="chip-dot dot-skipped"></span>
             </div>
-            <div class="cal-day-meta">${isEn ? 'Off' : 'Nghỉ'}</div>
+            <div class="cal-day-meta">${escapeHtml(t('tea_hist_off'))}</div>
           </div>
         `);
       } else {
         cells.push(`
-          <div class="hist-cal-cell cal-day-scheduled" title="${isEn ? `Scheduled Session #${sesNum} (${sched.displayDate})` : `Lịch học Buổi ${sesNum} (${sched.displayDate}) — Chưa mở phiên`}">
+          <div class="hist-cal-cell cal-day-scheduled" title="${escapeHtml(t('tea_hist_cell_sched_title', { num: sesNum, date: sched.displayDate }))}">
             <div class="cal-day-top">
               <span class="cal-day-num">${d}</span>
               <span class="chip-dot dot-upcoming"></span>
@@ -2681,8 +2581,8 @@ function renderHistoryCalendarWidget() {
         <button type="button" class="btn btn-outline btn-sm hist-cal-nav-btn" onclick="changeHistoryCalendarMonth(1)">&rsaquo;</button>
       </div>
       <div class="hist-cal-legend">
-        <span><span class="chip-dot dot-done"></span>${isEn ? 'Attended' : 'Đã điểm danh'}</span>
-        <span><span class="chip-dot dot-upcoming"></span>${isEn ? 'Scheduled' : 'Lịch sắp tới'}</span>
+        <span><span class="chip-dot dot-done"></span>${escapeHtml(t('tea_hist_legend_done'))}</span>
+        <span><span class="chip-dot dot-upcoming"></span>${escapeHtml(t('tea_hist_legend_sched'))}</span>
       </div>
     </div>
     <div class="hist-cal-grid">
@@ -2695,7 +2595,6 @@ function renderHistoryCalendarWidget() {
 function renderHistoryModalList() {
   const container = document.getElementById('hist-modal-rows');
   if (!container) return;
-  const isEn = currentLang === 'en';
   const searchEl = document.getElementById('inp-hist-search');
   const summaryBar = document.getElementById('hist-selected-day-summary');
   const selectedDayKey = historyModalSelectedDayKey || 'ALL';
@@ -2705,7 +2604,7 @@ function renderHistoryModalList() {
   const days = collectClassSessionDaysFromRoster();
   if (days.length === 0) {
     if (summaryBar) summaryBar.innerHTML = '';
-    container.innerHTML = `<div style="padding:12px 0; color:var(--muted); font-size:0.82rem; text-align:center;">${isEn ? 'No attendance sessions recorded for this class yet.' : 'Lớp học phần này chưa có lịch sử buổi điểm danh nào.'}</div>`;
+    container.innerHTML = `<div style="padding:12px 0; color:var(--muted); font-size:0.82rem; text-align:center;">${escapeHtml(t('tea_hist_empty'))}</div>`;
     return;
   }
 
@@ -2715,10 +2614,10 @@ function renderHistoryModalList() {
       if (dObj) {
         summaryBar.innerHTML = `
           <span><strong>${escapeHtml(dObj.date)}</strong></span>
-          <span>${isEn ? 'Present' : 'Có mặt'} (P): <strong style="color:var(--success-text);">${dObj.P}</strong></span>
-          <span>${isEn ? 'Late' : 'Đi trễ'} (L): <strong style="color:var(--warn-text);">${dObj.L}</strong></span>
-          <span>${isEn ? 'Excused' : 'Có phép'} (E): <strong style="color:#c2410c;">${dObj.E}</strong></span>
-          <span>${isEn ? 'Absent' : 'Vắng'} (-): <strong style="color:var(--err-text);">${dObj.A}</strong></span>
+          <span>${escapeHtml(t('stu_att_p'))} (P): <strong style="color:var(--success-text);">${dObj.P}</strong></span>
+          <span>${escapeHtml(t('stu_att_l'))} (L): <strong style="color:var(--warn-text);">${dObj.L}</strong></span>
+          <span>${escapeHtml(t('stu_att_e'))} (E): <strong style="color:#c2410c;">${dObj.E}</strong></span>
+          <span>${escapeHtml(t('stu_att_a'))} (-): <strong style="color:var(--err-text);">${dObj.A}</strong></span>
         `;
         summaryBar.classList.remove('hidden');
       } else {
@@ -2726,7 +2625,7 @@ function renderHistoryModalList() {
       }
     } else {
       summaryBar.innerHTML = `
-        <span><strong>${isEn ? `Showing all ${days.length} completed sessions` : `Đang hiển thị tất cả ${days.length} buổi đã điểm danh`}</strong></span>
+        <span><strong>${escapeHtml(t('tea_hist_showing_all', { count: days.length }))}</strong></span>
       `;
       summaryBar.classList.remove('hidden');
     }
@@ -2766,7 +2665,7 @@ function renderHistoryModalList() {
   }
 
   if (items.length === 0) {
-    container.innerHTML = `<div style="padding:12px 0; color:var(--muted); font-size:0.82rem; text-align:center;">${isEn ? 'No matching attendance records found.' : 'Không có bản ghi nào khớp điều kiện lọc.'}</div>`;
+    container.innerHTML = `<div style="padding:12px 0; color:var(--muted); font-size:0.82rem; text-align:center;">${escapeHtml(t('tea_hist_no_match'))}</div>`;
     return;
   }
 
@@ -2815,18 +2714,15 @@ function renderHistoryModalList() {
 
 function promptPastSessionConfirm(studentId, fullName, dayKey, dateLabel, sessionId, oldStatus, newStatus) {
   if (oldStatus === newStatus) return;
-  const isEn = currentLang === 'en';
   openConfirmModal(
-    isEn ? 'Confirm Past-Session Change' : 'Xác nhận sửa điểm danh buổi cũ',
-    isEn
-      ? `Confirm changing ${dateLabel} for ${fullName}: ${oldStatus} -> ${newStatus}?`
-      : `Xác nhận đổi ngày ${dateLabel} của ${fullName}: ${oldStatus} -> ${newStatus}?`,
-    isEn ? 'Confirm Change' : 'Xác nhận đổi',
+    t('tea_past_confirm_title'),
+    t('tea_past_confirm_body', { date: dateLabel, name: fullName, oldSt: oldStatus, newSt: newStatus }),
+    t('tea_past_confirm_btn'),
     async () => {
       await teacherMarkPastSession(studentId, dayKey, sessionId, newStatus);
     },
     {
-      busyLabel: isEn ? 'Confirmed — Saving...' : 'Đã xác nhận — Đang lưu...'
+      busyLabel: t('tea_past_confirm_busy')
     }
   );
 }
@@ -2834,7 +2730,6 @@ function promptPastSessionConfirm(studentId, fullName, dayKey, dateLabel, sessio
 async function teacherMarkPastSession(studentId, dayKey, sessionId, newStatus) {
   const auth = getTeacherAuth();
   const classId = document.getElementById('sel-tea-class').value || selectedTeacherClassId;
-  const isEn = currentLang === 'en';
   if (!auth || !classId || !studentId) return;
 
   const rowDomId = `${studentId}_${dayKey}`;
@@ -2894,9 +2789,7 @@ async function teacherMarkPastSession(studentId, dayKey, sessionId, newStatus) {
     renderHistoryCalendarWidget();
     renderHistoryModalList();
     showStatus(
-      isEn
-        ? `Updated session ${dayKey} -> ${newStatus} for ${studentId}.`
-        : `Đã cập nhật buổi ${dayKey} -> ${newStatus} cho MSSV ${studentId}.`,
+      t('tea_past_updated', { dayKey, status: newStatus, id: studentId }),
       'success',
       'tea-session-inline-status'
     );
@@ -2928,7 +2821,6 @@ function buildShuffledGroups(pool, groupSize) {
 }
 
 function renderGroupMakerModalContent(groupSize, reshuffle = false) {
-  const isEn = currentLang === 'en';
   const list = (teacherState && teacherState.roster) || [];
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
   const presentStudents = typeof getFinalPresentStudentsPool === 'function'
@@ -2944,7 +2836,7 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
 
   const sizeOptionsHtml = [2, 3, 4, 5].map(sz => `
     <button type="button" class="btn ${currentDraftGroupSize === sz ? 'btn-primary' : 'btn-outline'} btn-sm" onclick="changeGroupMakerSize(${sz})">
-      ${sz} ${isEn ? 'per group' : 'SV/nhóm'}
+      ${sz} ${escapeHtml(t('tea_grp_per_group'))}
     </button>
   `).join('');
 
@@ -2954,19 +2846,15 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
     ).join('');
     return `
       <div class="group-box">
-        <div class="group-box-title">${isEn ? `Group #${escapeHtml(g.groupNumber)}` : `Nhóm ${escapeHtml(g.groupNumber)}`} (${g.members.length})</div>
+        <div class="group-box-title">${escapeHtml(t('tea_grp_box_title', { num: g.groupNumber }))} (${g.members.length})</div>
         ${membersHtml}
       </div>
     `;
   }).join('');
 
   const poolNote = usingFullRoster
-    ? (isEn
-        ? `No active check-ins yet — splitting all ${pool.length} students on roster`
-        : `Chưa có SV điểm danh phiên này — Đang chia theo danh sách lớp (${pool.length} SV)`)
-    : (isEn
-        ? `Splitting ${pool.length} present students into ${currentDraftGroups.length} groups`
-        : `Đang chia ${pool.length} sinh viên có mặt thành ${currentDraftGroups.length} nhóm`);
+    ? t('tea_grp_note_full', { count: pool.length })
+    : t('tea_grp_note_present', { count: pool.length, groups: currentDraftGroups.length });
 
   const hasPublishedGroups = Boolean(
     teacherState &&
@@ -2975,7 +2863,7 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
     teacherState.activeGroupSplit.groups.length > 0
   );
   const clearGroupsBtnHtml = hasPublishedGroups
-    ? `<button type="button" class="btn btn-outline-danger btn-sm" onclick="unpublishClassroomGroupsFromModal()">${isEn ? 'Clear Sent Groups' : 'Thu hồi nhóm'}</button>`
+    ? `<button type="button" class="btn btn-outline-danger btn-sm" onclick="unpublishClassroomGroupsFromModal()">${escapeHtml(t('tea_grp_clear_btn'))}</button>`
     : '';
 
   return `
@@ -2988,13 +2876,10 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
 }
 
 function unpublishClassroomGroupsFromModal() {
-  const isEn = currentLang === 'en';
   openConfirmModal(
-    isEn ? 'Clear Sent Classroom Groups' : 'Thu hồi danh sách chia nhóm',
-    isEn
-      ? 'Remove the published discussion groups from student phones?'
-      : 'Thu hồi danh sách nhóm thảo luận đã gửi trên màn hình điện thoại sinh viên?',
-    isEn ? 'Clear Groups' : 'Xác nhận thu hồi',
+    t('tea_grp_clear_title'),
+    t('tea_grp_clear_body'),
+    t('tea_grp_clear_confirm'),
     async () => {
       currentDraftGroups = [];
       await publishClassroomGroupsToStudents(true);
@@ -3002,7 +2887,7 @@ function unpublishClassroomGroupsFromModal() {
     },
     {
       confirmClass: 'btn btn-danger',
-      busyLabel: isEn ? 'Confirmed — Clearing...' : 'Đã xác nhận — Đang thu hồi...'
+      busyLabel: t('tea_grp_clear_busy')
     }
   );
 }
@@ -3016,13 +2901,9 @@ function changeGroupMakerSize(newSize) {
 }
 
 function openGroupMakerModal() {
-  const isEn = currentLang === 'en';
   const list = (teacherState && teacherState.roster) || [];
   if (!selectedTeacherClassId || list.length === 0) {
-    showStatus(
-      isEn ? 'Please select a class with students first.' : 'Vui lòng chọn lớp học phần có danh sách sinh viên trước.',
-      'warn'
-    );
+    showStatus(t('tea_grp_need_roster'), 'warn');
     return;
   }
 
@@ -3039,17 +2920,17 @@ function openGroupMakerModal() {
   const htmlBody = renderGroupMakerModalContent(currentDraftGroupSize, currentDraftGroups.length === 0);
 
   openAppModal(
-    isEn ? 'Classroom Group Maker' : 'Chia nhóm Thảo luận trên lớp',
+    t('tea_grp_modal_title'),
     '',
-    isEn ? 'Send Groups to Student Phones' : 'Gửi nhóm về ĐT Sinh viên',
+    t('tea_grp_send_btn'),
     async () => {
       await publishClassroomGroupsToStudents(false);
     },
     {
       wide: true,
       htmlBody: htmlBody,
-      busyLabel: isEn ? 'Confirmed — Sending Groups...' : 'Đã xác nhận — Đang gửi nhóm...',
-      extraLabel: isEn ? 'Reshuffle' : 'Trộn lại',
+      busyLabel: t('tea_grp_send_busy'),
+      extraLabel: t('tea_grp_reshuffle_btn'),
       extraClass: 'btn btn-outline',
       keepOpenOnConfirm: false,
       keepOpenOnExtra: true,
@@ -3069,7 +2950,6 @@ function openGroupMakerModal() {
 async function publishClassroomGroupsToStudents(clearGroups = false) {
   const auth = getTeacherAuth();
   const classId = document.getElementById('sel-tea-class').value || selectedTeacherClassId;
-  const isEn = currentLang === 'en';
   if (!auth || !classId) return;
 
   const res = await callBackend(auth.apiUrl, {
@@ -3092,11 +2972,7 @@ async function publishClassroomGroupsToStudents(clearGroups = false) {
       teacherState.activeGroupSplit = res.activeGroupSplit || null;
     }
     showStatus(
-      clearGroups
-        ? (isEn ? 'Cleared classroom groups.' : 'Đã xóa danh sách chia nhóm.')
-        : (isEn
-            ? `Published ${currentDraftGroups.length} groups to students' phones.`
-            : `Đã gửi danh sách ${currentDraftGroups.length} nhóm về màn hình điện thoại của sinh viên.`),
+      clearGroups ? t('tea_grp_cleared_msg') : t('tea_grp_sent_msg', { count: currentDraftGroups.length }),
       'success',
       'tea-session-inline-status'
     );
@@ -3104,7 +2980,7 @@ async function publishClassroomGroupsToStudents(clearGroups = false) {
     showStatus(
       res && res.code
         ? formatServerMessage(res.code, res.params || {}, res.message || '')
-        : (isEn ? 'Could not send groups. Check your connection and try again.' : 'Không gửi được nhóm. Kiểm tra kết nối mạng rồi thử lại.'),
+        : t('tea_grp_send_err'),
       'err',
       'tea-session-inline-status'
     );
@@ -3156,7 +3032,6 @@ function overlayPendingManualMarksOnRoster(rosterList) {
 
 function updateTeacherLiveCountersFromRoster() {
   if (!teacherState || !Array.isArray(teacherState.roster)) return;
-  const isEn = currentLang === 'en';
   const roster = selectedTeacherClassId ? teacherState.roster : [];
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
   const viewMode = p2Opened ? activeRosterRoundView : 'P1';
@@ -3172,9 +3047,7 @@ function updateTeacherLiveCountersFromRoster() {
   const countEl = document.getElementById('tea-live-count');
   const breakEl = document.getElementById('tea-live-breakdown');
   if (countEl) {
-    countEl.textContent = isEn
-      ? `${pCount + lCount} / ${roster.length} Present`
-      : `${pCount + lCount} / ${roster.length} Có mặt`;
+    countEl.textContent = t('tea_live_count_fmt', { present: pCount + lCount, total: roster.length });
     const spotCountEl = document.getElementById('tea-pin-spot-count');
     if (spotCountEl) {
       spotCountEl.textContent = countEl.textContent;
@@ -3190,13 +3063,7 @@ async function teacherManualMark(studentId, status, explicitTargetRound = '', si
   const classId = document.getElementById('sel-tea-class').value || selectedTeacherClassId;
   if (!auth || !classId) return;
   if (teacherState && !teacherState.activeSession) {
-    showStatus(
-      currentLang === 'en'
-        ? 'No attendance session opened today yet. Please open a session first (or click History to edit a past session).'
-        : 'Hôm nay chưa mở phiên điểm danh cho lớp này. Vui lòng mở phiên trước (hoặc bấm nút Lịch sử để sửa buổi học trước).',
-      'warn',
-      'tea-session-inline-status'
-    );
+    showStatus(t('tea_mark_no_session_today'), 'warn', 'tea-session-inline-status');
     return;
   }
 
@@ -3314,11 +3181,10 @@ async function teacherManualMark(studentId, status, explicitTargetRound = '', si
   }
 
   if (!silent && typeof showUndoToast === 'function') {
-    const isEnToast = currentLang === 'en';
-    const stLabel = status === '-' ? (isEnToast ? 'Absent / revoked' : 'Vắng / hủy') : status;
+    const stLabel = status === '-' ? t('tea_undo_absent_label') : status;
     showUndoToast(
-      isEnToast ? `Marked ${undoLabelName}: ${stLabel}` : `Đã chấm ${undoLabelName}: ${stLabel}`,
-      isEnToast ? 'Undo' : 'Hoàn tác',
+      t('tea_undo_marked', { name: undoLabelName, label: stLabel }),
+      t('tea_undo_btn'),
       () => teacherManualMark(studentId, undoPrevStatus, targetRound, true)
     );
   }
@@ -3348,16 +3214,18 @@ async function teacherManualMark(studentId, status, explicitTargetRound = '', si
       renderTeacherRoster();
     }
     showStatus(
-      res && res.code ? formatServerMessage(res.code, res.params || {}, res.message || '') : (currentLang === 'en' ? 'Error updating status.' : 'Lỗi cập nhật trạng thái.'),
+      res && res.code ? formatServerMessage(res.code, res.params || {}, res.message || '') : t('tea_mark_update_err'),
       'err',
       'tea-session-inline-status'
     );
+  }
+  if (typeof window !== 'undefined' && window._pendingReloadVersion && typeof maybeScheduleSilentVersionReload_ === 'function') {
+    maybeScheduleSilentVersionReload_(window._pendingReloadVersion);
   }
 }
 
 function teacherResetStudentDevice(studentId, btnEl = null) {
   const auth = getTeacherAuth();
-  const isEn = currentLang === 'en';
   if (!auth || !studentId) return;
   const targetBtn = btnEl || document.getElementById(`btn-unlock-${studentId}`);
   if (targetBtn && targetBtn.disabled) return;
@@ -3366,27 +3234,22 @@ function teacherResetStudentDevice(studentId, btnEl = null) {
   const stLabel = st && st.fullName ? `${st.fullName} (${studentId})` : studentId;
 
   const pend = teacherState && teacherState.pendingDevices ? teacherState.pendingDevices[studentId] : null;
-  const suspectLine = pend && pend.suspect
-    ? (isEn ? '\nSuspected cheating — unlock the old way only.' : '\nNghi gian lận — chỉ mở khóa như cũ.')
-    : '';
+  const suspectLine = pend && pend.suspect ? t('tea_unlock_suspect_line') : '';
   openConfirmModal(
-    isEn ? 'Confirm Device Unlock' : 'Xác nhận Mở khóa Thiết bị',
-    (isEn
-      ? `Clear the bound device for ${stLabel} so they can re-link on their phone?`
-      : `Gỡ liên kết thiết bị cũ cho sinh viên ${stLabel} để sinh viên đăng ký lại trên điện thoại?`) + suspectLine,
-    isEn ? 'Unlock Device' : 'Mở khóa thiết bị',
+    t('tea_unlock_confirm_title'),
+    t('tea_unlock_confirm_body', { label: stLabel }) + suspectLine,
+    t('tea_unlock_confirm_btn'),
     async () => {
       await executeTeacherResetStudentDevice(studentId, btnEl);
     },
     {
-      busyLabel: isEn ? 'Confirmed — Unlocking...' : 'Đã xác nhận — Đang mở khóa...'
+      busyLabel: t('tea_unlock_confirm_busy')
     }
   );
 }
 
 async function executeTeacherResetStudentDevice(studentId, btnEl = null) {
   const auth = getTeacherAuth();
-  const isEn = currentLang === 'en';
   if (!auth || !studentId) return;
   const targetBtn = btnEl || document.getElementById(`btn-unlock-${studentId}`);
   if (targetBtn) targetBtn.disabled = true;
@@ -3403,22 +3266,21 @@ async function executeTeacherResetStudentDevice(studentId, btnEl = null) {
     });
     if (res && res.ok) {
       if (targetBtn && typeof pulseButtonConfirm === 'function') {
-        pulseButtonConfirm(targetBtn, isEn ? 'UNLOCKED' : 'ĐÃ MỞ KHÓA', 'success', 1100);
+        pulseButtonConfirm(targetBtn, t('tea_unlocked_btn'), 'success', 1100);
       }
       let resetMsg = formatServerMessage('DEVICE_RESET_OK', { id: studentId });
       if (res.boundPending === true) {
-        resetMsg += isEn ? ' Bound to the waiting device.' : ' Đã gắn đúng máy đang chờ.';
+        resetMsg += t('tea_unlock_bound_pending');
       } else if (res.boundPending === false && res.reason) {
-        const reasonMap = isEn
-          ? { NO_PENDING: 'no waiting device', SUSPECT: 'suspected', OLD_DEVICE_USED: 'old device already checked in', HASH_TAKEN: 'device belongs to another student' }
-          : { NO_PENDING: 'không có máy đang chờ', SUSPECT: 'nghi vấn', OLD_DEVICE_USED: 'máy cũ đã điểm danh', HASH_TAKEN: 'máy thuộc sinh viên khác' };
-        resetMsg += (isEn ? ' Not auto-bound: ' : ' Chưa tự gắn: ') + (reasonMap[res.reason] || res.reason) + '.';
+        const reasonKey = 'tea_unlock_reason_' + String(res.reason);
+        const reasonText = (typeof I18N === 'object' && I18N.vi && I18N.vi[reasonKey]) ? t(reasonKey) : res.reason;
+        resetMsg += t('tea_unlock_not_auto') + reasonText + '.';
       }
       showStatus(resetMsg, 'success', 'tea-session-inline-status');
       refreshTeacherState(true);
     } else {
       showStatus(
-        res && (res.code || res.message) ? formatServerMessage(res.code, res.params, res.message) : (isEn ? 'Unable to unlock device.' : 'Không thể mở khóa thiết bị.'),
+        res && (res.code || res.message) ? formatServerMessage(res.code, res.params, res.message) : t('tea_unlock_err'),
         'warn',
         'tea-session-inline-status'
       );
@@ -3433,17 +3295,12 @@ async function teacherToggleRegGate() {
   if (regBtn && regBtn.disabled) return;
   const auth = getTeacherAuth();
   const classId = document.getElementById('sel-tea-class').value;
-  const isEn = currentLang === 'en';
   if (!auth || !classId) {
-    showStatus(isEn ? 'Please select a class section first.' : 'Vui lòng chọn lớp học phần trước.', 'warn', 'tea-admin-inline-status');
+    showStatus(t('tea_select_class_first'), 'warn', 'tea-admin-inline-status');
     return;
   }
   if (regBtn) regBtn.disabled = true;
-  showStatus(
-    isEn ? 'Updating device registration gate...' : 'Đang cập nhật cổng đăng ký thiết bị...',
-    'warn',
-    'tea-admin-inline-status'
-  );
+  showStatus(t('tea_reg_updating'), 'warn', 'tea-admin-inline-status');
   try {
     const res = await callBackend(auth.apiUrl, {
       action: 'TEACHER_TOGGLE_REG',
@@ -3457,17 +3314,13 @@ async function teacherToggleRegGate() {
       if (typeof pulseButtonConfirm === 'function') {
         pulseButtonConfirm(
           'btn-reg-gate-toggle',
-          isEn ? `Device Reg: ${isRegOpen ? 'OPEN' : 'LOCKED'}` : `ĐK thiết bị: ${isRegOpen ? 'MỞ' : 'KHÓA'}`,
+          t('tea_reg_gate_status', { state: t(isRegOpen ? 'tea_reg_state_open' : 'tea_reg_state_locked') }),
           isRegOpen ? 'success' : 'warn',
           1100,
           { skipRestoreHtml: true }
         );
       }
-      showStatus(
-        isEn ? 'Updated new device registration gate status.' : 'Đã cập nhật trạng thái cổng đăng ký thiết bị mới.',
-        'success',
-        'tea-admin-inline-status'
-      );
+      showStatus(t('tea_reg_updated'), 'success', 'tea-admin-inline-status');
     }
   } finally {
     if (regBtn) regBtn.disabled = false;
@@ -3479,20 +3332,13 @@ async function teacherRebuildSheet() {
   if (syncBtn && syncBtn.disabled) return;
   const auth = getTeacherAuth();
   const classId = document.getElementById('sel-tea-class').value;
-  const isEn = currentLang === 'en';
   if (!auth) return;
   if (syncBtn) {
     clearButtonPulseState(syncBtn);
     syncBtn.disabled = true;
-    syncBtn.textContent = isEn ? 'Syncing...' : 'Đang đồng bộ...';
+    syncBtn.textContent = t('tea_sync_syncing_btn');
   }
-  showStatus(
-    isEn
-      ? 'Checking Drive rosters and syncing attendance to Google Sheet...'
-      : 'Đang kiểm tra danh sách Drive và đồng bộ kết quả vào Google Sheet...',
-    'warn',
-    'tea-admin-inline-status'
-  );
+  showStatus(t('tea_sync_progress'), 'warn', 'tea-admin-inline-status');
   let res = null;
   try {
     res = await callBackend(auth.apiUrl, {
@@ -3503,7 +3349,7 @@ async function teacherRebuildSheet() {
   } finally {
     if (syncBtn) {
       syncBtn.disabled = false;
-      syncBtn.textContent = I18N[currentLang].tea_rebuild_sheet_btn;
+      syncBtn.textContent = t('tea_rebuild_sheet_btn');
     }
   }
   if (!res || !res.ok) {
@@ -3516,7 +3362,7 @@ async function teacherRebuildSheet() {
   }
   if (res && res.ok) {
     if (typeof pulseButtonConfirm === 'function') {
-      pulseButtonConfirm('btn-tea-rebuild-sheet', isEn ? 'SYNCED' : 'ĐÃ ĐỒNG BỘ', 'success', 1300);
+      pulseButtonConfirm('btn-tea-rebuild-sheet', t('tea_sync_done_btn'), 'success', 1300);
     }
     if (res.newStudentsAdded && res.newStudentsAdded > 0) {
       await refreshTeacherState();
@@ -3524,18 +3370,12 @@ async function teacherRebuildSheet() {
         ? ` (${res.newStudentNames.join(', ')})`
         : '';
       showStatus(
-        isEn
-          ? `Added ${res.newStudentsAdded} new student(s) from Drive${namesStr} and synced Google Sheet.`
-          : `Đã bổ sung ${res.newStudentsAdded} sinh viên mới từ Drive${namesStr} và đồng bộ Google Sheet thành công.`,
+        t('tea_sync_added_msg', { count: res.newStudentsAdded, names: namesStr }),
         'success',
         'tea-admin-inline-status'
       );
     } else {
-      showStatus(
-        isEn ? 'Successfully synced attendance data to Google Sheet.' : 'Đã đồng bộ dữ liệu vào Google Sheet thành công.',
-        'success',
-        'tea-admin-inline-status'
-      );
+      showStatus(t('tea_sync_done_msg'), 'success', 'tea-admin-inline-status');
     }
   }
 }
@@ -3545,9 +3385,7 @@ function syncRosterVisibilityButtonUI() {
   const lbl = document.getElementById('lbl-toggle-names');
   if (btn) btn.classList.toggle('btn-toggle-active', !showRosterNames);
   if (lbl) {
-    lbl.textContent = showRosterNames
-      ? I18N[currentLang].tea_hide_names
-      : I18N[currentLang].tea_show_names;
+    lbl.textContent = t(showRosterNames ? 'tea_hide_names' : 'tea_show_names');
   }
 }
 
@@ -3559,11 +3397,15 @@ function toggleRosterVisibility() {
 
 function startTeacherPolling() {
   stopTeacherPolling();
+  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
   teacherPollTimer = setInterval(() => refreshTeacherState(false), 2500);
 }
 
 function stopTeacherPolling() {
-  if (teacherPollTimer) clearInterval(teacherPollTimer);
+  if (teacherPollTimer) {
+    clearInterval(teacherPollTimer);
+    teacherPollTimer = null;
+  }
 }
 
 // ---------------------------------------------------------------- Attendance rules panel (per class)
@@ -3574,15 +3416,15 @@ let rulesPanelSaved = null;
 let rulesBasedOn = 'default';
 
 const RULE_NUM_FIELDS = [
-  { k: 'baseScore', vi: 'Điểm gốc', en: 'Base score', step: '0.5' },
-  { k: 'deductA', vi: 'Trừ mỗi buổi vắng', en: 'Deduct per absence', step: '0.25' },
-  { k: 'deductL', vi: 'Trừ mỗi buổi trễ', en: 'Deduct per late', step: '0.25' },
-  { k: 'deductE', vi: 'Trừ mỗi buổi có phép', en: 'Deduct per excused', step: '0.25' },
-  { k: 'eToAbsence', vi: 'Một buổi có phép tính bằng … buổi vắng', en: 'One excused counts as … absences', step: '0.25' },
-  { k: 'totalSessions', vi: 'Tổng số buổi của môn', en: 'Total sessions', step: '1' },
-  { k: 'banScoreBelow', vi: 'Cấm thi khi điểm dưới', en: 'Ban when score below', step: '0.5' },
-  { k: 'warnAbsMargin', vi: 'Cảnh báo khi cách ngưỡng vắng (buổi)', en: 'Warn within (absences)', step: '0.25' },
-  { k: 'warnScoreMargin', vi: 'Cảnh báo khi cách ngưỡng điểm (điểm)', en: 'Warn within (points)', step: '0.25' }
+  { k: 'baseScore', labelKey: 'tea_rules_field_baseScore', step: '0.5' },
+  { k: 'deductA', labelKey: 'tea_rules_field_deductA', step: '0.25' },
+  { k: 'deductL', labelKey: 'tea_rules_field_deductL', step: '0.25' },
+  { k: 'deductE', labelKey: 'tea_rules_field_deductE', step: '0.25' },
+  { k: 'eToAbsence', labelKey: 'tea_rules_field_eToAbsence', step: '0.25' },
+  { k: 'totalSessions', labelKey: 'tea_rules_field_totalSessions', step: '1' },
+  { k: 'banScoreBelow', labelKey: 'tea_rules_field_banScoreBelow', step: '0.5' },
+  { k: 'warnAbsMargin', labelKey: 'tea_rules_field_warnAbsMargin', step: '0.25' },
+  { k: 'warnScoreMargin', labelKey: 'tea_rules_field_warnScoreMargin', step: '0.25' }
 ];
 
 function loadTeacherRulePresets_() {
@@ -3601,7 +3443,7 @@ function loadTeacherRulePresets_() {
 }
 
 function rulePresetLabel_(p) {
-  const lang = currentLang === 'en' ? 'en' : 'vi';
+  const lang = getUiLang_();
   return (p.label && (p.label[lang] || p.label.vi)) || p.id;
 }
 
@@ -3617,21 +3459,21 @@ function findMatchingRulePreset_(rules) {
 }
 
 function rulePresetShort_(p) {
-  const lang = currentLang === 'en' ? 'en' : 'vi';
+  const lang = getUiLang_();
   return (p.short && (p.short[lang] || p.short.vi)) || rulePresetLabel_(p);
 }
 
-function rulesFieldHtml_(keys, isEn) {
+function rulesFieldHtml_(keys) {
   return keys.map(k => {
     const f = RULE_NUM_FIELDS.find(x => x.k === k);
-    return `<div class="rules-field"><label for="rf-${f.k}">${isEn ? f.en : f.vi}</label><input type="number" id="rf-${f.k}" step="${f.step}" min="${ATTENDANCE_RULE_RANGES[f.k][0]}" max="${ATTENDANCE_RULE_RANGES[f.k][1]}" required oninput="onRulesFieldInput()" /></div>`;
+    return `<div class="rules-field"><label for="rf-${f.k}">${escapeHtml(t(f.labelKey))}</label><input type="number" id="rf-${f.k}" step="${f.step}" min="${ATTENDANCE_RULE_RANGES[f.k][0]}" max="${ATTENDANCE_RULE_RANGES[f.k][1]}" required oninput="onRulesFieldInput()" /></div>`;
   }).join('');
 }
 
 function ruleSummaryName_(saved) {
   const match = findMatchingRulePreset_(saved);
   if (match) return rulePresetShort_(match);
-  return currentLang === 'en' ? 'Custom' : 'Tùy chỉnh';
+  return t('tea_rules_custom');
 }
 
 function renderTeacherRulesPanel(activeCfg) {
@@ -3642,56 +3484,55 @@ function renderTeacherRulesPanel(activeCfg) {
   box.classList.remove('hidden');
   const saved = normalizeAttendanceRules(activeCfg.rules);
   rulesPanelSaved = saved;
-  const key = activeCfg.classId + '|' + JSON.stringify(saved) + '|' + currentLang + '|' + teacherRulesPresets.length;
+  const key = activeCfg.classId + '|' + JSON.stringify(saved) + '|' + getUiLang_() + '|' + teacherRulesPresets.length;
   if (key !== rulesPanelKey) {
     rulesPanelKey = key;
     buildRulesForm_(saved);
   }
   const sum = document.getElementById('tea-rules-summary');
-  if (sum) sum.textContent = (currentLang === 'en' ? 'Attendance policy: ' : 'Quy chế chuyên cần: ') + ruleSummaryName_(saved);
+  if (sum) sum.textContent = t('tea_rules_summary_prefix') + ruleSummaryName_(saved);
 }
 
 function buildRulesForm_(saved) {
   const body = document.getElementById('tea-rules-body');
   if (!body) return;
-  const isEn = currentLang === 'en';
   const match = findMatchingRulePreset_(saved);
   rulesBasedOn = saved.presetId || 'default';
   const presetOpts = teacherRulesPresets.map(p =>
     `<option value="${escapeHtml(p.id)}">${escapeHtml(rulePresetLabel_(p))}</option>`).join('');
   const modeOpts = [
-    ['BOTH', isEn ? 'By absences or by score' : 'Theo số buổi vắng hoặc điểm'],
-    ['ABSENCES', isEn ? 'By absences only' : 'Chỉ theo số buổi vắng'],
-    ['SCORE', isEn ? 'By score only' : 'Chỉ theo điểm'],
-    ['OFF', isEn ? 'No exam ban' : 'Không cấm thi']
-  ].map(o => `<option value="${o[0]}">${o[1]}</option>`).join('');
+    ['BOTH', t('tea_rules_mode_BOTH')],
+    ['ABSENCES', t('tea_rules_mode_ABSENCES')],
+    ['SCORE', t('tea_rules_mode_SCORE')],
+    ['OFF', t('tea_rules_mode_OFF')]
+  ].map(o => `<option value="${o[0]}">${escapeHtml(o[1])}</option>`).join('');
   body.innerHTML = `
-    <div class="rules-field"><label for="sel-rules-preset">${isEn ? 'Policy' : 'Quy chế'}</label>
-      <select id="sel-rules-preset" onchange="onRulesPresetChange()"><option value="custom">${isEn ? 'Custom' : 'Tùy chỉnh'}</option>${presetOpts}</select></div>
+    <div class="rules-field"><label for="sel-rules-preset">${escapeHtml(t('tea_rules_policy'))}</label>
+      <select id="sel-rules-preset" onchange="onRulesPresetChange()"><option value="custom">${escapeHtml(t('tea_rules_custom'))}</option>${presetOpts}</select></div>
     <div id="rules-preset-note" class="rules-note"></div>
-    <details class="rules-sub"><summary>${isEn ? 'Edit details' : 'Chỉnh chi tiết'}</summary>
+    <details class="rules-sub"><summary>${escapeHtml(t('tea_rules_edit_details'))}</summary>
       <div class="rules-fields">
-        <div class="rules-field"><label for="rf-banMode">${isEn ? 'Exam ban rule' : 'Cách xét cấm thi'}</label>
+        <div class="rules-field"><label for="rf-banMode">${escapeHtml(t('tea_rules_ban_mode'))}</label>
           <select id="rf-banMode" onchange="onRulesFieldInput()">${modeOpts}</select></div>
-        <div class="rules-field"><label for="rf-banAbsences">${isEn ? 'Ban when absences exceed' : 'Cấm thi khi vắng quá'}</label>
+        <div class="rules-field"><label for="rf-banAbsences">${escapeHtml(t('tea_rules_ban_abs'))}</label>
           <div class="rules-inline"><input type="number" id="rf-banAbsences" step="0.5" min="0" max="1000" required oninput="onRulesFieldInput()" />
-          <select id="rf-banAbsUnit" onchange="onRulesFieldInput()"><option value="COUNT">${isEn ? 'sessions' : 'buổi'}</option><option value="PERCENT">${isEn ? '% of total' : '% tổng số buổi'}</option></select></div></div>
-        ${rulesFieldHtml_(['banScoreBelow', 'baseScore'], isEn)}
-        <div class="rules-trio">${rulesFieldHtml_(['deductA', 'deductL', 'deductE'], isEn)}</div>
-        <details class="rules-adv"><summary>${isEn ? 'Advanced' : 'Nâng cao'}</summary>
-          <div class="rules-fields-inner">${rulesFieldHtml_(['eToAbsence', 'totalSessions', 'warnAbsMargin', 'warnScoreMargin'], isEn)}</div>
+          <select id="rf-banAbsUnit" onchange="onRulesFieldInput()"><option value="COUNT">${escapeHtml(t('tea_rules_unit_count'))}</option><option value="PERCENT">${escapeHtml(t('tea_rules_unit_pct'))}</option></select></div></div>
+        ${rulesFieldHtml_(['banScoreBelow', 'baseScore'])}
+        <div class="rules-trio">${rulesFieldHtml_(['deductA', 'deductL', 'deductE'])}</div>
+        <details class="rules-adv"><summary>${escapeHtml(t('tea_rules_advanced'))}</summary>
+          <div class="rules-fields-inner">${rulesFieldHtml_(['eToAbsence', 'totalSessions', 'warnAbsMargin', 'warnScoreMargin'])}</div>
         </details>
       </div>
     </details>
     <div id="rules-preview" class="rules-preview hidden"></div>
     <div class="btn-row">
-      <button type="button" id="btn-rules-save" class="btn btn-primary btn-sm" onclick="saveTeacherRules()">${isEn ? 'Save policy' : 'Lưu quy chế'}</button>
+      <button type="button" id="btn-rules-save" class="btn btn-primary btn-sm" onclick="saveTeacherRules()">${escapeHtml(t('tea_rules_save_btn'))}</button>
     </div>
     <div id="tea-rules-inline-status" class="inline-feedback hidden" role="status" aria-live="polite"></div>
-    <details class="rules-sub"><summary>${isEn ? 'Share my policy' : 'Chia sẻ quy chế của tôi'}</summary>
+    <details class="rules-sub"><summary>${escapeHtml(t('tea_rules_share_title'))}</summary>
       <div class="rules-fields">
-        <button type="button" class="btn btn-outline btn-sm" onclick="exportTeacherRules()">${isEn ? 'Export file' : 'Xuất file quy chế'}</button>
-        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('inp-rules-import').click()">${isEn ? 'Import file' : 'Nhập file quy chế'}</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="exportTeacherRules()">${escapeHtml(t('tea_rules_export_btn'))}</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('inp-rules-import').click()">${escapeHtml(t('tea_rules_import_btn'))}</button>
         <input type="file" id="inp-rules-import" accept="application/json,.json" class="hidden" onchange="importTeacherRules(this)" />
       </div>
     </details>`;
@@ -3722,10 +3563,9 @@ function readRulesForm_() {
 }
 
 function rulesFieldLabel_(key) {
-  const isEn = currentLang === 'en';
   const f = RULE_NUM_FIELDS.find(x => x.k === key);
-  if (f) return isEn ? f.en : f.vi;
-  if (key === 'banAbsences') return isEn ? 'Ban when absences exceed' : 'Cấm thi khi vắng quá';
+  if (f) return t(f.labelKey);
+  if (key === 'banAbsences') return t('tea_rules_ban_abs');
   return key;
 }
 
@@ -3734,19 +3574,18 @@ function updateRulesCustomLabel_() {
   if (!sel) return;
   const opt = Array.from(sel.options).find(o => o.value === 'custom');
   if (!opt) return;
-  opt.textContent = currentLang === 'en' ? 'Custom' : 'Tùy chỉnh';
+  opt.textContent = t('tea_rules_custom');
 }
 
 function updateRulesNote_() {
   const noteEl = document.getElementById('rules-preset-note');
   const sel = document.getElementById('sel-rules-preset');
   if (!noteEl || !sel) return;
-  const isEn = currentLang === 'en';
   const p = teacherRulesPresets.find(x => x.id === sel.value);
   const form = readRulesForm_();
-  const lang = isEn ? 'en' : 'vi';
+  const lang = getUiLang_();
   const extra = p && p.note ? (p.note[lang] || p.note.vi || '') : '';
-  noteEl.textContent = describeAttendanceRules(form, isEn) + (extra ? ' · ' + extra : '');
+  noteEl.textContent = describeAttendanceRules(form, lang === 'en') + (extra ? ' · ' + extra : '');
 }
 
 function onRulesPresetChange() {
@@ -3775,18 +3614,17 @@ function onRulesFieldInput() {
 function refreshRulesPreview_() {
   const el = document.getElementById('rules-preview');
   if (!el || !rulesPanelSaved) return;
-  const isEn = currentLang === 'en';
   const form = readRulesForm_();
   const same = JSON.stringify(Object.assign({}, form, { presetId: '' })) === JSON.stringify(Object.assign({}, rulesPanelSaved, { presetId: '' }));
   if (same) { el.classList.add('hidden'); return; }
   const changes = previewAttendanceRuleChange((teacherState && teacherState.roster) || [], rulesPanelSaved, form);
-  const lbl = s => (s === 'BAN' ? (isEn ? 'EXAM BAN' : 'CẤM THI') : (s === 'WARN' ? (isEn ? 'WARNING' : 'CẢNH BÁO') : 'OK'));
+  const lbl = s => (s === 'BAN' ? t('stu_att_ban_badge') : (s === 'WARN' ? t('stu_att_warn_badge') : 'OK'));
   el.classList.remove('hidden');
   if (!changes.length) {
-    el.textContent = isEn ? 'No student changes status.' : 'Không sinh viên nào đổi trạng thái.';
+    el.textContent = t('tea_rules_no_change');
     return;
   }
-  el.innerHTML = `<details><summary>${isEn ? `${changes.length} student(s) will change status` : `${changes.length} sinh viên sẽ đổi trạng thái`}</summary><ul>` +
+  el.innerHTML = `<details><summary>${escapeHtml(t('tea_rules_changes_count', { count: changes.length }))}</summary><ul>` +
     changes.map(c => `<li>${escapeHtml(c.fullName)} (${escapeHtml(c.studentId)}): ${lbl(c.from)} → ${lbl(c.to)}</li>`).join('') + '</ul></details>';
 }
 
@@ -3795,16 +3633,15 @@ async function saveTeacherRules() {
   if (btn && btn.disabled) return;
   const auth = getTeacherAuth();
   const classId = document.getElementById('sel-tea-class').value;
-  const isEn = currentLang === 'en';
   if (!auth || !classId) {
-    showStatus(isEn ? 'Please select a class section first.' : 'Vui lòng chọn lớp học phần trước.', 'warn', 'tea-rules-inline-status');
+    showStatus(t('tea_select_class_first'), 'warn', 'tea-rules-inline-status');
     return;
   }
   const badField = validateAttendanceRules(readRulesFormRaw_());
   if (badField) {
     const rg = ATTENDANCE_RULE_RANGES[badField];
-    const hint = rg ? (isEn ? ` (allowed ${rg[0]} to ${rg[1]})` : ` (cho phép từ ${rg[0]} đến ${rg[1]})`) : '';
-    showStatus((isEn ? 'Invalid value: ' : 'Giá trị chưa hợp lệ: ') + rulesFieldLabel_(badField) + hint + (isEn ? '. Nothing was saved.' : '. Chưa lưu gì.'), 'err', 'tea-rules-inline-status');
+    const hint = rg ? t('tea_rules_range_hint', { min: rg[0], max: rg[1] }) : '';
+    showStatus(t('tea_rules_invalid_prefix') + rulesFieldLabel_(badField) + hint + t('tea_rules_not_saved'), 'err', 'tea-rules-inline-status');
     const badEl = document.getElementById('rf-' + badField);
     if (badEl) badEl.focus();
     return;
@@ -3821,13 +3658,13 @@ async function saveTeacherRules() {
       rulesPanelKey = '';
       const changedCount = previewAttendanceRuleChange((teacherState && teacherState.roster) || [], rulesPanelSaved, readRulesForm_()).length;
       await applyTeacherState(res, false);
-      const tail = changedCount > 0 ? (isEn ? ` ${changedCount} student(s) changed status.` : ` ${changedCount} sinh viên đổi trạng thái.`) : '';
-      showStatus((isEn ? 'Attendance policy saved.' : 'Đã lưu quy chế chuyên cần.') + tail, 'success', 'tea-rules-inline-status');
+      const tail = changedCount > 0 ? t('tea_rules_saved_tail', { count: changedCount }) : '';
+      showStatus(t('tea_rules_saved') + tail, 'success', 'tea-rules-inline-status');
     } else {
       showStatus(formatServerMessage(res && res.code ? res.code : 'ERR_NETWORK'), 'err', 'tea-rules-inline-status');
     }
   } catch (e) {
-    showStatus(isEn ? 'Could not save the policy. Try again.' : 'Không lưu được quy chế. Hãy thử lại.', 'err', 'tea-rules-inline-status');
+    showStatus(t('tea_rules_save_err'), 'err', 'tea-rules-inline-status');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -3845,27 +3682,26 @@ function exportTeacherRules() {
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   } catch (e) {
-    showStatus(currentLang === 'en' ? 'Export failed.' : 'Không xuất được file.', 'err', 'tea-rules-inline-status');
+    showStatus(t('tea_rules_export_err'), 'err', 'tea-rules-inline-status');
   }
 }
 
 function importTeacherRules(input) {
   const file = input && input.files && input.files[0];
   if (!file) return;
-  const isEn = currentLang === 'en';
   const reader = new FileReader();
   reader.onload = () => {
     const parsed = parseAttendanceRulesJson(reader.result);
     input.value = '';
     if (!parsed) {
-      showStatus(isEn ? 'This is not a valid CCS policy file.' : 'File này không phải file quy chế của CCS.', 'err', 'tea-rules-inline-status');
+      showStatus(t('tea_rules_import_invalid'), 'err', 'tea-rules-inline-status');
       return;
     }
     rulesBasedOn = parsed.rules.presetId || 'default';
     fillRulesFields_(parsed.rules);
     onRulesFieldInput();
-    showStatus(isEn ? 'Policy loaded. Review the preview, then press Save.' : 'Đã nạp quy chế. Xem trước rồi bấm Lưu.', 'success', 'tea-rules-inline-status');
+    showStatus(t('tea_rules_import_ok'), 'success', 'tea-rules-inline-status');
   };
-  reader.onerror = () => showStatus(isEn ? 'Could not read the file.' : 'Không đọc được file.', 'err', 'tea-rules-inline-status');
+  reader.onerror = () => showStatus(t('tea_rules_import_err'), 'err', 'tea-rules-inline-status');
   reader.readAsText(file);
 }

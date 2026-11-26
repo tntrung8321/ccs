@@ -2,6 +2,20 @@
 
 ## ENGLISH VERSION
 
+### Version `v3.14.4` — *Phase 4 Frontend Cleanup, Full Bilingual `t()` I18N, Dynamic Schedule Cache & Modal/Timer Hardening*
+* **Verified Dead-Code Removal (`css/styles.css`, `index.html`, `js/schedule-config.js`, `js/student.js`)**:
+  * Removed 24 unused CSS rule blocks + `@keyframes ccsCheckDraw` (preserving all dynamic classes `.st-*`, `.alert-err`, `.chip-dot`, `.dot-*` and split-view/spotlight rules), removed dead `#student-shield-box`, `#student-today-receipt` (and `js/student.js` reference), 6 unused SVG `<symbol>` definitions, and 17 unused `I18N` keys (retaining all 14 backend-emitted dynamic keys incl. `ALREADY_RECORDED`).
+* **Full Bilingual `t(key, params)` I18N (`index.html`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`)**:
+  * Added symmetric `t(key, params)` helper with `{param}` interpolation and emoji stripping, extended `applyLanguage()` to translate `[data-i18n-aria]` and `document.title`, added missing `data-i18n*` attributes in `index.html`, and consolidated scattered inline `currentLang === 'en'` / `isEn` UI branches across frontend controllers into `I18N` with 100% VI/EN key parity.
+* **Dynamic `cc_cached_schedules` & Clean `CLASS_SCHEDULE = []` (`js/schedule-config.js`)**:
+  * Cleared hardcoded personal class schedules (`CLASS_SCHEDULE = []`) and persisted live server schedule metadata (`calendarEvents` + `classSchedules`) to `localStorage` under `cc_cached_schedules` via `loadCachedSchedules_()`, `saveCachedSchedules_()`, and `getEffectiveScheduleEntries_()`.
+* **Silent Version Auto-Reload (`js/schedule-config.js`)**:
+  * Added `CLIENT_APP_VERSION = '3.14.4'` and `maybeScheduleSilentVersionReload_(serverVersion)` wired into `callBackend` with a one-time `sessionStorage` guard (`cc_ver_reloaded_<ver>`) and deferral (`_pendingReloadVersion`) while submitting, checking GPS, running teacher controls/manual marks, typing in `#stu-p2-pin-box`, or inside any open modal.
+* **Modal Focus Traps, `Esc` Stack, Timer/Listener Cleanup & Student Polish (`js/schedule-config.js`, `js/student.js`, `js/teacher.js`)**:
+  * Added unified `Tab`/`Shift+Tab` focus trapping, topmost-modal `Esc` priority (`#confirm-modal` > `#center-modal` > `#app-modal`), `#center-modal` initial focus + focus restore + `busy` guard, `stopStudentLiveSessionPolling()` wired on `switchMode`, `hideUndoToast()` on `switchMode`, tracked expiry refresh timeout in `stopAllTeacherTimers()`, nulled cleared interval handles, moved `teacher.js` `visibilitychange` listener from `window` to `document`, and fixed `ensureClassInStudentProfile_` so empty `sessionMeta.activeSessionId` preserves existing `entry.activeSessionId`.
+* **Version Bump (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.14.4.text`)**:
+  * Synchronized version to `3.14.4` (`?v=3.14.4`) and renamed `code3.14.3.text` -> `code3.14.4.text`.
+
 ### Version `v3.14.3` — *Phase 3 O(1) End-of-Term Optimization, Backend Deduplication & Verified Dead-Code Cleanup*
 * **O(1) Verified Places Persistence (`code3.14.3.text`, `sync.txt`)**:
   * Persisted per-class `VERIFIED_PLACES_V1_<classId>` in `PropertiesService.getScriptProperties()` (guarded via `getScriptPropSafe_` / `setScriptPropSafe_` / `delScriptPropSafe_`, zero `getKeys()`), serving `getVerifiedPlaces_(ss, classId)` in O(1) from `CacheService` -> `ScriptProperties` (0 Sheet reads after 10-minute cache expiry) with lazy one-time Sheet backfill, while keeping `bypassCache === true` recomputation.
@@ -627,6 +641,20 @@
 
 ## PHIÊN BẢN TIẾNG VIỆT
 
+### Version `v3.14.4` — *Tinh Gọn Frontend Pha 4, Chuẩn Hóa I18N `t()` Song Ngữ, Cache Lịch Động & Gia Cố Modal/Timer*
+* **Dọn mã chết đã kiểm chứng (`css/styles.css`, `index.html`, `js/schedule-config.js`, `js/student.js`)**:
+  * Gỡ 24 khối selector CSS chết + `@keyframes ccsCheckDraw` (giữ nguyên toàn bộ class động `.st-*`, `.alert-err`, `.chip-dot`, `.dot-*` và CSS split-view/spotlight), gỡ khối DOM chết `#student-shield-box`, `#student-today-receipt` (kèm tham chiếu trong `js/student.js`), 6 `<symbol>` SVG không dùng và 17 key `I18N` chết (giữ nguyên 14 key động từ backend gồm `ALREADY_RECORDED`).
+* **Chuẩn hóa song ngữ `t(key, params)` (`index.html`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`)**:
+  * Bổ sung hàm `t(key, params)` thay thế tham số `{param}` và lọc emoji, mở rộng `applyLanguage()` dịch `[data-i18n-aria]` và `document.title`, bổ sung thuộc tính `data-i18n*` còn thiếu trong `index.html`, và gom toàn bộ nhánh UI `currentLang === 'en'` / `isEn` rải rác về từ điển `I18N` đối xứng 100% Việt-Anh.
+* **Cache lịch động `cc_cached_schedules` & làm sạch `CLASS_SCHEDULE = []` (`js/schedule-config.js`)**:
+  * Xóa lịch lớp cá nhân cài cứng (`CLASS_SCHEDULE = []`) và lưu tự động lịch máy chủ (`calendarEvents` + `classSchedules`) vào `localStorage` (`cc_cached_schedules`) qua `loadCachedSchedules_()`, `saveCachedSchedules_()` và `getEffectiveScheduleEntries_()`.
+* **Tự reload êm khi lệch phiên bản (`js/schedule-config.js`)**:
+  * Bổ sung `CLIENT_APP_VERSION = '3.14.4'` và `maybeScheduleSilentVersionReload_(serverVersion)` trong `callBackend` với chốt chống lặp `sessionStorage` (`cc_ver_reloaded_<ver>`) và hoãn (`_pendingReloadVersion`) khi đang nộp điểm danh, kiểm tra GPS, thao tác giảng viên, nhập `#stu-p2-pin-box` hoặc đang mở modal.
+* **Khóa focus Modal, ưu tiên `Esc`, dọn rò rỉ Timer/Listener & vá biên SV (`js/schedule-config.js`, `js/student.js`, `js/teacher.js`)**:
+  * Bổ sung vòng lặp `Tab`/`Shift+Tab` focus trap, thứ tự `Esc` theo tầng (`#confirm-modal` > `#center-modal` > `#app-modal`), focus & khôi phục focus + khóa `busy` cho `#center-modal`, thêm `stopStudentLiveSessionPolling()` khi đổi chế độ `switchMode`, ẩn `undo-toast` khi đổi chế độ, quản lý timeout làm mới hết giờ trong `stopAllTeacherTimers()`, đặt `null` biến interval sau khi xóa, chuyển `visibilitychange` trong `teacher.js` từ `window` sang `document`, và sửa `ensureClassInStudentProfile_` không ghi đè `entry.activeSessionId` khi `sessionMeta.activeSessionId` rỗng.
+* **Nâng phiên bản (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.14.4.text`)**:
+  * Đồng bộ phiên bản `3.14.4` (`?v=3.14.4`) và đổi tên `code3.14.3.text` -> `code3.14.4.text`.
+
 ### Version `v3.14.3` — *Tối Ưu O(1) Cuối Kỳ Pha 3, Hợp Nhất Trùng Lặp Backend & Dọn Mã Chết Đã Kiểm Chứng*
 * **Lưu bền Verified Places O(1) (`code3.14.3.text`, `sync.txt`)**:
   * Lưu `VERIFIED_PLACES_V1_<classId>` theo từng lớp vào `PropertiesService.getScriptProperties()` (bọc an toàn `getScriptPropSafe_` / `setScriptPropSafe_` / `delScriptPropSafe_`, không dùng `getKeys()`), giúp `getVerifiedPlaces_(ss, classId)` phục vụ O(1) qua `CacheService` -> `ScriptProperties` (0 lượt đọc Sheet sau khi cache 10 phút hết hạn) kèm backfill lười 1 lần, vẫn giữ tính lại khi `bypassCache === true`.
@@ -1233,11 +1261,11 @@
 ### Version `v2.1.0` — *Phiên Bản Nền Tảng Gốc (`ClassCheck QR`)*
 * **Nền tảng Điểm danh QR & Khóa thiết bị**: Điểm danh bằng QR tĩnh/xoay vòng 15 giây kết hợp kiểm tra bán kính GPS, khóa cứng `1 Trình duyệt = 1 MSSV` bằng mã băm SHA-256 (`Device_Registry`) và bảng điều khiển tự động `Setup_&_Dashboard`.
 
-## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.14.3`)
+## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.14.4`)
 
-| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.14.3` |
+| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.14.4` |
 | :--- | :--- | :--- |
-| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular 5-File (`index.html`, `css/styles.css`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.14.3`) on `tntrung8321.github.io/ccs/` (Zero `html5-qrcode` bloat)** |
+| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular 5-File (`index.html`, `css/styles.css`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.14.4`) on `tntrung8321.github.io/ccs/` (Zero `html5-qrcode` bloat)** |
 | **UI & Iconography / Giao diện** | Decorative emojis / Giao diện dùng emoji | **Desktop 2-Column Split-View (`>= 960px`), 100% Centered Floating Confirmation Popups (`#confirm-modal`), Clean Non-AI Utilitarian Buttons, 5-Second Undo Bar (Immediate on Manual Marks), 6-Second Auto-Dismiss Success Notices, `role="dialog"` Focus-Managed Modals, Official Attendance Score & `CẤM THI`** |
 | **Daily Check-In / Điểm danh** | Camera QR Scan / Quét QR bắt buộc | **Round 1 (`1-Tap GPS`) + Round 2 Spot-Check (`1-Tap GPS` or `10s Rotating PIN` with `+600ms` Lead, `PIN_GRACE_MS = 2500`, `reqArrivalMs` & Instant `0ms` 1-Tap Switch) + `L -> P` Upgrade** |
 | **Room Center / Tâm phòng học** | Static coordinates / Tọa độ phòng cố định | **Map / GPS / Coordinate Centre Picker (first-time setup) + Verified Places learned from history (up to 5, from real student check-ins) + DUAL anchor for unfamiliar GPS (locks on the side with 3 students, other side reverted) + Fallback Cluster Anchor (`STUDENT_AVG_3`: at least 3 students within `QR_FALLBACK_MAX_M` = 200 m)** |
@@ -1250,4 +1278,4 @@
 | **Roster & Backup / Sổ sách** | Manual copy-paste / Nhập xuất thủ công | **1-Col (`P1` only) or 3-Col (`P1 / P2 / Chốt`) Sheet Breakdown + Guaranteed `.XLSX` Past-History Sync + Two-Way Sync Within ~5 Min (`_Sync_Base`, Cell-Level Push, Sheet Wins Conflicts) + Locked `TEACHER_MANUAL` Make-Up/Late Overrides + Full-Backup Semester Reset (`Start New Semester`, nothing deleted if backup fails)** |
 | **Weekly Report / Báo cáo tuần** | None / Không có | **Optional email attendance report (`6. Weekly Report`, off by default, owner-only settings) with class-rule warnings (exam ban, near limit, attention)** |
 | **Attendance Rules / Quy chế chuyên cần** | Fixed IUH formula / Công thức IUH cố định | **Per-class rules (`CLASS_RULES_V1`) with presets, detailed editor, preview before save, JSON import/export (`presets.json`), `OFF` mode without exam ban; strict validation (`ERR_INVALID_RULES`); Sync reads marks by configured custom symbols/colors incl. Present colour (v3.9.2)** |
-| **Client Cache / Bộ nhớ đệm Web** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.14.3`) + Throttled iOS `pageshow`/`focus` Wake-Up Sync + `16px` Anti-Zoom Mobile Inputs** |
+| **Client Cache / Bộ nhớ đệm Web** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.14.4` + Silent 1-Time Version Auto-Reload) + Dynamic `cc_cached_schedules` + Throttled iOS `pageshow`/`focus` Wake-Up Sync + `16px` Anti-Zoom Mobile Inputs** |
