@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.14.2)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.14.3)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.14.2';
+const SYSTEM_VERSION = '3.14.3';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -491,8 +491,9 @@ function startNewSemesterWizard() {
   const semProps = PropertiesService.getScriptProperties();
   ['QR_CLASS_SCHEDULE_META_MAP', CLASS_RULES_PROP_KEY, 'QR_MANUAL_EXAM_BAN_MAP', 'QR_CENTER_AUTO_SYNCED_SESSIONS',
     'QR_CENTER_FILE_ID_CACHE_V3', 'QR_CENTER_ROSTER_SYNC_META_V1', 'QR_CENTER_LAST_SYNC_BATCH', 'QR_CENTER_LAST_ACTION_TYPE',
-    'QR_SYNC2W_CURSOR', 'QR_SYNC2W_LAST_FULL_MS'
-  ].concat(classIdsBefore.map(cid => 'QR_SHEET_PAST_HISTORY_' + cid)).forEach(k => {
+    'QR_SYNC2W_CURSOR', 'QR_SYNC2W_LAST_FULL_MS', 'QR_SES_RESTORE_TAIL_PAD'
+  ].concat(classIdsBefore.map(cid => 'QR_SHEET_PAST_HISTORY_' + cid))
+    .concat(classIdsBefore.map(cid => 'VERIFIED_PLACES_V1_' + cid)).forEach(k => {
     try { semProps.deleteProperty(k); } catch (e) {}
   });
 
@@ -503,7 +504,7 @@ function startNewSemesterWizard() {
     classIdsBefore.forEach(cid => extraCacheKeys.push('DEV_OK_' + id + '_' + cid));
   });
   sesIds.forEach(sid => {
-    extraCacheKeys.push('SES_ANCHOR_' + sid, 'SES_REJ_' + sid, 'SES_COORDS_' + sid, 'RECENT_CHK_' + sid);
+    extraCacheKeys.push('SES_ANCHOR_' + sid, 'SES_REJ_' + sid, 'SES_COORDS_' + sid, 'RECENT_CHK_' + sid, 'SES_VP_TRK_' + sid);
   });
   classIdsBefore.forEach(cid => {
     extraCacheKeys.push('PLACES_' + cid, 'GROUP_SPLIT_' + cid);
@@ -698,51 +699,119 @@ function getTodayClassSessionsBundle_(ss, classId, todayDayKey) {
   const dayKey = todayDayKey || actualTodayKey;
   const isQueryingToday = dayKey === actualTodayKey;
   const lastRow = sheet.getLastRow();
-  const data = sheet.getRange(2, 1, lastRow - 1, 11).getValues();
-  for (let i = 0; i < data.length; i++) {
-    const cid = String(data[i][1] || '').trim();
-    if (cid !== classId) continue;
-    const openedAtMs = parseSheetTimeMs(data[i][3]);
-    const sesDayKey = openedAtMs > 0
-      ? Utilities.formatDate(new Date(openedAtMs), TIMEZONE, 'yyyy-MM-dd')
-      : '';
-    const presentUntilMs = parseSheetTimeMs(data[i][4]);
-    const closesAtMs = parseSheetTimeMs(data[i][5]);
-    const closedManual = String(data[i][6] || '').trim();
-    const manualCloseMs = parseSheetTimeMs(data[i][6]);
-    const isOpen = !closedManual && closesAtMs > 0 && nowMs <= closesAtMs;
-    const closeDayKey = closesAtMs > 0 ? Utilities.formatDate(new Date(closesAtMs), TIMEZONE, 'yyyy-MM-dd') : '';
-    const manualDayKey = manualCloseMs > 0 ? Utilities.formatDate(new Date(manualCloseMs), TIMEZONE, 'yyyy-MM-dd') : '';
-    const isOvernightForDay = (isQueryingToday && isOpen) ||
-      (manualCloseMs > 0 && manualDayKey === dayKey && openedAtMs > 0 && (manualCloseMs - openedAtMs) <= 18 * 3600 * 1000) ||
-      (!closedManual && closesAtMs > 0 && closeDayKey === dayKey && openedAtMs > 0 && (closesAtMs - openedAtMs) <= 12 * 3600 * 1000);
-    if (sesDayKey !== dayKey && !isOvernightForDay) continue;
-    const sid = String(data[i][0] || '').trim();
-    const lbl = String(data[i][2] || '').trim();
-    const isR2 = isRound2Session_(sid, lbl);
-    const sesObj = {
-      rowIndex: i + 2,
-      sessionId: sid,
-      classId: cid,
-      sessionLabel: lbl,
-      openedAtMs: openedAtMs,
-      presentUntilMs: presentUntilMs,
-      closesAtMs: closesAtMs,
-      closedManual: closedManual,
-      isOpen: isOpen,
-      roomLat: Number(data[i][7]),
-      roomLng: Number(data[i][8]),
-      radiusMeters: Number(data[i][9] || 100),
-      qrMode: String(data[i][10] || 'STATIC'),
-      round: isR2 ? 2 : 1
-    };
-    if (isR2) {
-      result.p2Session = sesObj;
-      result.round2OpenedToday = true;
+  let cutoffMs = 0;
+  const mDay = String(dayKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (mDay) {
+    cutoffMs = wallTimeToMsInZone_(Number(mDay[1]), Number(mDay[2]), Number(mDay[3]), 0, 0, 0, TIMEZONE) - 24 * 3600 * 1000;
+  }
+  let restorePad = 0;
+  const rawPadProp = getScriptPropSafe_('QR_SES_RESTORE_TAIL_PAD');
+  if (rawPadProp !== null && rawPadProp !== undefined && String(rawPadProp).trim() !== '') {
+    const rawPadStr = String(rawPadProp).trim();
+    if (rawPadStr.charAt(0) === '{') {
+      try {
+        const parsedPad = JSON.parse(rawPadStr);
+        const expMs = Number(parsedPad && parsedPad.expiresAtMs || 0);
+        if (expMs > 0 && nowMs > expMs) {
+          delScriptPropSafe_('QR_SES_RESTORE_TAIL_PAD');
+          restorePad = 0;
+        } else {
+          const p = Number(parsedPad && parsedPad.pad || 0);
+          restorePad = Number.isFinite(p) ? Math.min(5000, Math.max(0, p)) : 0;
+        }
+      } catch (e) {
+        restorePad = 0;
+      }
     } else {
-      result.p1Session = sesObj;
+      const p = Number(rawPadStr);
+      restorePad = Number.isFinite(p) ? Math.min(5000, Math.max(0, p)) : 0;
     }
   }
+  const oldStopThreshold = 25 + restorePad;
+  const CHUNK_SIZE = 100;
+  let consecutiveOldLiveRows = 0;
+  let cursor = lastRow;
+
+  while (cursor >= 2) {
+    const chunkStart = Math.max(2, cursor - CHUNK_SIZE + 1);
+    const numRows = cursor - chunkStart + 1;
+    const data = sheet.getRange(chunkStart, 1, numRows, 11).getValues();
+    let stopScan = false;
+
+    for (let i = data.length - 1; i >= 0; i--) {
+      const row = data[i];
+      const cid = String(row[1] || '').trim();
+      const lbl = String(row[2] || '').trim();
+      const openedAtMs = parseSheetTimeMs(row[3]);
+      const closesAtMs = parseSheetTimeMs(row[5]);
+      const closedManual = String(row[6] || '').trim();
+      const isOpen = !closedManual && closesAtMs > 0 && nowMs <= closesAtMs;
+
+      if (/_HIST$/i.test(lbl) || openedAtMs <= 0) {
+        // Historical manual-mark rows or unparseable rows at tail do not advance early-stop counter (C1-07 safe)
+      } else if (!isOpen && cutoffMs > 0 && openedAtMs < cutoffMs) {
+        consecutiveOldLiveRows++;
+      } else {
+        consecutiveOldLiveRows = 0;
+      }
+
+      if (cid === classId) {
+        const sesDayKey = openedAtMs > 0
+          ? Utilities.formatDate(new Date(openedAtMs), TIMEZONE, 'yyyy-MM-dd')
+          : '';
+        const presentUntilMs = parseSheetTimeMs(row[4]);
+        const manualCloseMs = parseSheetTimeMs(row[6]);
+        const closeDayKey = closesAtMs > 0 ? Utilities.formatDate(new Date(closesAtMs), TIMEZONE, 'yyyy-MM-dd') : '';
+        const manualDayKey = manualCloseMs > 0 ? Utilities.formatDate(new Date(manualCloseMs), TIMEZONE, 'yyyy-MM-dd') : '';
+        const isOvernightForDay = (isQueryingToday && isOpen) ||
+          (manualCloseMs > 0 && manualDayKey === dayKey && openedAtMs > 0 && (manualCloseMs - openedAtMs) <= 18 * 3600 * 1000) ||
+          (!closedManual && closesAtMs > 0 && closeDayKey === dayKey && openedAtMs > 0 && (closesAtMs - openedAtMs) <= 12 * 3600 * 1000);
+        if (sesDayKey === dayKey || isOvernightForDay) {
+          const sid = String(row[0] || '').trim();
+          const isR2 = isRound2Session_(sid, lbl);
+          const sesObj = {
+            rowIndex: chunkStart + i,
+            sessionId: sid,
+            classId: cid,
+            sessionLabel: lbl,
+            openedAtMs: openedAtMs,
+            presentUntilMs: presentUntilMs,
+            closesAtMs: closesAtMs,
+            closedManual: closedManual,
+            isOpen: isOpen,
+            roomLat: Number(row[7]),
+            roomLng: Number(row[8]),
+            radiusMeters: Number(row[9] || 100),
+            qrMode: String(row[10] || 'STATIC'),
+            round: isR2 ? 2 : 1
+          };
+          if (isR2) {
+            if (!result.p2Session) {
+              result.p2Session = sesObj;
+              result.round2OpenedToday = true;
+            }
+          } else {
+            if (!result.p1Session) {
+              result.p1Session = sesObj;
+            }
+          }
+          if (result.p1Session && result.p2Session) {
+            stopScan = true;
+            break;
+          }
+        }
+      }
+
+      if (consecutiveOldLiveRows >= oldStopThreshold) {
+        stopScan = true;
+        break;
+      }
+    }
+
+    if (stopScan) break;
+    cursor = chunkStart - 1;
+  }
+
   result.activeSession = result.p2Session || result.p1Session || null;
   if (result.activeSession) {
     result.activeSession.round2OpenedToday = result.round2OpenedToday;
@@ -1680,6 +1749,50 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
       source: sourceLabel
     });
 
+    try {
+      const vpLocked = !anchorState || anchorState.mode === 'LOCKED';
+      const vpValidRow = (status === 'P' || status === 'L') && sourceLabel === 'STUDENT_APP' &&
+        isValidLatLng_(activeSession.roomLat, activeSession.roomLng);
+      if (vpLocked && (vpValidRow || dupWith)) {
+        const vpTrkKey = 'SES_VP_TRK_' + activeSession.sessionId;
+        let trk = null;
+        try {
+          const rawTrk = cache.get(vpTrkKey);
+          if (rawTrk) trk = JSON.parse(rawTrk);
+        } catch (e) {}
+        if (!trk || typeof trk !== 'object' || !trk.sids) {
+          trk = {
+            sids: {},
+            recorded: isSessionRecordedInVerifiedPlaces_(classId, activeSession.sessionId)
+          };
+          const curMap = getSessionAttendanceMap(ss, activeSession.sessionId, false);
+          Object.keys(curMap).forEach(k => {
+            const rec = curMap[k];
+            if (rec && (rec.status === 'P' || rec.status === 'L') && rec.source === 'STUDENT_APP') {
+              trk.sids[k] = 1;
+            }
+          });
+        }
+        if (dupWith) {
+          delete trk.sids[dupWith];
+          if (!vpValidRow) delete trk.sids[studentId];
+          if (trk.recorded && Object.keys(trk.sids).length < 3) {
+            delScriptPropSafe_('VERIFIED_PLACES_V1_' + classId);
+            try { cache.remove('PLACES_' + classId); } catch (e) {}
+            trk.recorded = false;
+          }
+        }
+        if (vpValidRow) {
+          trk.sids[studentId] = 1;
+          if (!trk.recorded && Object.keys(trk.sids).length >= 3) {
+            trk.recorded = true;
+            upsertVerifiedPlace_(ss, classId, activeSession.roomLat, activeSession.roomLng, activeSession.openedAtMs || nowMs, activeSession.sessionId);
+          }
+        }
+        try { cache.put(vpTrkKey, JSON.stringify(trk), 21600); } catch (e) {}
+      }
+    } catch (e) {}
+
     const updatedStats = updateStudentClassAttendanceStatsCacheInPlace_(classId, activeSession, studentId, status, isRound2CheckIn, ss);
 
     const receipt = {
@@ -2109,6 +2222,7 @@ function handleTeacherStartSessionLocked_(ss, body) {
       }
       if (body.confirmTimeZone === true) saveTimeZoneIfMissing_(body.timeZone, ss);
       logAudit(ss, 'TEACHER_APP', 'CLASS_CENTER_SET', classId, calSource + ' ' + phoneLat.toFixed(6) + ',' + phoneLng.toFixed(6) + (hadCenter ? ' (session-only, cách tâm cũ ' + Math.round(calculateHaversineMeters(phoneLat, phoneLng, cfg.roomLat, cfg.roomLng)) + 'm)' : ' (tâm đầu tiên)'));
+      SpreadsheetApp.flush();
       invalidateClassCache(classId);
       markTeacherReqDone_(body, 'TEACHER_START_SESSION');
       return { __defer: true, rebuild: false, classId: classId, stateBody: { classId: classId } };
@@ -2158,6 +2272,7 @@ function handleTeacherStartSessionLocked_(ss, body) {
           }, teacherAnchorExtra)), 7200);
           cache.remove('SES_REJ_' + existingOpen.sessionId);
         } catch (e) {}
+        SpreadsheetApp.flush();
         invalidateClassCache(classId);
       } else if (anchorMode === 'STUDENT_AVG_3') {
         ss.getSheetByName(TAB_SESSIONS).getRange(existingOpen.rowIndex, 8, 1, 2).setValues([[cfg.roomLat, cfg.roomLng]]);
@@ -2376,6 +2491,7 @@ function handleTeacherControlSessionLocked_(ss, body) {
         cacheKeysToClear.push('SES_REJ_' + sid);
         cacheKeysToClear.push('SES_COORDS_' + sid);
         cacheKeysToClear.push('RECENT_CHK_' + sid);
+        cacheKeysToClear.push('SES_VP_TRK_' + sid);
         Object.keys(affectedStudents).forEach(stuId => {
           cacheKeysToClear.push('SES_ATT_' + sid + '_' + stuId);
           cacheKeysToClear.push('PIN_GUARD_' + sid + '_' + stuId);
@@ -2392,6 +2508,7 @@ function handleTeacherControlSessionLocked_(ss, body) {
         try { cache.removeAll(cacheKeysToClear.slice(ci, ci + 100)); } catch (e) {}
       }
     } catch (e) {}
+    delScriptPropSafe_('VERIFIED_PLACES_V1_' + classId);
     invalidateSessionAttendanceMaps_(data.map(r => r[0]));
 
     if (sesDayKey && !cancelOnlyR2) {
@@ -2452,7 +2569,7 @@ function handleTeacherControlSessionLocked_(ss, body) {
     const radiusMeters = Number(p1Ses.radiusMeters || cfg.radiusMeters || 100);
     const round2Mins = Math.min(30, Math.max(1, Number(body.durationMinutes || body.round2Mins || 5)));
     const reqQrMode = String(body.qrMode || 'STATIC').toUpperCase();
-    const p2QrMode = (reqQrMode === 'PIN_10S' || reqQrMode === 'ROTATING') ? reqQrMode : 'STATIC';
+    const p2QrMode = reqQrMode === 'PIN_10S' ? 'PIN_10S' : 'STATIC';
     const presentUntilMs = nowMs + round2Mins * 60 * 1000;
     const closesAtMs = presentUntilMs;
     const p2SessionId = 'SES_' + classId + '_' + Utilities.formatDate(new Date(nowMs), TIMEZONE, 'yyyyMMdd_HHmmss') + '_R2';
@@ -2521,20 +2638,6 @@ function handleTeacherControlSessionLocked_(ss, body) {
     sesSheet.getRange(targetRow, 5, 1, 3).setValues([[formatIso(newPresent), formatIso(newClose), '']]);
     SpreadsheetApp.flush();
     invalidateClassCache(classId);
-  } else if (subAction === 'REOPEN_5M') {
-    const todayBundle = getTodayClassSessionsBundle_(ss, classId, todayDayKey);
-    if (todayBundle.round2OpenedToday || isRound2Session_(targetSesId, rowVals[2])) {
-      return jsonResponse({
-        ok: false,
-        code: 'ERR_REOPEN_BLOCKED_BY_P2',
-        message: 'Không thể mở lại Phiên 1 vì Phiên 2 đã được mở trong buổi học này.'
-      });
-    }
-    const newPresent = nowMs + 5 * 60 * 1000;
-    const newClose   = newPresent;
-    sesSheet.getRange(targetRow, 5, 1, 3).setValues([[formatIso(newPresent), formatIso(newClose), '']]);
-    SpreadsheetApp.flush();
-    invalidateClassCache(classId);
   } else if (subAction === 'SET_QR_MODE') {
     const newMode = String(body.qrMode || 'STATIC').toUpperCase();
     if (newMode === 'PIN_10S' && !isRound2Session_(targetSesId, rowVals[2])) {
@@ -2545,7 +2648,7 @@ function handleTeacherControlSessionLocked_(ss, body) {
     invalidateClassCache(classId);
   }
 
-  if (['CANCEL_MISTAKEN_SESSION', 'CLOSE_NOW', 'OPEN_ROUND_2', 'EXTEND_2M', 'REOPEN_5M', 'SET_QR_MODE'].indexOf(subAction) !== -1) {
+  if (['CANCEL_MISTAKEN_SESSION', 'CLOSE_NOW', 'OPEN_ROUND_2', 'EXTEND_2M', 'SET_QR_MODE'].indexOf(subAction) !== -1) {
     markTeacherReqDone_(body, 'TEACHER_CONTROL_SESSION');
   }
   return { __defer: true, rebuild: deferRebuild, classId: classId, stateBody: { classId: classId } };
@@ -3135,9 +3238,7 @@ function handleTeacherRebuildReport(ss, body) {
  * ============================================================================
  */
 function buildBaseCacheKeysToClear_(extraKeys) {
-  const keys = ['ALL_LATEST_SES_V373', 'ALL_LATEST_SES_V35', 'CLASSES_MAP_V373'].concat(Array.isArray(extraKeys) ? extraKeys : []);
-  for (let r = 1; r <= 30; r++) keys.push('CLASSES_MAP_V32_' + r);
-  return keys;
+  return ['ALL_LATEST_SES_V373', 'ALL_LATEST_SES_V35', 'CLASSES_MAP_V373'].concat(Array.isArray(extraKeys) ? extraKeys : []);
 }
 
 function invalidateSystemCache() {
@@ -3378,7 +3479,6 @@ function verifyClassroomQr(scannedText, classConfig, activeSession, overrideNowM
   }
 
   if (!parsed) {
-    if (activeSession.qrMode === 'ROTATING') return false;
     const prefix = 'QR_' + classConfig.classId.toUpperCase() + '_';
     return (
       scannedText === secret ||
@@ -3390,14 +3490,6 @@ function verifyClassroomQr(scannedText, classConfig, activeSession, overrideNowM
 
   if (parsed.cid && parsed.cid !== classConfig.classId) return false;
 
-  if (parsed.mode === 'ROTATING') {
-    const bucketNow = Math.floor(checkMs / 15000);
-    const expectedNow  = sha256Hex(secret + '|' + bucketNow).slice(0, 12);
-    const expectedPrev = sha256Hex(secret + '|' + (bucketNow - 1)).slice(0, 12);
-    return parsed.tok === expectedNow || parsed.tok === expectedPrev;
-  }
-
-  if (activeSession.qrMode === 'ROTATING') return false;
   return parsed.sec === secret;
 }
 
@@ -3705,6 +3797,7 @@ function resetStudentCredentialInternal(studentId, actor, opts) {
 }
 
 function classifySheetCellColorLocal_(hexColor) {
+  if (typeof classifySheetCellColor_ === 'function') return classifySheetCellColor_(hexColor);
   const hex = String(hexColor || '').trim().toLowerCase();
   if (!hex || hex === '#ffffff' || hex === '#000000' || hex === 'white' || hex === 'none' || hex === 'transparent') {
     return 'NONE';
@@ -3771,49 +3864,6 @@ function buildGroupedClassDayRecords_(ss, classId) {
   const dayGroups = {};
   const dayOrder = [];
   const sessionToDayKey = {};
-
-  // 1. Seed any past completed sessions synced from the official Drive attendance sheet (dayKey <= todayKey)
-  try {
-    const rawPast = PropertiesService.getScriptProperties().getProperty('QR_SHEET_PAST_HISTORY_' + classId);
-    if (rawPast) {
-      const pastDays = JSON.parse(rawPast);
-      if (Array.isArray(pastDays)) {
-        pastDays.forEach(pd => {
-          const dk = String(pd && pd.dayKey || '').trim();
-          if (!dk || dk > todayKey) return;
-          const histSesId = String(pd.sessionId || ('HIST_' + classId + '_' + dk.replace(/-/g, ''))).trim();
-          const disp = String(pd.displayDate || (dk.slice(8, 10) + '/' + dk.slice(5, 7) + '/' + dk.slice(0, 4)));
-          const lbl = String(pd.label || disp.slice(0, 5));
-          const marksCopy = {};
-          if (pd.marks && typeof pd.marks === 'object') {
-            Object.keys(pd.marks).forEach(sid => {
-              marksCopy[normalizeId(sid)] = String(pd.marks[sid]);
-            });
-          }
-          dayGroups[dk] = {
-            dayKey: dk,
-            displayDate: disp,
-            label: lbl,
-            latestSessionId: histSesId,
-            sessionIds: [histSesId],
-            p1SessionIds: [histSesId],
-            p2SessionIds: [],
-            p2Opened: false,
-            hasOpenP1: false,
-            hasOpenP2: false,
-            hasOpenSession: false,
-            hasValidCheckIn: true,
-            p1Marks: Object.assign({}, marksCopy),
-            p2Marks: {},
-            marks: marksCopy,
-            manualLocked: {}
-          };
-          dayOrder.push(dk);
-          sessionToDayKey[histSesId] = dk;
-        });
-      }
-    }
-  } catch (e) {}
 
   sesData.forEach(r => {
     if (String(r[1]).trim() !== classId) return;
@@ -4923,15 +4973,63 @@ function buildFallbackAnchor_(cfg, extra, ss) {
   }, extra || {});
 }
 
-function getVerifiedPlaces_(ss, classId, bypassCache) {
-  const cache = CacheService.getScriptCache();
-  const key = 'PLACES_' + classId;
-  if (!bypassCache) {
-    try {
-      const raw = cache.get(key);
-      if (raw) { const cached = JSON.parse(raw); if (Array.isArray(cached)) return cached; }
-    } catch (e) {}
+function getScriptPropSafe_(key) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (props && typeof props.getProperty === 'function') return props.getProperty(key);
+  } catch (e) {}
+  return null;
+}
+
+function setScriptPropSafe_(key, val) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (props && typeof props.setProperty === 'function') props.setProperty(key, String(val));
+  } catch (e) {}
+}
+
+function delScriptPropSafe_(key) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    if (props && typeof props.deleteProperty === 'function') props.deleteProperty(key);
+  } catch (e) {}
+}
+
+function serializeVerifiedPlacesForProp_(places) {
+  const list = Array.isArray(places) ? places : [];
+  let json = JSON.stringify(list);
+  if (json.length <= 8000) return json;
+  const caps = [20, 10, 5, 1, 0];
+  for (let i = 0; i < caps.length; i++) {
+    const cap = caps[i];
+    const trimmed = list.map(p => Object.assign({}, p, {
+      sessionIds: cap > 0 && Array.isArray(p.sessionIds) ? p.sessionIds.slice(-cap) : []
+    }));
+    json = JSON.stringify(trimmed);
+    if (json.length <= 8000) return json;
   }
+  return json;
+}
+
+function isSessionRecordedInVerifiedPlaces_(classId, sessionId) {
+  const cid = String(classId || '').trim();
+  const sid = String(sessionId || '').trim();
+  if (!cid || !sid) return false;
+  try {
+    const raw = getScriptPropSafe_('VERIFIED_PLACES_V1_' + cid);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return false;
+    return parsed.some(p => {
+      if (!p || typeof p !== 'object') return false;
+      if (String(p.lastSessionId || '').trim() === sid) return true;
+      return Array.isArray(p.sessionIds) && p.sessionIds.indexOf(sid) !== -1;
+    });
+  } catch (e) {}
+  return false;
+}
+
+function computeVerifiedPlacesFromSheets_(ss, classId) {
   let places = [];
   try {
     const sesSheet = ss.getSheetByName(TAB_SESSIONS);
@@ -4942,7 +5040,9 @@ function getVerifiedPlaces_(ss, classId, bypassCache) {
         if (String(r[1]).trim() !== classId) return;
         const lat = Number(r[7]), lng = Number(r[8]);
         if (!isValidLatLng_(lat, lng)) return;
-        sessions[String(r[0]).trim()] = { lat: lat, lng: lng, openedMs: parseSheetTimeMs(r[3]) || 0, students: {}, count: 0 };
+        const sid = String(r[0]).trim();
+        if (!sid) return;
+        sessions[sid] = { sessionId: sid, lat: lat, lng: lng, openedMs: parseSheetTimeMs(r[3]) || 0, students: {}, count: 0 };
       });
       attSheet.getRange(2, 1, attSheet.getLastRow() - 1, 10).getValues().forEach(r => {
         const s = sessions[String(r[2]).trim()];
@@ -4959,13 +5059,126 @@ function getVerifiedPlaces_(ss, classId, bypassCache) {
         .sort((a, b) => b.openedMs - a.openedMs)
         .forEach(s => {
           const hit = merged.find(p => calculateHaversineMeters(p.lat, p.lng, s.lat, s.lng) <= 200);
-          if (hit) { hit.sessions++; } else merged.push({ lat: s.lat, lng: s.lng, sessions: 1, lastMs: s.openedMs });
+          if (hit) {
+            hit.sessions++;
+            if (s.sessionId && hit.sessionIds.indexOf(s.sessionId) === -1) hit.sessionIds.push(s.sessionId);
+          } else {
+            merged.push({
+              lat: s.lat,
+              lng: s.lng,
+              sessions: 1,
+              lastMs: s.openedMs,
+              lastSessionId: s.sessionId || '',
+              sessionIds: s.sessionId ? [s.sessionId] : []
+            });
+          }
         });
-      places = merged.slice(0, 5);
+      places = merged.slice(0, 5).map(p => ({
+        lat: p.lat,
+        lng: p.lng,
+        sessions: p.sessions,
+        lastMs: p.lastMs,
+        lastSessionId: p.lastSessionId,
+        sessionIds: p.sessionIds.slice(0, 50).reverse()
+      }));
     }
   } catch (e) { places = []; }
-  try { cache.put(key, JSON.stringify(places), 600); } catch (e) {}
   return places;
+}
+
+function getVerifiedPlaces_(ss, classId, bypassCache) {
+  const cache = CacheService.getScriptCache();
+  const key = 'PLACES_' + classId;
+  const propKey = 'VERIFIED_PLACES_V1_' + classId;
+  if (!bypassCache) {
+    try {
+      const raw = cache.get(key);
+      if (raw) { const cached = JSON.parse(raw); if (Array.isArray(cached)) return cached; }
+    } catch (e) {}
+    try {
+      const rawProp = getScriptPropSafe_(propKey);
+      if (rawProp !== null && rawProp !== undefined) {
+        const stored = JSON.parse(rawProp);
+        if (Array.isArray(stored)) {
+          try { cache.put(key, JSON.stringify(stored), 600); } catch (e) {}
+          return stored;
+        }
+      }
+    } catch (e) {}
+  }
+  const places = computeVerifiedPlacesFromSheets_(ss, classId);
+  const json = serializeVerifiedPlacesForProp_(places);
+  setScriptPropSafe_(propKey, json);
+  try { cache.put(key, json, 600); } catch (e) {}
+  return places;
+}
+
+function upsertVerifiedPlace_(ss, classId, lat, lng, openedMs, sessionId) {
+  const nLat = Number(lat), nLng = Number(lng);
+  if (!classId || !isValidLatLng_(nLat, nLng)) return;
+  const sid = String(sessionId || '').trim();
+  const propKey = 'VERIFIED_PLACES_V1_' + classId;
+  let existing = null;
+  try {
+    const raw = getScriptPropSafe_(propKey);
+    if (raw !== null && raw !== undefined) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) existing = parsed;
+    }
+  } catch (e) {}
+  if (existing === null) {
+    getVerifiedPlaces_(ss, classId, false);
+    return;
+  }
+  const nMs = Number(openedMs) || Date.now();
+  const merged = existing
+    .filter(p => p && isValidLatLng_(Number(p.lat), Number(p.lng)))
+    .map(p => {
+      const sids = Array.isArray(p.sessionIds) ? p.sessionIds.map(x => String(x || '').trim()).filter(Boolean) : [];
+      const lastSid = String(p.lastSessionId || '').trim();
+      if (lastSid && sids.indexOf(lastSid) === -1) sids.push(lastSid);
+      return {
+        lat: Number(p.lat),
+        lng: Number(p.lng),
+        sessions: Number(p.sessions) || 1,
+        lastMs: Number(p.lastMs) || 0,
+        lastSessionId: lastSid,
+        sessionIds: sids.slice(-50)
+      };
+    });
+  if (sid && merged.some(p => p.lastSessionId === sid || p.sessionIds.indexOf(sid) !== -1)) {
+    return;
+  }
+  const hit = merged.find(p => calculateHaversineMeters(p.lat, p.lng, nLat, nLng) <= 200);
+  if (hit) {
+    hit.sessions++;
+    if (sid && hit.sessionIds.indexOf(sid) === -1) {
+      hit.sessionIds.push(sid);
+      if (hit.sessionIds.length > 50) hit.sessionIds = hit.sessionIds.slice(-50);
+    }
+    if (nMs >= hit.lastMs) {
+      hit.lat = nLat;
+      hit.lng = nLng;
+      hit.lastMs = nMs;
+      if (sid) hit.lastSessionId = sid;
+    } else if (!hit.lastSessionId && sid) {
+      hit.lastSessionId = sid;
+    }
+  } else {
+    merged.push({
+      lat: nLat,
+      lng: nLng,
+      sessions: 1,
+      lastMs: nMs,
+      lastSessionId: sid,
+      sessionIds: sid ? [sid] : []
+    });
+  }
+  merged.sort((a, b) => (b.lastMs || 0) - (a.lastMs || 0));
+  const top5 = merged.slice(0, 5);
+  const json = serializeVerifiedPlacesForProp_(top5);
+  setScriptPropSafe_(propKey, json);
+  try { CacheService.getScriptCache().put('PLACES_' + classId, json, 600); } catch (e) {}
 }
 
 function getAnchorPoints_(cfg, places) {
@@ -5390,10 +5603,11 @@ function parseClassScheduleInfoBackend(text) {
   const s = String(text || '').trim();
   if (!s) return null;
 
+  const periodStr = s.replace(/\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/g, ' ');
   let startPeriod = null;
   let endPeriod = null;
 
-  const compactMatch = s.match(/(?:ti[eế]t|t|ca)?\s*\b(123|456|789|101112|131415|161718)\b/i);
+  const compactMatch = periodStr.match(/(?:ti[eế]t|t|ca)?\s*\b(123|456|789|101112|131415|161718)\b/i);
   if (compactMatch) {
     const map = {
       '123': [1, 3],
@@ -5409,7 +5623,7 @@ function parseClassScheduleInfoBackend(text) {
       endPeriod = pair[1];
     }
   } else {
-    const rangeMatch = s.match(/(?:ti[eế]t|t|periods?)?\s*\b(\d{1,2})\s*[-–→to]\s*(\d{1,2})\b/i);
+    const rangeMatch = periodStr.match(/(?:ti[eế]t|t|periods?)?\s*[:.]?\s*\b(\d{1,2})\s*[-–→to]\s*(\d{1,2})\b/i);
     if (rangeMatch) {
       const sp = parseInt(rangeMatch[1], 10);
       const ep = parseInt(rangeMatch[2], 10);

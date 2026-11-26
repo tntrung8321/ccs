@@ -2,6 +2,19 @@
 
 ## ENGLISH VERSION
 
+### Version `v3.14.3` — *Phase 3 O(1) End-of-Term Optimization, Backend Deduplication & Verified Dead-Code Cleanup*
+* **O(1) Verified Places Persistence (`code3.14.3.text`, `sync.txt`)**:
+  * Persisted per-class `VERIFIED_PLACES_V1_<classId>` in `PropertiesService.getScriptProperties()` (guarded via `getScriptPropSafe_` / `setScriptPropSafe_` / `delScriptPropSafe_`, zero `getKeys()`), serving `getVerifiedPlaces_(ss, classId)` in O(1) from `CacheService` -> `ScriptProperties` (0 Sheet reads after 10-minute cache expiry) with lazy one-time Sheet backfill, while keeping `bypassCache === true` recomputation.
+  * Added incremental `SES_VP_TRK_<sessionId>` promotion in `handleStudentCheckIn` when a `LOCKED` session reaches `>= 3` distinct `STUDENT_APP` `P`/`L` students (with `dupWith` revocation), and cleared `VERIFIED_PLACES_V1_<classId>` in `CANCEL_MISTAKEN_SESSION`, `startNewSemesterWizard`, and `sync.txt` `invalidateCachesAfterClassMutation_`.
+* **O(tail) Reverse-Scan `Sessions_Log` (`code3.14.3.text`, `sync.txt`)**:
+  * Rewrote `getTodayClassSessionsBundle_` to scan `Sessions_Log` bottom-up in `100`-row chunks (`cutoffMs = dayStartMs - 24h`), breaking immediately once `p1Session && p2Session` or `consecutiveOldLiveRows >= 25 + QR_SES_RESTORE_TAIL_PAD` (safely skipping `/_HIST$/i` & `openedAtMs <= 0` rows while preserving `C1-07`, `C2-04` overnight rollover, and `restoreDeletedClassBackup_`).
+* **5-Cluster Backend Deduplication (`code3.14.3.text`, `sync.txt`)**:
+  * Unified `isRound2SessionSync_` -> `isRound2Session_`, `pickStudentIdCellSync_` -> `pickStudentIdCell_` (plus fixed standalone `''` vs `'0000'` quirk), `normalizeStudentId_` -> `normalizeId`, `classifySheetCellColorLocal_` -> `classifySheetCellColor_`, `parseScheduleInfoSync_` -> `parseClassScheduleInfoBackend` (backporting `B19` date-stripping & `[:.]?` and eliminating 2 duplicate regex parsers in `sync.txt`), and `safeSheetCell_` -> `sanitizeSheetCell_` (aligning `'-'` & `[\r\n\t]+` collapse), preserving 100% standalone `sync.txt` test compatibility.
+* **Verified Dead-Code Cleanup (`code3.14.3.text`, `sync.txt`)**:
+  * Removed 30-key `CLASSES_MAP_V32_*` loop in `buildBaseCacheKeysToClear_`, `REOPEN_5M` dead branch (adding `SpreadsheetApp.flush()` before `invalidateClassCache(classId)` at `calibrateOnly` and `existingOpen` updates), dead `ROTATING` QR logic in `OPEN_ROUND_2` & `verifyClassroomQr`, dead `QR_SHEET_PAST_HISTORY_*` read loop in `buildGroupedClassDayRecords_`, and dead menu aliases (`dongBoTatCaLop`, `undoLanVuaDongBo`, `undoLastAttendanceSync`) in `sync.txt`.
+* **Tests & Version Bump (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.14.3.text`)**:
+  * Added `test-p3-scale-dedup.js` to `run-all-tests.js`; bumped version to `3.14.3` (`?v=3.14.3`) and renamed `code3.14.2.text` -> `code3.14.3.text`.
+
 ### Version `v3.14.2` — *Phase 2 Deep Fuzzing, Concurrency/Sync Hardening & 55 Backend/Sync Security & Correctness Fixes*
 * **Concurrency, Idempotency & Locking (`code3.14.2.text` — 31 fixes, `C1-01`..`C5-09`)**:
   * Scoped `teacherReqCacheKey_` by `(action, subAction, target)` inside `'TEA_REQ_' + rid`, added `LockService` + `requestId` deduplication across `TEACHER_MANUAL_MARK`, `TEACHER_RESET_DEVICE`, `TEACHER_TOGGLE_REG`, and `TEACHER_ROTATE_STATIC_QR`, and added internal `LockService` guards in `rebuildSingleClassGrid` without breaking deferred lock release.
@@ -614,6 +627,19 @@
 
 ## PHIÊN BẢN TIẾNG VIỆT
 
+### Version `v3.14.3` — *Tối Ưu O(1) Cuối Kỳ Pha 3, Hợp Nhất Trùng Lặp Backend & Dọn Mã Chết Đã Kiểm Chứng*
+* **Lưu bền Verified Places O(1) (`code3.14.3.text`, `sync.txt`)**:
+  * Lưu `VERIFIED_PLACES_V1_<classId>` theo từng lớp vào `PropertiesService.getScriptProperties()` (bọc an toàn `getScriptPropSafe_` / `setScriptPropSafe_` / `delScriptPropSafe_`, không dùng `getKeys()`), giúp `getVerifiedPlaces_(ss, classId)` phục vụ O(1) qua `CacheService` -> `ScriptProperties` (0 lượt đọc Sheet sau khi cache 10 phút hết hạn) kèm backfill lười 1 lần, vẫn giữ tính lại khi `bypassCache === true`.
+  * Bổ sung cập nhật tăng dần `SES_VP_TRK_<sessionId>` trong `handleStudentCheckIn` khi phiên `LOCKED` đạt `>= 3` sinh viên `STUDENT_APP` `P`/`L` khác nhau (có hoàn tác khi bị gắn cờ `dupWith`), và xóa `VERIFIED_PLACES_V1_<classId>` trong `CANCEL_MISTAKEN_SESSION`, `startNewSemesterWizard` và `invalidateCachesAfterClassMutation_` (`sync.txt`).
+* **Quét ngược `Sessions_Log` O(tail) (`code3.14.3.text`, `sync.txt`)**:
+  * Viết lại `getTodayClassSessionsBundle_` quét ngược từ cuối `Sessions_Log` theo từng khối `100` dòng (`cutoffMs = dayStartMs - 24h`), dừng ngay khi đủ `p1Session && p2Session` hoặc `consecutiveOldLiveRows >= 25 + QR_SES_RESTORE_TAIL_PAD` (bỏ qua dòng `/_HIST$/i` & `openedAtMs <= 0` để giữ nguyên `C1-07`, phiên qua đêm `C2-04` và `restoreDeletedClassBackup_`).
+* **Hợp nhất 5 cụm trùng lặp Backend (`code3.14.3.text`, `sync.txt`)**:
+  * Hợp nhất `isRound2SessionSync_` -> `isRound2Session_`, `pickStudentIdCellSync_` -> `pickStudentIdCell_` (và sửa lỗi biên `''` vs `'0000'`), `normalizeStudentId_` -> `normalizeId`, `classifySheetCellColorLocal_` -> `classifySheetCellColor_`, `parseScheduleInfoSync_` -> `parseClassScheduleInfoBackend` (đưa bản vá `B19` lọc ngày & `[:.]?` về `Code.gs` và bỏ 2 bộ phân tích trùng trong `sync.txt`), và `safeSheetCell_` -> `sanitizeSheetCell_` (đồng bộ ngoại lệ `'-'` & gộp `[\r\n\t]+`), vẫn tương thích 100% khi chạy `sync.txt` độc lập.
+* **Dọn mã chết đã kiểm chứng (`code3.14.3.text`, `sync.txt`)**:
+  * Gỡ vòng lặp 30 khóa `CLASSES_MAP_V32_*` trong `buildBaseCacheKeysToClear_`, nhánh chết `REOPEN_5M` (bổ sung `SpreadsheetApp.flush()` trước `invalidateClassCache(classId)` tại `calibrateOnly` và `existingOpen`), nhánh `ROTATING` QR cũ trong `OPEN_ROUND_2` & `verifyClassroomQr`, khối đọc `QR_SHEET_PAST_HISTORY_*` trong `buildGroupedClassDayRecords_`, và 3 bí danh menu chết (`dongBoTatCaLop`, `undoLanVuaDongBo`, `undoLastAttendanceSync`) trong `sync.txt`.
+* **Kiểm thử & Nâng phiên bản (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.14.3.text`)**:
+  * Bổ sung `test-p3-scale-dedup.js` vào `run-all-tests.js`; nâng phiên bản lên `3.14.3` (`?v=3.14.3`) và đổi tên `code3.14.2.text` -> `code3.14.3.text`.
+
 ### Version `v3.14.2` — *Fuzzing Sâu Pha 2, Gia Cố Đồng Thời/Đồng Bộ & 55 Bản Vá Lỗi & Bảo Mật Backend/Sync*
 * **Xử lý đồng thời, Idempotency & Khóa (`code3.14.2.text` — 31 bản vá, `C1-01`..`C5-09`)**:
   * Tách khóa `teacherReqCacheKey_` theo `(action, subAction, target)` bên trong `'TEA_REQ_' + rid`, bổ sung `LockService` + khử trùng `requestId` cho `TEACHER_MANUAL_MARK`, `TEACHER_RESET_DEVICE`, `TEACHER_TOGGLE_REG`, `TEACHER_ROTATE_STATIC_QR`, và thêm khóa nội bộ trong `rebuildSingleClassGrid` vẫn giữ nguyên cơ chế nhả khóa ngoài.
@@ -1207,11 +1233,11 @@
 ### Version `v2.1.0` — *Phiên Bản Nền Tảng Gốc (`ClassCheck QR`)*
 * **Nền tảng Điểm danh QR & Khóa thiết bị**: Điểm danh bằng QR tĩnh/xoay vòng 15 giây kết hợp kiểm tra bán kính GPS, khóa cứng `1 Trình duyệt = 1 MSSV` bằng mã băm SHA-256 (`Device_Registry`) và bảng điều khiển tự động `Setup_&_Dashboard`.
 
-## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.14.2`)
+## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.14.3`)
 
-| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.14.2` |
+| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.14.3` |
 | :--- | :--- | :--- |
-| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular 5-File (`index.html`, `css/styles.css`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.14.2`) on `tntrung8321.github.io/ccs/` (Zero `html5-qrcode` bloat)** |
+| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular 5-File (`index.html`, `css/styles.css`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.14.3`) on `tntrung8321.github.io/ccs/` (Zero `html5-qrcode` bloat)** |
 | **UI & Iconography / Giao diện** | Decorative emojis / Giao diện dùng emoji | **Desktop 2-Column Split-View (`>= 960px`), 100% Centered Floating Confirmation Popups (`#confirm-modal`), Clean Non-AI Utilitarian Buttons, 5-Second Undo Bar (Immediate on Manual Marks), 6-Second Auto-Dismiss Success Notices, `role="dialog"` Focus-Managed Modals, Official Attendance Score & `CẤM THI`** |
 | **Daily Check-In / Điểm danh** | Camera QR Scan / Quét QR bắt buộc | **Round 1 (`1-Tap GPS`) + Round 2 Spot-Check (`1-Tap GPS` or `10s Rotating PIN` with `+600ms` Lead, `PIN_GRACE_MS = 2500`, `reqArrivalMs` & Instant `0ms` 1-Tap Switch) + `L -> P` Upgrade** |
 | **Room Center / Tâm phòng học** | Static coordinates / Tọa độ phòng cố định | **Map / GPS / Coordinate Centre Picker (first-time setup) + Verified Places learned from history (up to 5, from real student check-ins) + DUAL anchor for unfamiliar GPS (locks on the side with 3 students, other side reverted) + Fallback Cluster Anchor (`STUDENT_AVG_3`: at least 3 students within `QR_FALLBACK_MAX_M` = 200 m)** |
@@ -1224,4 +1250,4 @@
 | **Roster & Backup / Sổ sách** | Manual copy-paste / Nhập xuất thủ công | **1-Col (`P1` only) or 3-Col (`P1 / P2 / Chốt`) Sheet Breakdown + Guaranteed `.XLSX` Past-History Sync + Two-Way Sync Within ~5 Min (`_Sync_Base`, Cell-Level Push, Sheet Wins Conflicts) + Locked `TEACHER_MANUAL` Make-Up/Late Overrides + Full-Backup Semester Reset (`Start New Semester`, nothing deleted if backup fails)** |
 | **Weekly Report / Báo cáo tuần** | None / Không có | **Optional email attendance report (`6. Weekly Report`, off by default, owner-only settings) with class-rule warnings (exam ban, near limit, attention)** |
 | **Attendance Rules / Quy chế chuyên cần** | Fixed IUH formula / Công thức IUH cố định | **Per-class rules (`CLASS_RULES_V1`) with presets, detailed editor, preview before save, JSON import/export (`presets.json`), `OFF` mode without exam ban; strict validation (`ERR_INVALID_RULES`); Sync reads marks by configured custom symbols/colors incl. Present colour (v3.9.2)** |
-| **Client Cache / Bộ nhớ đệm Web** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.14.2`) + Throttled iOS `pageshow`/`focus` Wake-Up Sync + `16px` Anti-Zoom Mobile Inputs** |
+| **Client Cache / Bộ nhớ đệm Web** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.14.3`) + Throttled iOS `pageshow`/`focus` Wake-Up Sync + `16px` Anti-Zoom Mobile Inputs** |
