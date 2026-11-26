@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * LECTURER CONTROLLER (js/teacher.js — v3.14.4)
+ * LECTURER CONTROLLER (js/teacher.js — v3.15.0)
  *  - Sheet-Based Rotating 6-Digit Session Code & Master Key Authentication
  *  - Zero-Flicker Session & Class Restoration on Browser Refresh (F5)
  *  - Real-Time Class Auto-Selection (Google Calendar + Period Slots 123/456/789/10-12/13-15)
@@ -1589,7 +1589,7 @@ async function teacherControlSession(subAction, extra = {}) {
         }
         await applyTeacherState(res, false);
         showStatus(
-          t('tea_ctrl_legacy_cancel_warn', { codeFile: 'code3.14.4.text' }),
+          t('tea_ctrl_legacy_cancel_warn', { codeFile: 'code3.15.0.text' }),
           'warn',
           'tea-session-inline-status'
         );

@@ -17,6 +17,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '../../../..');
+const CURRENT_VERSION = (fs.readFileSync(path.join(ROOT, 'js', 'schedule-config.js'), 'utf8').match(/const\s+CLIENT_APP_VERSION\s*=\s*'([\d.]+)'/) || [])[1] || '3.15.0';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -271,7 +272,7 @@ const PRE_INIT_SCRIPT = `
     if (url.includes('script.google.com')) {
       const defaultMock = {
         ok: true,
-        version: '3.14.4',
+        version: '${CURRENT_VERSION}',
         classes: [],
         classSchedules: {}
       };
@@ -398,7 +399,7 @@ async function main() {
     cdp.on('Fetch.requestPaused', async ({ requestId, request }) => {
       try {
         if (request.url.includes('script.google.com')) {
-          const body = Buffer.from(JSON.stringify({ ok: true, version: '3.14.4', classes: [], calendarEvents: [], classSchedules: {} })).toString('base64');
+          const body = Buffer.from(JSON.stringify({ ok: true, version: CURRENT_VERSION, classes: [], calendarEvents: [], classSchedules: {} })).toString('base64');
           await cdp.send('Fetch.fulfillRequest', {
             requestId,
             responseCode: 200,
@@ -544,7 +545,7 @@ async function main() {
 
           const mockTeaState = {
             ok: true,
-            version: '3.14.4',
+            version: '${CURRENT_VERSION}',
             serverNowMs: Date.now(),
             selectedClassId: 'CS101',
             classes: [
@@ -629,7 +630,7 @@ async function main() {
         (async () => {
           const mockTeaState = {
             ok: true,
-            version: '3.14.4',
+            version: '${CURRENT_VERSION}',
             serverNowMs: Date.now(),
             selectedClassId: 'CS101',
             classes: [
@@ -728,7 +729,7 @@ async function main() {
         (async () => {
           const mockTeaState = {
             ok: true,
-            version: '3.14.4',
+            version: '${CURRENT_VERSION}',
             serverNowMs: Date.now(),
             selectedClassId: 'CS101',
             classes: [
@@ -985,7 +986,7 @@ async function main() {
         (async () => {
           const mockTeaState = {
             ok: true,
-            version: '3.14.4',
+            version: '${CURRENT_VERSION}',
             serverNowMs: Date.now(),
             selectedClassId: 'CS101',
             classes: [{ classId: 'CS101', className: 'CS101', sessionOpenNow: true, activeRound: 2 }],
@@ -1127,7 +1128,7 @@ async function main() {
         (async () => {
           const mockTeaState = {
             ok: true,
-            version: '3.14.4',
+            version: '${CURRENT_VERSION}',
             serverNowMs: Date.now(),
             selectedClassId: 'CS101',
             classes: [{ classId: 'CS101', className: 'CS101', sessionOpenNow: true, activeRound: 2 }],
@@ -1182,7 +1183,7 @@ async function main() {
           safeSetLocal('cc_active_inst', instId);
           window.__mockBackendResponse = {
             ok: true,
-            version: '3.14.4',
+            version: '${CURRENT_VERSION}',
             studentAuth: true,
             enrolledClassIds: ['CS101'],
             classes: [{ classId: 'CS101', className: 'CS101', sessionOpenNow: true, activeRound: 1, activeSessionId: 'S_RACE_STU' }],

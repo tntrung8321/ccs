@@ -266,7 +266,9 @@ check('1.4: 17 dead I18N keys removed & all 14 backend-emitted keys (incl. ALREA
     'ERR_NOT_FOUND', 'ERR_PIN_ROUND1', 'ERR_AUTH_LOCKED',
     'ERR_P1_STILL_OPEN', 'ERR_ROUND2_ALREADY_USED'
   ];
-  const codePath = path.join(ROOT, 'code3.14.4.text');
+  const codeFilesNow = fs.readdirSync(ROOT).filter(f => /^code\d+\.\d+\.\d+\.text$/.test(f));
+  assert.strictEqual(codeFilesNow.length, 1, 'Expected single code*.text');
+  const codePath = path.join(ROOT, codeFilesNow[0]);
   const codeSrc = fs.readFileSync(codePath, 'utf8');
   assert.ok(codeSrc.includes("'ALREADY_RECORDED'"), 'Backend must still emit ALREADY_RECORDED');
 
@@ -556,7 +558,7 @@ check('5.1: maybeScheduleSilentVersionReload_ reloads once on mismatch and enfor
   const { ctx, ss } = buildScheduleContext({ reloadSpy: () => reloads++ });
 
   // Matching version -> no reload
-  assert.strictEqual(ctx.maybeScheduleSilentVersionReload_('3.14.4'), false);
+  assert.strictEqual(ctx.maybeScheduleSilentVersionReload_('3.15.0'), false);
   assert.strictEqual(reloads, 0);
 
   // Empty version -> no reload
@@ -688,30 +690,30 @@ check('6.1: ensureClassInStudentProfile_ preserves existing activeSessionId when
 });
 
 // ---------------------------------------------------------------------------
-// 7. Version Sync Across Backend, Frontend & Changelog (3.14.4)
+// 7. Version Sync Across Backend, Frontend & Changelog (3.15.0)
 // ---------------------------------------------------------------------------
-console.log('--- 7. Version Sync (3.14.4) ---');
+console.log('--- 7. Version Sync (3.15.0) ---');
 
-check('7.1: Exactly one code3.14.4.text and full version alignment across all artifacts', () => {
+check('7.1: Exactly one code3.15.0.text and full version alignment across all artifacts', () => {
   const codeFiles = fs.readdirSync(ROOT).filter(f => /^code\d+\.\d+\.\d+\.text$/.test(f));
-  assert.deepStrictEqual(codeFiles, ['code3.14.4.text'], 'Expected only code3.14.4.text, got ' + JSON.stringify(codeFiles));
-  const codeSrc = fs.readFileSync(path.join(ROOT, 'code3.14.4.text'), 'utf8');
-  assert.ok(/const\s+SYSTEM_VERSION\s*=\s*'3\.14\.4'/.test(codeSrc), 'SYSTEM_VERSION must be 3.14.4');
+  assert.deepStrictEqual(codeFiles, ['code3.15.0.text'], 'Expected only code3.15.0.text, got ' + JSON.stringify(codeFiles));
+  const codeSrc = fs.readFileSync(path.join(ROOT, 'code3.15.0.text'), 'utf8');
+  assert.ok(/const\s+SYSTEM_VERSION\s*=\s*'3\.15\.0'/.test(codeSrc), 'SYSTEM_VERSION must be 3.15.0');
 
-  assert.ok(syncTxt.includes('(v3.14.4)'), 'sync.txt header must specify (v3.14.4)');
-  assert.ok(syncTxt.includes('code3.14.4.text'), 'sync.txt must reference code3.14.4.text');
+  assert.ok(syncTxt.includes('(v3.15.0)'), 'sync.txt header must specify (v3.15.0)');
+  assert.ok(syncTxt.includes('code3.15.0.text'), 'sync.txt must reference code3.15.0.text');
 
-  const cssVerMatches = indexHtml.match(/\?v=3\.14\.4/g) || [];
-  assert.strictEqual(cssVerMatches.length, 5, 'index.html must have 5 ?v=3.14.4 cache-busters');
-  assert.ok(!/\?v=3\.14\.[0-3]/.test(indexHtml), 'No stale ?v=3.14.x query strings allowed in index.html');
+  const cssVerMatches = indexHtml.match(/\?v=3\.15\.0/g) || [];
+  assert.strictEqual(cssVerMatches.length, 5, 'index.html must have 5 ?v=3.15.0 cache-busters');
+  assert.ok(!/\?v=3\.14\.\d+/.test(indexHtml), 'No stale ?v=3.14.x query strings allowed in index.html');
 
-  assert.ok(/const\s+CLIENT_APP_VERSION\s*=\s*'3\.14\.4'/.test(scheduleJs), 'CLIENT_APP_VERSION must be 3.14.4');
-  assert.ok(scheduleJs.includes('(v3.14.4)'), 'js/schedule-config.js header must be v3.14.4');
-  assert.ok(studentJs.includes('v3.14.4'), 'js/student.js header must be v3.14.4');
-  assert.ok(teacherJs.includes('v3.14.4') && teacherJs.includes("codeFile: 'code3.14.4.text'"), 'js/teacher.js must reference v3.14.4 and code3.14.4.text');
+  assert.ok(/const\s+CLIENT_APP_VERSION\s*=\s*'3\.15\.0'/.test(scheduleJs), 'CLIENT_APP_VERSION must be 3.15.0');
+  assert.ok(scheduleJs.includes('(v3.15.0)'), 'js/schedule-config.js header must be v3.15.0');
+  assert.ok(studentJs.includes('v3.15.0'), 'js/student.js header must be v3.15.0');
+  assert.ok(teacherJs.includes('v3.15.0') && teacherJs.includes("codeFile: 'code3.15.0.text'"), 'js/teacher.js must reference v3.15.0 and code3.15.0.text');
 
-  assert.ok(changelogMd.includes('v3.14.4'), 'changelog.md must document v3.14.4');
-  assert.ok(changelogMd.includes('?v=3.14.4'), 'changelog.md Quick Comparison must reference ?v=3.14.4');
+  assert.ok(changelogMd.includes('v3.15.0'), 'changelog.md must document v3.15.0');
+  assert.ok(changelogMd.includes('?v=3.15.0'), 'changelog.md Quick Comparison must reference ?v=3.15.0');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);

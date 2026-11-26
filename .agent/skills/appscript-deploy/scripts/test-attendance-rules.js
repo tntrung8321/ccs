@@ -131,6 +131,24 @@ if (/function evaluateAttendanceRules_\(/.test(codeSrc)) {
   });
   ok(diff === 0, 'backend and frontend rules agree (diffs: ' + diff + ')');
 
+  // 10b. IEEE-754 threshold rounding parity (0.8 - 0.1 = 0.7000000000000001; 0.7 + 0.2 = 0.8999999999999999).
+  const ieeeAbs = { banMode: 'ABSENCES', banAbsUnit: 'COUNT', banAbsences: 0.8, warnAbsMargin: 0.1, eToAbsence: 0.7 };
+  const feAbs = fe.evaluateAttendanceRules(0, 0, 1, 0, false, ieeeAbs);
+  const beAbs = be.__api.evaluateAttendanceRules_(0, 0, 1, 0, false, ieeeAbs);
+  ok(feAbs.examStatus === 'WARN' && beAbs.examStatus === 'WARN' && JSON.stringify(feAbs) === JSON.stringify(beAbs),
+    'IEEE-754 warnAbsThreshold parity (banAbs=0.8, warnAbsMargin=0.1, equiv=0.7 => WARN)');
+
+  const ieeeScore = { banMode: 'SCORE', baseScore: 1, deductA: 0.1, banScoreBelow: 0.7, warnScoreMargin: 0.2 };
+  const feSc = fe.evaluateAttendanceRules(0, 0, 0, 1, false, ieeeScore);
+  const beSc = be.__api.evaluateAttendanceRules_(0, 0, 0, 1, false, ieeeScore);
+  ok(feSc.examStatus === 'WARN' && beSc.examStatus === 'WARN' && JSON.stringify(feSc) === JSON.stringify(beSc),
+    'IEEE-754 warnScoreThreshold parity (banScoreBelow=0.7, warnScoreMargin=0.2, score=0.9 => WARN)');
+
+  const feNeg = fe.evaluateAttendanceRules(-1, NaN, undefined, -3, false, null);
+  const beNeg = be.__api.evaluateAttendanceRules_(-1, NaN, undefined, -3, false, null);
+  ok(JSON.stringify(feNeg) === JSON.stringify(beNeg) && feNeg.total === 0,
+    'negative/non-finite counts clamped identically by frontend and backend');
+
   const rm = codeSrc.match(/const ATTENDANCE_RULE_RANGES_ = \{[\s\S]*?\};/);
   const bv = vm.createContext({ Object, String, Number, Array, isFinite });
   vm.runInContext((rm ? rm[0] : '') + '\n' + grab('validateAttendanceRules_') + ';this.v = validateAttendanceRules_;', bv);

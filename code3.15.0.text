@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.14.4)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.15.0)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.14.4';
+const SYSTEM_VERSION = '3.15.0';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -1082,7 +1082,7 @@ function handleStudentOnboard(ss, body) {
       });
     }
 
-    devSheet.appendRow([studentId, sanitizeSheetCell_(canonicalName), credHash, nowIso, 'ACTIVE', 0, '']);
+    devSheet.appendRow([sanitizeSheetCell_(studentId), sanitizeSheetCell_(canonicalName), credHash, nowIso, 'ACTIVE', 0, '']);
     cache.put('DEV_HASH_' + studentId, credHash, 21600);
 
     return jsonResponse({
@@ -3744,7 +3744,7 @@ function verifyStudentCredential(ss, studentId, clientCred, precomputedHash, can
   }
 
   // Student was not yet in Device_Registry -> auto-bind immediately on check-in
-  devSheet.appendRow([studentId, sanitizeSheetCell_(canonicalName || studentId), credHash, formatIsoNow(), 'ACTIVE', 0, '']);
+  devSheet.appendRow([sanitizeSheetCell_(studentId), sanitizeSheetCell_(canonicalName || studentId), credHash, formatIsoNow(), 'ACTIVE', 0, '']);
   cache.put('DEV_HASH_' + studentId, credHash, 21600);
   return { ok: true };
 }

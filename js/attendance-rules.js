@@ -96,21 +96,24 @@ function effectiveBanAbsences(rulesIn) {
 
 function evaluateAttendanceRules(countP, countL, countE, countA, manualExamBan, rulesIn) {
   const r = normalizeAttendanceRules(rulesIn);
-  const p = Number(countP || 0);
-  const l = Number(countL || 0);
-  const e = Number(countE || 0);
-  const a = Number(countA || 0);
+  const toFiniteNonNeg = v => { const n = Number(v); return (Number.isFinite(n) && n >= 0) ? n : 0; };
+  const p = toFiniteNonNeg(countP);
+  const l = toFiniteNonNeg(countL);
+  const e = toFiniteNonNeg(countE);
+  const a = toFiniteNonNeg(countA);
   const equivAbsences = Math.round((a + e * r.eToAbsence) * 100) / 100;
   const attendanceScore = Math.round((r.baseScore - a * r.deductA - l * r.deductL - e * r.deductE) * 100) / 100;
   const banAbs = effectiveBanAbsences(r);
+  const warnAbsThreshold = Math.round((banAbs - r.warnAbsMargin) * 100) / 100;
+  const warnScoreThreshold = Math.round((r.banScoreBelow + r.warnScoreMargin) * 100) / 100;
   const useAbs = r.banMode === 'BOTH' || r.banMode === 'ABSENCES';
   const useScore = r.banMode === 'BOTH' || r.banMode === 'SCORE';
   const isBanned = Boolean(manualExamBan) ||
     (useAbs && equivAbsences > banAbs) ||
     (useScore && attendanceScore < r.banScoreBelow);
   const isWarn = !isBanned && (
-    (useAbs && equivAbsences >= banAbs - r.warnAbsMargin && equivAbsences <= banAbs) ||
-    (useScore && attendanceScore >= r.banScoreBelow && attendanceScore <= r.banScoreBelow + r.warnScoreMargin)
+    (useAbs && equivAbsences >= warnAbsThreshold && equivAbsences <= banAbs) ||
+    (useScore && attendanceScore >= r.banScoreBelow && attendanceScore <= warnScoreThreshold)
   );
   return {
     P: p, L: l, E: e, A: a,

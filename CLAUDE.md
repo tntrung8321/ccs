@@ -48,12 +48,14 @@ Opus lập kế hoạch và duyệt kết quả. Sonnet, Haiku và Codex thực 
 - Codex báo hết hạn mức thì giao bước đó cho Sonnet hoặc Haiku, không thử lại liên tục.
 
 ## Tài liệu tham chiếu (đọc khi cần, không nạp sẵn)
-- `RULES.md`: luật nghiệp vụ (trạng thái P/L/E/-, tính điểm, GPS, chống gian lận, lịch học). Lưu ý: header ghi v3.9.2, nhưng mục 1.1, 3, 6, 7 chưa đối chiếu lại hoàn toàn với `sync.txt` / `js/schedule-config.js`.
-- `HANDOFF-CCS.md`: bàn giao từ Antigravity (bản đồ nơi lưu, việc dở). Chứa ID và email, không commit.
-- `changelog.md`: lịch sử phiên bản.
+- `RULES.md`: luật nghiệp vụ (trạng thái P/L/E/-, đồng bộ 2 chiều, tính điểm, GPS, chống gian lận, lịch học, giao diện & kiểm định), đã đối chiếu đồng bộ toàn diện với `code3.15.0.text`, `sync.txt`, `js/*.js`, `index.html`, `css/styles.css`, `presets.json` ở mốc `v3.15.0`.
+- `HANDOFF-CCS.md`: bàn giao từ Antigravity (nếu có ở workspace gốc; chứa ID và email, không commit).
+- `changelog.md`: lịch sử phiên bản song ngữ Anh–Việt.
+- `BEFORE_AFTER_REPORT.md`: báo cáo định lượng Trước (`4e1a22e`, `v3.14.0`) / Sau (`v3.15.0`) về số dòng, kích thước KB, benchmark 10.800 dòng log và danh mục toàn bộ lỗi đã vá.
+- `TEAMWORK_RUN_NOTES.md`: nhật ký vận hành, phân công agent/model và thời lượng thực hiện qua 5 pha đại tu `v3.15.0`.
 
 ## Cấu trúc
-- `index.html`, `css/styles.css`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`: frontend.
-- `code<X.Y.Z>.text` -> `.clasp/Code.gs`; `sync.txt` -> `.clasp/Sync.gs`: backend. Không chép `.html/.js/.css` vào `.clasp/`.
-- Test: `node ".agent/skills/appscript-deploy/scripts/run-all-tests.js"` (chạy 7 bộ test, gồm `test-core.js`, `test-sim-class.js` (mô phỏng lớp 10 sinh viên), `test-attendance-rules.js` và `test-sync-marks.js` chạy backend thật trong vm). Script deploy tự chạy bộ test này trước (`--skip-tests` để bỏ qua).
+- `index.html`, `css/styles.css`, `js/attendance-rules.js`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `presets.json`: frontend.
+- `code<X.Y.Z>.text` (hiện tại: `code3.15.0.text`) -> `.clasp/Code.gs`; `sync.txt` -> `.clasp/Sync.gs`: backend. Không chép `.html/.js/.css` vào `.clasp/`.
+- Test: `node ".agent/skills/appscript-deploy/scripts/run-all-tests.js"` (chạy **22 bộ test**, gồm các bộ nền tảng `test-core.js`, `test-sim-class.js`, `test-attendance-rules.js`, `test-sync-marks.js`, `test-two-way-sync.js`, `test-gps-*`, `test-new-semester.js`, `test-weekly-report.js`, `test-device-pending.js` cùng các bộ kiểm định Pha 1–5: `test-multi-class-student.js`, `test-p2-fuzz-backend.js`, `test-p2-fuzz-sync.js`, `test-p3-scale-dedup.js`, `test-p4-frontend-i18n.js`, `test-p4-chromium-audit.js` (Headless Chromium CDP 5 viewport), `test-p5-digital-twin.js` (mô phỏng 10.800 lượt), `test-p5-redteam.js`). Script deploy tự chạy bộ test này trước (`--skip-tests` để bỏ qua).
 - Xem trang: `.claude/launch.json` (git bỏ qua) khai báo server `ccs-web` cổng 8765; bật bằng Preview hoặc `preview_start`.
