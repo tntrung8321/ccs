@@ -252,6 +252,8 @@ function ensureSystemTabWithHeaders_(ss, tabName, headers, bgColor, options) {
     if (options && options.textColRange) {
       sheet.getRange(options.textColRange).setNumberFormat('@');
     }
+  } else if (options && options.textColRange) {
+    sheet.getRange(options.textColRange).setNumberFormat('@');
   }
   return sheet;
 }
@@ -287,7 +289,7 @@ function ensureAttendanceTab(ss) {
 function ensureAuditTab(ss) {
   ensureSystemTabWithHeaders_(ss, TAB_AUDIT, [
     'Timestamp', 'Actor', 'Action', 'Target', 'Details'
-  ], '#475569');
+  ], '#475569', { textColRange: 'D:D' });
 }
 
 function createFormattedRosterTab(ss, classId, addSampleStudents) {
@@ -1147,12 +1149,15 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
 
   // 1. Validate Class & Roster using row-aware micro-cache (auto-updates if Sync.gs changed rows)
   const classes = getClassesMap(ss, false);
+  const manualClassSelected = body.manualClassSelected === true;
   let classConfig = classId ? classes[classId] : null;
   let roster = classConfig ? getClassRosterMap(ss, classId, false) : null;
   let activeSession = classConfig ? getLatestOpenSession(ss, classId) : null;
+  let otherEnrolledOpenClassId = '';
 
   // Smart fallback: if the submitted classId has no open session (or wasn't selected yet),
   // check if the student is on the roster of a class that currently has an open session.
+  // Never silently redirect when the student explicitly selected a valid enrolled class in the dropdown.
   if (!classConfig || !roster || !roster[studentId] || !activeSession) {
     const enrolledOpen = [];
     const enrolledAny = [];
@@ -1166,7 +1171,12 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
         }
       }
     });
-    if (enrolledOpen.length === 1) {
+    const lockExplicitEnrolledClass = Boolean(manualClassSelected && classId && classConfig && roster && roster[studentId]);
+    if (lockExplicitEnrolledClass) {
+      if (enrolledOpen.length === 1 && enrolledOpen[0].cid !== classId) {
+        otherEnrolledOpenClassId = enrolledOpen[0].cid;
+      }
+    } else if (enrolledOpen.length === 1) {
       classId = enrolledOpen[0].cid;
       classConfig = classes[classId];
       roster = enrolledOpen[0].rMap;
@@ -1198,7 +1208,11 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
 
   if (!activeSession) {
     cache.remove(spamKey);
-    return jsonResponse({ ok: false, code: 'ERR_SESSION_CLOSED' });
+    const closedResp = { ok: false, code: 'ERR_SESSION_CLOSED' };
+    if (otherEnrolledOpenClassId && isStudentCredentialVerified_(ss, studentId, clientCred)) {
+      closedResp.openClassId = otherEnrolledOpenClassId;
+    }
+    return jsonResponse(closedResp);
   }
 
   // Fast Session + Student Idempotency Check in Cache before LockService
@@ -5492,11 +5506,15 @@ function auditOnboardReject_(ss, code, studentId, limiterKey) {
 function logAudit(ss, actor, action, target, details) {
   const sheet = ss.getSheetByName(TAB_AUDIT);
   if (sheet) {
+    const safeTarget = sanitizeSheetCell_(String(target === undefined || target === null ? '' : target));
+    if (/^0\d+$/.test(safeTarget)) {
+      try { sheet.getRange(sheet.getLastRow() + 1, 4).setNumberFormat('@'); } catch (e) {}
+    }
     sheet.appendRow([
       formatIsoNow(),
       sanitizeSheetCell_(String(actor === undefined || actor === null ? '' : actor)),
       sanitizeSheetCell_(String(action === undefined || action === null ? '' : action)),
-      sanitizeSheetCell_(String(target === undefined || target === null ? '' : target)),
+      safeTarget,
       sanitizeSheetCell_(String(details === undefined || details === null ? '' : details))
     ]);
   }

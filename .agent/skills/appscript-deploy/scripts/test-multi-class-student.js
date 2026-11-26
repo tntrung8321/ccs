@@ -56,10 +56,13 @@ function buildBackendEnv(opts = {}) {
   const attRows = (opts.attendance || []).map(r => r.slice());
 
   function makeSheet(rows, cols) {
+    const colFmts = {};
     return {
+      colFmts,
       getLastRow: () => rows.length + 1,
       getLastColumn: () => cols,
       getRange: (r, c, nr, nc) => ({
+        setNumberFormat: f => { colFmts[String(r) + ',' + String(c || '')] = f; return {}; },
         getValue: () => (rows[r - 2] && rows[r - 2][c - 1] !== undefined ? rows[r - 2][c - 1] : ''),
         setValue: v => {
           while (rows.length <= r - 2) rows.push([]);
@@ -983,7 +986,112 @@ function buildFrontendEnv(opts = {}) {
     if (ver !== '3.14.1') assert.ok(!cmpSection.includes('?v=3.14.1'), 'stale ?v=3.14.1 must be updated in Quick Comparison');
   });
 
-  console.log('\nALL MULTI-CLASS STUDENT TESTS PASSED (7 core + 6 edge cases)!');
+  console.log('--- Edge Case #7: Manual selection of closed class must NOT redirect to another open class ---');
+  await check('handleStudentCheckIn rejects manualClassSelected=true on closed class with ERR_SESSION_CLOSED while preserving auto-fallback when false', async () => {
+    const nowMs = Date.now();
+    const goodHash = sha256(GOOD_CRED);
+    const be = buildBackendEnv({
+      classesMap: {
+        C1: { classId: 'C1', className: 'Class One', rowIndex: 2, regOpen: true, roomLat: 10.8, roomLng: 106.6, radiusMeters: 100 },
+        C2: { classId: 'C2', className: 'Class Two', rowIndex: 3, regOpen: true, roomLat: 10.8, roomLng: 106.6, radiusMeters: 100 }
+      },
+      rosters: {
+        C1: { '0012345': { studentId: '0012345', fullName: 'Nguyen Van An' } },
+        C2: { '0012345': { studentId: '0012345', fullName: 'Nguyen Van An' } }
+      },
+      sessions: [
+        ['SES_C1_1', 'C1', '01Jan_0800', new Date(nowMs - 60000).toISOString(), new Date(nowMs + 600000).toISOString(), new Date(nowMs + 1800000).toISOString(), '', 10.8, 106.6, 100, 'STATIC']
+      ],
+      devices: [
+        ['0012345', 'Nguyen Van An', goodHash, new Date(nowMs - 86400000).toISOString(), 'ACTIVE', 0, '']
+      ]
+    });
+
+    // 1. Auto/stale class selection (manualClassSelected: false) still rescues into open C1
+    const autoRes = be.ctx.handleStudentCheckIn(be.ss, {
+      studentId: '0012345',
+      classId: 'C2',
+      manualClassSelected: false,
+      credential: GOOD_CRED,
+      qrPayload: 'BUTTON_GPS_CHECKIN',
+      requestId: 'REQ_AUTO_FALLBACK_1',
+      lat: 10.8,
+      lng: 106.6,
+      accuracy: 10
+    }, nowMs);
+    assert.strictEqual(autoRes.ok, true);
+    assert.strictEqual(autoRes.receipt.classId, 'C1');
+
+    // Clear RL_CHK_ 2s anti-spam key before immediate next call
+    Object.keys(be.cacheStore).forEach(k => { if (k.startsWith('RL_CHK_')) delete be.cacheStore[k]; });
+
+    // 2. Explicit manual dropdown selection of closed C2 (manualClassSelected: true) MUST fail with ERR_SESSION_CLOSED + openClassId='C1'
+    const manualRes = be.ctx.handleStudentCheckIn(be.ss, {
+      studentId: '0012345',
+      classId: 'C2',
+      manualClassSelected: true,
+      credential: GOOD_CRED,
+      qrPayload: 'BUTTON_GPS_CHECKIN',
+      requestId: 'REQ_MANUAL_CLOSED_2',
+      lat: 10.8,
+      lng: 106.6,
+      accuracy: 10
+    }, nowMs + 3000);
+    assert.strictEqual(manualRes.ok, false, 'Manual pick of closed C2 must NOT report ok:true via C1');
+    assert.strictEqual(manualRes.code, 'ERR_SESSION_CLOSED');
+    assert.strictEqual(manualRes.openClassId, 'C1');
+
+    Object.keys(be.cacheStore).forEach(k => { if (k.startsWith('RL_CHK_')) delete be.cacheStore[k]; });
+
+    // 3. Frontend sel-student-class onchange sets manualClassSelected=true and surfaces stu_wrong_class_hint
+    const fe = buildFrontendEnv({
+      localStorage: {
+        cc_student_profiles: JSON.stringify({
+          INST_1: {
+            instId: 'INST_1',
+            apiUrl: 'https://script.google.com/macros/s/AKfycbyzXVAiaDpcvV4e8upgie6-yM_p7GOgjF5RhP3wmii6-yM_p7GOgjF5RhP3wmii6Hnx4s5xQZaPweZiPtbBYpO8q/exec',
+            studentId: '0012345',
+            fullName: 'Nguyen Van An',
+            enrolledClasses: [
+              { classId: 'C1', className: 'Class One', sessionOpenNow: true, activeSessionId: 'SES_C1_1' },
+              { classId: 'C2', className: 'Class Two', sessionOpenNow: false }
+            ]
+          }
+        }),
+        cc_active_inst: 'INST_1',
+        cc_device_cred: GOOD_CRED
+      },
+      callBackend: async (_url, payload) => {
+        if (payload.action === 'STUDENT_CHECKIN') {
+          return be.ctx.handleStudentCheckIn(be.ss, payload, nowMs + 6000);
+        }
+        return { ok: true };
+      }
+    });
+    fe.ctx.renderStudentCourseSelectors();
+    const selEl = fe.elements['sel-student-class'];
+    selEl.value = 'C2';
+    selEl.onchange();
+    await fe.ctx.handleOneTapGpsCheckIn();
+    const sentEntry = fe.callBackendLog.find(x => x.payload && x.payload.action === 'STUDENT_CHECKIN');
+    assert.ok(sentEntry, 'Expected STUDENT_CHECKIN call');
+    assert.strictEqual(sentEntry.payload.classId, 'C2');
+    assert.strictEqual(sentEntry.payload.manualClassSelected, true);
+    assert.strictEqual(selEl.value, 'C2', 'Dropdown must stay on C2 instead of jumping back to C1');
+    const inlineMsg = (fe.ctx.ctx_lastStatus && fe.ctx.ctx_lastStatus.msg) || '';
+    assert.strictEqual(fe.ctx.ctx_lastStatus && fe.ctx.ctx_lastStatus.type, 'warn');
+    assert.ok(inlineMsg.includes('C2') && inlineMsg.includes('C1'), 'Expected wrong-class hint mentioning C2 and C1, got: ' + inlineMsg);
+
+    // 4. Audit_Log sets text format '@' on column D and preserves leading zero on Target
+    const auditSheet = be.ss.getSheetByName('Audit_Log');
+    be.ctx.ensureAuditTab(be.ss);
+    assert.strictEqual(auditSheet.colFmts['D:D,'], '@');
+    be.ctx.logAudit(be.ss, 'TEACHER_APP', 'MANUAL_MARK', '0012345', 'C1 -> P');
+    const lastAuditRow = auditSheet.getRange(auditSheet.getLastRow(), 1, 1, 5).getValues()[0];
+    assert.strictEqual(lastAuditRow[3], '0012345', 'Audit_Log Target must preserve leading zeros');
+  });
+
+  console.log('\nALL MULTI-CLASS STUDENT TESTS PASSED (7 core + 7 edge cases)!');
 })().catch(err => {
   console.error(err);
   process.exit(1);

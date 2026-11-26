@@ -164,6 +164,7 @@ function stopStudentLiveSessionPolling() {
 let studentAnySessionOpen = true;
 let studentLastPollMs = 0;
 let studentHasManuallySelectedClass = false;
+let studentExplicitClassId = '';
 let lastAutoFocusedOpenSessionId = '';
 
 /**
@@ -381,6 +382,7 @@ function renderStudentCourseSelectors() {
 function onStudentInstChange(preserveManualSelection = false) {
   if (!preserveManualSelection) {
     studentHasManuallySelectedClass = false;
+    studentExplicitClassId = '';
   }
   const profiles = getStudentProfiles();
   const instIds = Object.keys(profiles);
@@ -403,6 +405,7 @@ function onStudentInstChange(preserveManualSelection = false) {
     const openSesId = String(openClasses[0].activeSessionId || openClasses[0].classId || '');
     if (openSesId && openSesId !== lastAutoFocusedOpenSessionId) {
       studentHasManuallySelectedClass = false;
+      studentExplicitClassId = '';
       lastAutoFocusedOpenSessionId = openSesId;
     }
   }
@@ -432,6 +435,7 @@ function onStudentInstChange(preserveManualSelection = false) {
 
   selClass.onchange = () => {
     studentHasManuallySelectedClass = true;
+    studentExplicitClassId = selClass.value || '';
     if (selClass.value) {
       safeSetLocal('cc_last_class_' + selInst, selClass.value);
     }
@@ -1565,6 +1569,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
       action: 'STUDENT_CHECKIN',
       studentId: profile.studentId,
       classId: classId,
+      manualClassSelected: Boolean(classId && studentExplicitClassId === classId),
       credential: getOrCreateDeviceCredential(),
       deviceFp: getHardwareFingerprint(),
       ua: getClientUaShort(),
@@ -1692,10 +1697,12 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
       }
       // Smart wrong-class hint: if this class is closed, check if another enrolled class is open or scheduled
       if (errCode === 'ERR_SESSION_CLOSED' && Array.isArray(profile.enrolledClasses) && profile.enrolledClasses.length > 1) {
+        const openHintId = (res && res.openClassId) ? String(res.openClassId) : '';
         const sched = resolveActiveClassBySchedule(profile.enrolledClasses, new Date());
-        if (sched.matchedClassId && sched.matchedClassId !== classId) {
+        const targetHintId = openHintId || sched.matchedClassId || '';
+        if (targetHintId && targetHintId !== classId) {
           showStatus(
-            t('stu_wrong_class_hint', { classId, matchedId: sched.matchedClassId }),
+            t('stu_wrong_class_hint', { classId, matchedId: targetHintId }),
             'warn',
             'checkin-inline-status'
           );
