@@ -23,9 +23,9 @@ let selectedTeacherClassId = '';
 let pendingManualMarks = {}; // Optimistic UI locks keyed by studentId so rapid clicks never wait or flicker
 let manualMarkSeqByStudent = {}; // Monotonic request sequence per studentId to discard stale out-of-order responses
 let lastPulsedManualMark = null; // { studentId, status, dayKey, expiresAt } for P/L/E/- button pulse across re-renders
-let randomCallerVisitedByClass = {}; // Per-class shuffle bag Set of studentIds already called
 let currentDraftGroups = [];
 let currentDraftGroupSize = 4;
+let currentAppliedGroupSize = 4;
 let activeRosterRoundView = 'FINAL'; // 'P1' | 'P2' | 'FINAL'
 let expandedP2DetailStudentIds = {}; // studentId -> boolean
 let teacherClockOffsetMs = 0; // serverNowMs - Date.now() (RTT/2 compensated)
@@ -2060,7 +2060,92 @@ async function copyPresentStudentsList() {
   return textOut;
 }
 
-function triggerRandomSpotCheck() {
+function getTeacherClassroomToolDayKey_() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function shuffleIdsFisherYates_(ids) {
+  const arr = ids.slice();
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function loadClassSpotState_(classKey) {
+  const key = 'cc_tea_spot_' + String(classKey || 'DEFAULT');
+  const today = getTeacherClassroomToolDayKey_();
+  try {
+    const raw = safeGetLocal(key, '');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.dayKey === today) {
+        return {
+          currentId: String(parsed.currentId || ''),
+          queueIds: Array.isArray(parsed.queueIds) ? parsed.queueIds.map(String) : [],
+          cursor: typeof parsed.cursor === 'number' ? parsed.cursor : -1
+        };
+      }
+    }
+  } catch (e) {}
+  return { currentId: '', queueIds: [], cursor: -1 };
+}
+
+function saveClassSpotState_(classKey, currentId, queueIds, cursor) {
+  const key = 'cc_tea_spot_' + String(classKey || 'DEFAULT');
+  safeSetLocal(key, JSON.stringify({
+    dayKey: getTeacherClassroomToolDayKey_(),
+    currentId: String(currentId || ''),
+    queueIds: Array.isArray(queueIds) ? queueIds.map(String) : [],
+    cursor: typeof cursor === 'number' ? cursor : 0
+  }));
+}
+
+function loadClassGroupDraft_(classKey) {
+  const key = 'cc_tea_grp_' + String(classKey || 'DEFAULT');
+  const today = getTeacherClassroomToolDayKey_();
+  try {
+    const raw = safeGetLocal(key, '');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.dayKey === today && Array.isArray(parsed.groups)) {
+        return {
+          groups: parsed.groups,
+          groupSize: Math.max(2, Number(parsed.groupSize || 4)),
+          appliedGroupSize: Math.max(2, Number(parsed.appliedGroupSize || parsed.groupSize || 4))
+        };
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
+function saveClassGroupDraft_(classKey, groups, groupSize, appliedGroupSize) {
+  const key = 'cc_tea_grp_' + String(classKey || 'DEFAULT');
+  safeSetLocal(key, JSON.stringify({
+    dayKey: getTeacherClassroomToolDayKey_(),
+    groups: Array.isArray(groups) ? groups : [],
+    groupSize: Math.max(2, Number(groupSize || 4)),
+    appliedGroupSize: Math.max(2, Number(appliedGroupSize || groupSize || 4))
+  }));
+}
+
+function clearClassGroupDraft_(classKey) {
+  safeRemoveLocal('cc_tea_grp_' + String(classKey || 'DEFAULT'));
+}
+
+function resetRandomSpotCheck() {
+  triggerRandomSpotCheck('RESET');
+}
+
+function triggerRandomSpotCheck(actionMode = 'VIEW') {
   const list = (teacherState && teacherState.roster) || [];
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
   const checkedIn = typeof getFinalPresentStudentsPool === 'function'
@@ -2072,32 +2157,76 @@ function triggerRandomSpotCheck() {
   }
 
   const classKey = selectedTeacherClassId || 'DEFAULT';
-  if (!randomCallerVisitedByClass[classKey]) {
-    randomCallerVisitedByClass[classKey] = new Set();
-  }
-  const visitedSet = randomCallerVisitedByClass[classKey];
+  const presentMap = {};
+  const presentIds = [];
+  checkedIn.forEach(s => {
+    const sid = String(s.studentId);
+    presentMap[sid] = s;
+    presentIds.push(sid);
+  });
 
-  let remainingPool = checkedIn.filter(s => !visitedSet.has(s.studentId));
-  if (remainingPool.length === 0) {
-    visitedSet.clear();
-    remainingPool = checkedIn.slice();
+  const saved = loadClassSpotState_(classKey);
+  let queueIds = saved.queueIds.filter(id => Boolean(presentMap[id]));
+  let cursor = saved.cursor;
+
+  // Append any newly checked-in students in shuffled order into the remaining tail
+  const missingIds = presentIds.filter(id => queueIds.indexOf(id) === -1);
+  if (missingIds.length > 0) {
+    queueIds = queueIds.concat(shuffleIdsFisherYates_(missingIds));
   }
 
-  const pick = remainingPool[Math.floor(Math.random() * remainingPool.length)];
-  visitedSet.add(pick.studentId);
+  if (actionMode === 'RESET' || queueIds.length === 0) {
+    queueIds = shuffleIdsFisherYates_(presentIds);
+    cursor = 0;
+  } else if (actionMode === 'NEXT' || actionMode === true) {
+    const curIdx = saved.currentId ? queueIds.indexOf(saved.currentId) : cursor;
+    const nextIdx = curIdx + 1;
+    if (nextIdx >= queueIds.length) {
+      queueIds = shuffleIdsFisherYates_(presentIds);
+      cursor = 0;
+    } else {
+      cursor = nextIdx;
+    }
+  } else {
+    // VIEW mode (toolbar button click or tab reopen): stay on the exact current student
+    const existingIdx = saved.currentId ? queueIds.indexOf(saved.currentId) : -1;
+    if (existingIdx !== -1) {
+      cursor = existingIdx;
+    } else if (saved.currentId) {
+      const fallbackStu = list.find(s => String(s.studentId) === saved.currentId);
+      if (fallbackStu) {
+        presentMap[saved.currentId] = fallbackStu;
+        queueIds.unshift(saved.currentId);
+        cursor = 0;
+      } else {
+        cursor = 0;
+      }
+    } else {
+      cursor = 0;
+    }
+  }
+
+  const pickedId = queueIds[cursor] || presentIds[0];
+  const pick = presentMap[pickedId] || checkedIn[0];
+  saveClassSpotState_(classKey, String(pick.studentId), queueIds, cursor);
 
   const displayName = formatProjectorDisplayName(pick, list);
-  const calledCount = visitedSet.size;
-  const totalPresent = checkedIn.length;
+  const totalPresent = presentIds.length;
+  const calledCount = Math.min(totalPresent, Math.max(1, cursor + 1));
   const effectiveStatus = typeof getStudentEffectiveFinalStatus === 'function'
     ? getStudentEffectiveFinalStatus(pick, p2Opened)
     : pick.status;
   const displayTime = p2Opened ? (pick.p2Time || pick.p1Time || pick.time || 'N/A') : (pick.time || 'N/A');
 
   const htmlBody = `
-    <div style="text-align:center; padding:10px 4px;">
-      <div style="font-size:0.76rem; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em; margin-bottom:6px;">
-        ${escapeHtml(t('tea_spot_called_hdr', { called: calledCount, total: totalPresent }))}
+    <div style="text-align:center; padding:8px 4px;">
+      <div style="display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+        <span style="font-size:0.76rem; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em;">
+          ${escapeHtml(t('tea_spot_called_hdr', { called: calledCount, total: totalPresent }))}
+        </span>
+        <button type="button" id="btn-spot-reset" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:0.74rem;" onclick="resetRandomSpotCheck()">
+          ${escapeHtml(t('tea_spot_reset_btn'))}
+        </button>
       </div>
       <div style="font-size:1.35rem; font-weight:800; color:var(--primary); line-height:1.3; margin-bottom:6px;">
         ${escapeHtml(displayName)}
@@ -2128,7 +2257,7 @@ function triggerRandomSpotCheck() {
         if (typeof pulseButtonConfirm === 'function') {
           pulseButtonConfirm('app-modal-extra', '', 'neutral', 380);
         }
-        triggerRandomSpotCheck();
+        triggerRandomSpotCheck('NEXT');
       }
     }
   );
@@ -2828,10 +2957,13 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
     : list.filter(s => s.status === 'P' || s.status === 'L');
   const pool = presentStudents.length > 0 ? presentStudents : list;
   const usingFullRoster = presentStudents.length === 0;
+  const classKey = selectedTeacherClassId || 'DEFAULT';
 
   if (groupSize) currentDraftGroupSize = Number(groupSize);
-  if (reshuffle || currentDraftGroups.length === 0) {
+  if (reshuffle) {
     currentDraftGroups = buildShuffledGroups(pool, currentDraftGroupSize);
+    currentAppliedGroupSize = currentDraftGroupSize;
+    saveClassGroupDraft_(classKey, currentDraftGroups, currentDraftGroupSize, currentAppliedGroupSize);
   }
 
   const sizeOptionsHtml = [2, 3, 4, 5].map(sz => `
@@ -2839,22 +2971,6 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
       ${sz} ${escapeHtml(t('tea_grp_per_group'))}
     </button>
   `).join('');
-
-  const groupsGridHtml = currentDraftGroups.map(g => {
-    const membersHtml = g.members.map((m, idx) =>
-      `<div class="group-box-member">${idx + 1}. ${escapeHtml(formatProjectorDisplayName(m, list))}</div>`
-    ).join('');
-    return `
-      <div class="group-box">
-        <div class="group-box-title">${escapeHtml(t('tea_grp_box_title', { num: g.groupNumber }))} (${g.members.length})</div>
-        ${membersHtml}
-      </div>
-    `;
-  }).join('');
-
-  const poolNote = usingFullRoster
-    ? t('tea_grp_note_full', { count: pool.length })
-    : t('tea_grp_note_present', { count: pool.length, groups: currentDraftGroups.length });
 
   const hasPublishedGroups = Boolean(
     teacherState &&
@@ -2865,6 +2981,36 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
   const clearGroupsBtnHtml = hasPublishedGroups
     ? `<button type="button" class="btn btn-outline-danger btn-sm" onclick="unpublishClassroomGroupsFromModal()">${escapeHtml(t('tea_grp_clear_btn'))}</button>`
     : '';
+
+  if (currentDraftGroups.length === 0) {
+    return `
+      <div class="group-maker-toolbar">
+        <div style="font-size:0.8rem; font-weight:600; color:var(--text-secondary);">${escapeHtml(t('tea_grp_idle_hint', { count: pool.length }))}</div>
+        <div style="display:flex; gap:4px; flex-wrap:wrap;">${sizeOptionsHtml}${clearGroupsBtnHtml}</div>
+      </div>
+    `;
+  }
+
+  const groupsGridHtml = currentDraftGroups.map(g => {
+    const members = Array.isArray(g.members) ? g.members : [];
+    const membersHtml = members.map((m, idx) =>
+      `<div class="group-box-member">${idx + 1}. ${escapeHtml(formatProjectorDisplayName(m, list))}</div>`
+    ).join('');
+    return `
+      <div class="group-box">
+        <div class="group-box-title">${escapeHtml(t('tea_grp_box_title', { num: g.groupNumber }))} (${members.length})</div>
+        ${membersHtml}
+      </div>
+    `;
+  }).join('');
+
+  const baseNote = usingFullRoster
+    ? t('tea_grp_note_full', { count: pool.length })
+    : t('tea_grp_note_present', { count: pool.length, groups: currentDraftGroups.length });
+  const pendingSizeNote = currentDraftGroupSize !== currentAppliedGroupSize
+    ? ' • ' + t('tea_grp_size_pending_note', { size: currentDraftGroupSize })
+    : '';
+  const poolNote = baseNote + pendingSizeNote;
 
   return `
     <div class="group-maker-toolbar">
@@ -2881,7 +3027,9 @@ function unpublishClassroomGroupsFromModal() {
     t('tea_grp_clear_body'),
     t('tea_grp_clear_confirm'),
     async () => {
+      const classKey = selectedTeacherClassId || 'DEFAULT';
       currentDraftGroups = [];
+      clearClassGroupDraft_(classKey);
       await publishClassroomGroupsToStudents(true);
       closeAppModal(true);
     },
@@ -2893,31 +3041,46 @@ function unpublishClassroomGroupsFromModal() {
 }
 
 function changeGroupMakerSize(newSize) {
+  const classKey = selectedTeacherClassId || 'DEFAULT';
   currentDraftGroupSize = Number(newSize || 4);
+  if (currentDraftGroups.length > 0) {
+    saveClassGroupDraft_(classKey, currentDraftGroups, currentDraftGroupSize, currentAppliedGroupSize);
+  }
   const bodyEl = document.getElementById('app-modal-body');
   if (bodyEl) {
-    bodyEl.innerHTML = renderGroupMakerModalContent(currentDraftGroupSize, true);
+    bodyEl.innerHTML = renderGroupMakerModalContent(currentDraftGroupSize, false);
   }
 }
 
-function openGroupMakerModal() {
+function openGroupMakerModal(forceShuffle = false) {
   const list = (teacherState && teacherState.roster) || [];
   if (!selectedTeacherClassId || list.length === 0) {
     showStatus(t('tea_grp_need_roster'), 'warn');
     return;
   }
 
-  const existingPublished = teacherState && teacherState.activeGroupSplit && Array.isArray(teacherState.activeGroupSplit.groups)
-    ? teacherState.activeGroupSplit
-    : null;
-  if (existingPublished && existingPublished.groups.length > 0 && currentDraftGroups.length === 0) {
-    currentDraftGroups = existingPublished.groups;
-    currentDraftGroupSize = Number(existingPublished.groupSize || 4);
-  } else {
-    currentDraftGroups = [];
+  const classKey = selectedTeacherClassId || 'DEFAULT';
+  if (!forceShuffle) {
+    const savedDraft = loadClassGroupDraft_(classKey);
+    const existingPublished = teacherState && teacherState.activeGroupSplit && Array.isArray(teacherState.activeGroupSplit.groups)
+      ? teacherState.activeGroupSplit
+      : null;
+    if (savedDraft && savedDraft.groups.length > 0) {
+      currentDraftGroups = savedDraft.groups;
+      currentDraftGroupSize = savedDraft.groupSize;
+      currentAppliedGroupSize = savedDraft.appliedGroupSize;
+    } else if (existingPublished && existingPublished.groups.length > 0) {
+      currentDraftGroups = existingPublished.groups;
+      currentDraftGroupSize = Number(existingPublished.groupSize || 4);
+      currentAppliedGroupSize = currentDraftGroupSize;
+      saveClassGroupDraft_(classKey, currentDraftGroups, currentDraftGroupSize, currentAppliedGroupSize);
+    } else {
+      currentDraftGroups = [];
+    }
   }
 
-  const htmlBody = renderGroupMakerModalContent(currentDraftGroupSize, currentDraftGroups.length === 0);
+  const htmlBody = renderGroupMakerModalContent(currentDraftGroupSize, Boolean(forceShuffle));
+  const hasGroups = currentDraftGroups.length > 0;
 
   openAppModal(
     t('tea_grp_modal_title'),
@@ -2929,18 +3092,16 @@ function openGroupMakerModal() {
     {
       wide: true,
       htmlBody: htmlBody,
+      hideConfirm: !hasGroups,
       busyLabel: t('tea_grp_send_busy'),
-      extraLabel: t('tea_grp_reshuffle_btn'),
-      extraClass: 'btn btn-outline',
+      extraLabel: hasGroups ? t('tea_grp_reshuffle_btn') : t('tea_grp_start_btn'),
+      extraClass: hasGroups ? 'btn btn-outline' : 'btn btn-primary',
       keepOpenOnConfirm: false,
       keepOpenOnExtra: true,
       onExtra: () => {
+        openGroupMakerModal(true);
         if (typeof pulseButtonConfirm === 'function') {
           pulseButtonConfirm('app-modal-extra', '', 'neutral', 380);
-        }
-        const bodyEl = document.getElementById('app-modal-body');
-        if (bodyEl) {
-          bodyEl.innerHTML = renderGroupMakerModalContent(currentDraftGroupSize, true);
         }
       }
     }

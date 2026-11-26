@@ -986,6 +986,7 @@ const I18N = {
     tea_copy_done_btn: "ĐÃ CHÉP ({count})",
     tea_copy_done_msg: "Đã sao chép danh sách {count} sinh viên có mặt/đi trễ (P/L) theo Kết quả cuối.",
     tea_spot_none: "Chưa có sinh viên nào có mặt (P/L) trong buổi này.",
+    tea_spot_reset_btn: "Reset",
     tea_spot_called_hdr: "Lượt gọi {called} / {total} sinh viên có mặt",
     tea_spot_meta: "Kết quả: {status} • Điểm danh lúc: {time}",
     tea_spot_modal_title: "Gọi Sinh viên Ngẫu nhiên",
@@ -1017,6 +1018,9 @@ const I18N = {
     tea_past_updated: "Đã cập nhật buổi {dayKey} -> {status} cho MSSV {id}.",
     tea_grp_per_group: "SV/nhóm",
     tea_grp_box_title: "Nhóm {num}",
+    tea_grp_idle_hint: "Chưa chia nhóm ({count} sinh viên). Chọn số SV/nhóm rồi nhấn Chia nhóm bên dưới.",
+    tea_grp_start_btn: "Chia nhóm",
+    tea_grp_size_pending_note: "Đã chọn {size} SV/nhóm — nhấn Chia lại để áp dụng",
     tea_grp_note_full: "Chưa có SV điểm danh phiên này — Đang chia theo danh sách lớp ({count} SV)",
     tea_grp_note_present: "Đang chia {count} sinh viên có mặt thành {groups} nhóm",
     tea_grp_clear_btn: "Thu hồi nhóm",
@@ -1028,7 +1032,7 @@ const I18N = {
     tea_grp_modal_title: "Chia nhóm Thảo luận trên lớp",
     tea_grp_send_btn: "Gửi nhóm về ĐT Sinh viên",
     tea_grp_send_busy: "Đã xác nhận — Đang gửi nhóm...",
-    tea_grp_reshuffle_btn: "Trộn lại",
+    tea_grp_reshuffle_btn: "Chia lại",
     tea_grp_cleared_msg: "Đã xóa danh sách chia nhóm.",
     tea_grp_sent_msg: "Đã gửi danh sách {count} nhóm về màn hình điện thoại của sinh viên.",
     tea_grp_send_err: "Không gửi được nhóm. Kiểm tra kết nối mạng rồi thử lại.",
@@ -1421,6 +1425,7 @@ const I18N = {
     tea_copy_done_btn: "COPIED ({count})",
     tea_copy_done_msg: "Copied {count} present/late (P/L) students from Final Result.",
     tea_spot_none: "No students have checked in during this session yet.",
+    tea_spot_reset_btn: "Reset",
     tea_spot_called_hdr: "Called {called} / {total} present students",
     tea_spot_meta: "Final Status: {status} • Checked in at: {time}",
     tea_spot_modal_title: "Random Student Call",
@@ -1452,6 +1457,9 @@ const I18N = {
     tea_past_updated: "Updated session {dayKey} -> {status} for {id}.",
     tea_grp_per_group: "per group",
     tea_grp_box_title: "Group #{num}",
+    tea_grp_idle_hint: "No groups created yet ({count} students). Pick group size and press Split Groups below.",
+    tea_grp_start_btn: "Split Groups",
+    tea_grp_size_pending_note: "Selected {size} per group — press Split Again to apply",
     tea_grp_note_full: "No active check-ins yet — splitting all {count} students on roster",
     tea_grp_note_present: "Splitting {count} present students into {groups} groups",
     tea_grp_clear_btn: "Clear Sent Groups",
@@ -1463,7 +1471,7 @@ const I18N = {
     tea_grp_modal_title: "Classroom Group Maker",
     tea_grp_send_btn: "Send Groups to Student Phones",
     tea_grp_send_busy: "Confirmed — Sending Groups...",
-    tea_grp_reshuffle_btn: "Reshuffle",
+    tea_grp_reshuffle_btn: "Split Again",
     tea_grp_cleared_msg: "Cleared classroom groups.",
     tea_grp_sent_msg: "Published {count} groups to students' phones.",
     tea_grp_send_err: "Could not send groups. Check your connection and try again.",
@@ -2334,9 +2342,13 @@ function openAppModal(title, bodyText, confirmLabel, onConfirm, options = {}) {
       }
     };
   }
-  appModalReturnFocusEl = document.activeElement;
-  document.getElementById('app-modal').classList.remove('hidden');
-  if (cardEl && typeof cardEl.focus === 'function') cardEl.focus();
+  const modalEl = document.getElementById('app-modal');
+  const wasHidden = modalEl ? modalEl.classList.contains('hidden') : true;
+  if (wasHidden) {
+    appModalReturnFocusEl = document.activeElement;
+  }
+  if (modalEl) modalEl.classList.remove('hidden');
+  if (wasHidden && cardEl && typeof cardEl.focus === 'function') cardEl.focus();
 }
 
 let appModalReturnFocusEl = null;

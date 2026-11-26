@@ -716,5 +716,112 @@ check('7.1: Exactly one code3.15.0.text and full version alignment across all ar
   assert.ok(changelogMd.includes('?v=3.15.0'), 'changelog.md Quick Comparison must reference ?v=3.15.0');
 });
 
+check('7.2: Sticky Group Maker & Random Spot Check only shuffle on explicit Shuffle click and persist across modal/tab reopens', () => {
+  const sharedLocal = {};
+  function makeTeacherVm() {
+    const els = {};
+    const mkEl = id => ({
+      id,
+      innerHTML: '',
+      textContent: '',
+      disabled: false,
+      className: '',
+      classList: {
+        _s: new Set(id === 'app-modal' ? ['hidden'] : []),
+        add(...cs) { cs.forEach(c => this._s.add(c)); },
+        remove(...cs) { cs.forEach(c => this._s.delete(c)); },
+        toggle(c, f) { if (f === undefined) f = !this._s.has(c); if (f) this._s.add(c); else this._s.delete(c); },
+        contains(c) { return this._s.has(c); }
+      },
+      focus() {},
+      addEventListener() {}
+    });
+    ['app-modal', 'app-modal-card', 'app-modal-title', 'app-modal-body', 'app-modal-cancel', 'app-modal-extra', 'app-modal-confirm', 'sel-tea-class'].forEach(id => { els[id] = mkEl(id); });
+    const win = {
+      location: { search: '' },
+      navigator: { userAgent: 'Mozilla/5.0' },
+      localStorage: {
+        getItem: k => (k in sharedLocal ? sharedLocal[k] : null),
+        setItem: (k, v) => { sharedLocal[k] = String(v); },
+        removeItem: k => { delete sharedLocal[k]; }
+      },
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      document: {
+        hidden: false,
+        activeElement: null,
+        getElementById: id => els[id] || mkEl(id),
+        addEventListener: () => {}
+      },
+      addEventListener: () => {},
+      setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {},
+      Math, Number, String, Boolean, Array, Object, JSON, Date, Set, Map, RegExp, Intl
+    };
+    win.window = win;
+    const ctx = vm.createContext(win);
+    vm.runInContext(rulesJs, ctx);
+    vm.runInContext(scheduleJs, ctx);
+    vm.runInContext(teacherJs, ctx);
+    vm.runInContext(`
+      selectedTeacherClassId = 'IT101_G1';
+      teacherState = {
+        selectedClassId: 'IT101_G1',
+        round2OpenedToday: false,
+        roster: [
+          { studentId: '001', fullName: 'Nguyen Van An', status: 'P', time: '07:05:00' },
+          { studentId: '002', fullName: 'Tran Thi Binh', status: 'P', time: '07:06:00' },
+          { studentId: '003', fullName: 'Le Quoc Cuong', status: 'P', time: '07:07:00' },
+          { studentId: '004', fullName: 'Pham Minh Dung', status: 'L', time: '07:12:00' }
+        ]
+      };
+    `, ctx);
+    return { ctx, els };
+  }
+
+  // Tab 1: Open Group Maker -> must NOT split yet; uses "Chia nhóm" / "Chia lại" wording
+  const t1 = makeTeacherVm();
+  t1.ctx.openGroupMakerModal();
+  assert.strictEqual(t1.els['app-modal-confirm'].classList.contains('hidden'), true, 'Send button hidden before first split');
+  assert.strictEqual(t1.els['app-modal-extra'].textContent, 'Chia nhóm');
+  assert.ok(!t1.els['app-modal-body'].innerHTML.includes('group-box'), 'No groups generated before clicking Chia nhóm');
+
+  // Click Chia nhóm (#app-modal-extra) -> generates groups & switches button label to Chia lại
+  t1.els['app-modal-extra'].onclick();
+  assert.strictEqual(t1.els['app-modal-confirm'].classList.contains('hidden'), false, 'Send button visible after split');
+  assert.strictEqual(t1.els['app-modal-extra'].textContent, 'Chia lại');
+  const firstGroupsSnap = t1.els['app-modal-body'].innerHTML;
+  assert.ok(firstGroupsSnap.includes('group-box'), 'Groups rendered after Chia nhóm');
+
+  // Close & reopen Group Maker (and change group size button without clicking Chia lại) -> exact same group members preserved
+  t1.ctx.closeAppModal(true);
+  t1.ctx.openGroupMakerModal();
+  assert.strictEqual(t1.els['app-modal-body'].innerHTML, firstGroupsSnap, 'Reopening Group Maker must NOT resplit');
+  t1.ctx.changeGroupMakerSize(2);
+  assert.ok(t1.els['app-modal-body'].innerHTML.includes('nhấn Chia lại'), 'Pending size note uses Chia lại wording without resplitting');
+
+  // Open Random Spot Check -> immediately draws 1/4 without asking confirmation, no group badge, has Reset button
+  t1.ctx.closeAppModal(true);
+  t1.ctx.triggerRandomSpotCheck();
+  assert.strictEqual(t1.els['app-modal-confirm'].classList.contains('hidden'), false, 'Draws student immediately on 1st open');
+  const firstSpotSnap = t1.els['app-modal-body'].innerHTML;
+  assert.ok(firstSpotSnap.includes('1 / 4'), 'Starts at 1 / 4');
+  assert.ok(firstSpotSnap.includes('resetRandomSpotCheck()'), 'Includes Reset button');
+  assert.ok(!firstSpotSnap.includes('Nhóm'), 'Does not couple Spot Check to group number');
+
+  // Advance to 2 / 4 via Gọi tiếp (#app-modal-extra)
+  t1.els['app-modal-extra'].onclick();
+  const secondSpotSnap = t1.els['app-modal-body'].innerHTML;
+  assert.ok(secondSpotSnap.includes('2 / 4'), 'Advances to 2 / 4 on Gọi tiếp');
+  assert.notStrictEqual(secondSpotSnap, firstSpotSnap);
+
+  // Simulate closing modal & reopening in a brand-new tab (t2 sharing localStorage): stays on 2 / 4 without advancing!
+  const t2 = makeTeacherVm();
+  t2.ctx.triggerRandomSpotCheck();
+  assert.strictEqual(t2.els['app-modal-body'].innerHTML, secondSpotSnap, 'Reopening Spot Check in new tab stays on 2 / 4');
+
+  // Clicking Reset starts fresh from 1 / 4 with a newly shuffled queue
+  t2.ctx.resetRandomSpotCheck();
+  assert.ok(t2.els['app-modal-body'].innerHTML.includes('1 / 4'), 'resetRandomSpotCheck resets counter back to 1 / 4');
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);
 process.exit(failed > 0 ? 1 : 0);
