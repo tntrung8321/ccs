@@ -10,6 +10,7 @@ Hệ thống điểm danh sinh viên: web tĩnh (HTML/CSS/JS thuần, không bui
 @.agent/rules/ui-demo-preview.md
 @.agent/rules/changelog-and-versioning.md
 @.agent/rules/shareable-universal-design.md
+@.agent/rules/data-integrity-protection.md
 
 Chỉ sửa luật ở `.agent/rules/` để hai công cụ luôn khớp nhau. Phần dưới đây chỉ là điều chỉnh riêng cho Claude Code, nếu mâu thuẫn thì phần dưới thắng.
 
