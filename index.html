@@ -12,7 +12,7 @@
   <title data-i18n="app_title">ClassCheck — Hệ Thống Điểm Danh Định Vị</title>
 
   <!-- Modular Utilitarian Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=3.15.0" />
+  <link rel="stylesheet" href="css/styles.css?v=3.15.1" />
 </head>
 <body>
 
@@ -158,7 +158,7 @@
         </div>
 
         <!-- UTILITARIAN ACADEMIC STUDENT ATTENDANCE SUMMARY + EXPANDABLE SHEET HISTORY BOX -->
-        <div id="stu-attendance-summary" class="stu-att-summary-bar" onclick="toggleStudentAttendanceHistory()" data-i18n-title="stu_att_summary_title" title="Bấm để xem chi tiết điểm chuyên cần và lịch sử điểm danh">
+        <div id="stu-attendance-summary" class="stu-att-summary-bar" role="button" tabindex="0" aria-expanded="false" onclick="toggleStudentAttendanceHistory()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleStudentAttendanceHistory();}" data-i18n-title="stu_att_summary_title" title="Bấm để xem chi tiết điểm chuyên cần và lịch sử điểm danh">
           <div class="stu-att-header-row">
             <div class="stu-att-chips">
               <span class="att-stat-item"><span class="att-dot dot-p"></span><span data-i18n="stu_att_p">Có mặt</span>: <strong>0</strong></span>
@@ -222,7 +222,7 @@
             <div id="stu-pin-slot-2" class="stu-pin-slot"></div>
             <div id="stu-pin-slot-3" class="stu-pin-slot"></div>
           </div>
-          <input type="tel" id="inp-stu-pin10" class="stu-pin-hidden-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" onpaste="return false" ondrop="return false" oninput="onStudentPin10Input(this.value)" />
+          <input type="tel" id="inp-stu-pin10" class="stu-pin-hidden-input" aria-label="Mã PIN 4 số điểm danh Phiên 2" data-i18n-aria="aria_stu_pin10" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" onpaste="return false" ondrop="return false" oninput="onStudentPin10Input(this.value)" />
           <div class="stu-p2-pin-footer">
             <span id="stu-p2-pin-hint" data-i18n="stu_p2_pin_hint">Tự động nộp ngay khi gõ đủ 4 số</span>
             <button type="button" class="btn btn-outline btn-sm" onclick="cancelStudentPin10sModal()" data-i18n="tea_cancel_open_btn">Hủy</button>
@@ -319,7 +319,7 @@
                   <div class="p2-inline-opts">
                     <label class="p2-opt-pill" for="inp-tea-p2-mins">
                       <span data-i18n="tea_p2_duration_label">Thời lượng:</span>
-                      <input type="number" id="inp-tea-p2-mins" min="1" max="15" value="5" />
+                      <input type="number" id="inp-tea-p2-mins" min="1" max="30" value="5" />
                       <span data-i18n="tea_p2_mins_unit">phút</span>
                     </label>
                     <label class="p2-opt-pill" for="chk-tea-p2-pin10s">
@@ -477,6 +477,7 @@
     <div id="app-modal-card" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="app-modal-title" tabindex="-1">
       <h2 id="app-modal-title" class="modal-title" data-i18n="modal_confirm_title">Xác nhận</h2>
       <div id="app-modal-body" class="modal-body"></div>
+      <div id="app-modal-inline-status" class="inline-feedback hidden" role="status" aria-live="polite"></div>
       <div class="btn-row">
         <button type="button" id="app-modal-cancel" class="btn btn-outline" onclick="closeAppModal()" data-i18n="btn_cancel_scan">Đóng</button>
         <button type="button" id="app-modal-extra" class="btn btn-primary hidden"></button>
@@ -496,7 +497,7 @@
           <span id="center-modal-dist" class="hidden"></span>
           <label id="center-modal-tz" class="center-tz-label hidden"><input type="checkbox" id="chk-center-tz" /><span id="lbl-center-tz"></span></label>
         </div>
-        <input type="text" id="inp-center-coords" autocomplete="off" oninput="onCenterCoordsInput(this.value, false)" onchange="onCenterCoordsInput(this.value, true)" />
+        <input type="text" id="inp-center-coords" aria-label="Tọa độ hoặc liên kết Google Maps tâm lớp học" data-i18n-aria="aria_center_coords" autocomplete="off" oninput="onCenterCoordsInput(this.value, false)" onchange="onCenterCoordsInput(this.value, true)" />
         <div id="center-modal-msg" class="alert alert-warn hidden" role="status"></div>
       </div>
       <div class="btn-row">
@@ -520,9 +521,9 @@
   </div>
 
   <!-- MODULAR APPLICATION SCRIPTS -->
-  <script src="js/attendance-rules.js?v=3.15.0"></script>
-  <script src="js/schedule-config.js?v=3.15.0"></script>
-  <script src="js/student.js?v=3.15.0"></script>
-  <script src="js/teacher.js?v=3.15.0"></script>
+  <script src="js/attendance-rules.js?v=3.15.1"></script>
+  <script src="js/schedule-config.js?v=3.15.1"></script>
+  <script src="js/student.js?v=3.15.1"></script>
+  <script src="js/teacher.js?v=3.15.1"></script>
 </body>
 </html>

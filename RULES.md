@@ -1,8 +1,8 @@
 # QUY TẮC HỆ THỐNG CCS (CLASSCHECK SYSTEM RULES)
 
-> **Phiên bản đối chiếu hiện tại:** `v3.15.0` (Frontend UI, Backend Apps Script & Roster/Sheet Sync). Toàn bộ các mục §1.1–§8 đã được đối chiếu đầy đủ với mã nguồn thực tế (`code3.15.0.text`, `sync.txt`, `js/*.js`, `index.html`, `css/styles.css`, `presets.json`) ở mốc `v3.15.0`.  
+> **Phiên bản đối chiếu hiện tại:** `v3.15.1` (Frontend UI, Backend Apps Script & Roster/Sheet Sync). Toàn bộ các mục §1.1–§8 đã được đối chiếu đầy đủ với mã nguồn thực tế (`code3.15.1.text`, `sync.txt`, `js/*.js`, `index.html`, `css/styles.css`, `presets.json`) ở mốc `v3.15.1`.  
 > **Các tệp nguồn đối chiếu:**
-> - Backend Apps Script: [`code3.15.0.text`](code3.15.0.text) (tên file luôn khớp `SYSTEM_VERSION`; tham chiếu theo tên hàm, không theo số dòng vì số dòng đổi theo từng bản)
+> - Backend Apps Script: [`code3.15.1.text`](code3.15.1.text) (tên file luôn khớp `SYSTEM_VERSION`; tham chiếu theo tên hàm, không theo số dòng vì số dòng đổi theo từng bản)
 > - Script Đồng bộ Sổ Điểm danh & Master Sheet: [`sync.txt`](sync.txt)
 > - Frontend: [`index.html`](index.html), [`css/styles.css`](css/styles.css), [`js/attendance-rules.js`](js/attendance-rules.js), [`js/schedule-config.js`](js/schedule-config.js), [`js/student.js`](js/student.js), [`js/teacher.js`](js/teacher.js), [`presets.json`](presets.json)
 > - Quy tắc Quản lý Phiên bản & Kiểm định: [`.agent/rules/changelog-and-versioning.md`](.agent/rules/changelog-and-versioning.md), [`.agent/rules/ui-demo-preview.md`](.agent/rules/ui-demo-preview.md), [`.agent/rules/shareable-universal-design.md`](.agent/rules/shareable-universal-design.md)
@@ -12,7 +12,7 @@
 ## 1. Quy tắc Thời gian & Trạng thái Điểm danh (`P` / `L` / `E` / `-`)
 
 ### 1.1. Trạng thái gốc trên Master Sheet & Cơ chế Tùy biến Ký hiệu xuất ra File Lớp (`sync.txt`)
-Trên **Master Sheet**, hệ thống lưu trữ thống nhất bằng 4 mã trạng thái chuẩn (`P`, `L`, `E`, `-`). Khi đồng bộ sang File Điểm danh riêng của từng Giảng viên (Google Sheet hoặc `.XLSX`), hệ thống đọc cấu hình từ mục **`5. Attendance Mark Settings`** (`DEFAULT_ATTENDANCE_STYLE`, `openAttendanceStyleDialog`, `saveAttendanceStyleSettings` trong [`sync.txt`](sync.txt)) để mỗi giảng viên tùy chỉnh ký hiệu & màu nền theo quy ước riêng. `saveAttendanceStyleSettings` lọc mọi chuỗi ký hiệu bằng `safeSheetCell_` chống Formula Injection và hỗ trợ đọc ngược hai chiều cho chế độ `CUSTOM` qua `classifyMarkFromStyle_`:
+Trên **Master Sheet**, hệ thống lưu trữ thống nhất bằng 4 mã trạng thái chuẩn (`P`, `L`, `E`, `-`). Khi đồng bộ sang File Điểm danh riêng của từng Giảng viên (Google Sheet hoặc `.XLSX`), hệ thống đọc cấu hình từ mục **`5. Attendance Mark Settings`** (`DEFAULT_ATTENDANCE_STYLE`, `openAttendanceStyleDialog`, `saveAttendanceStyleSettings` trong [`sync.txt`](sync.txt)) để mỗi giảng viên tùy chỉnh ký hiệu & màu nền theo quy ước riêng. `saveAttendanceStyleSettings` lưu nguyên văn ký hiệu `CUSTOM` (bảo toàn tương thích ngược với dữ liệu cũ thông qua `normStyleMarkText_` / `classifyMarkFromStyle_`) và lọc mọi ô xuất ra Sheet bằng `safeSheetCell_` chống Formula Injection:
 
 | Mã gốc trên Master Sheet | Ý nghĩa & Quy đổi chuyên cần | Preset `CENTER` (Mặc định hệ thống) | Preset `PLA` (Chuẩn chữ) | Chế độ `CUSTOM` | Màu chấm tròn Web UI (`7px`, `.att-dot`) |
 | :---: | :--- | :--- | :--- | :--- | :---: |
@@ -33,7 +33,7 @@ Trên **Master Sheet**, hệ thống lưu trữ thống nhất bằng 4 mã tr�
 3. **Sau khi hết giờ (`nowMs > closesAtMs`)**: khóa cổng điểm danh (`ERR_SESSION_CLOSED`). Từ `v3.7.x` không còn hàm quét tự động `sweepAndCloseSession` / `AUTO_SWEEP`; sinh viên không có bản ghi hợp lệ được tính **`-`** khi dựng sổ (`mergeAttendance`, `buildGroupedClassDayRecords_`).
 
 ### 1.3. Điều khiển phiên trực tiếp của Giảng viên (`handleTeacherControlSession`)
-- **Khóa & chống trùng lặp thao tác Giảng viên (`LockService` + `TEA_REQ_`)**: toàn bộ nhóm thao tác ghi của giảng viên (`handleTeacherControlSession`, `handleTeacherManualMark`, `handleTeacherResetDevice`, `TEACHER_TOGGLE_REG`, `TEACHER_ROTATE_STATIC_QR`) chạy bên trong `LockService.getScriptLock()` và khử trùng lặp `requestId` qua `teacherReqCacheKey_` (`TEA_REQ_<rid>`) phân tầng theo `(action|subAction|target)` để gửi lặp không bị ghi đè hay cộng đôi.
+- **Khóa & chống trùng lặp thao tác Giảng viên (`LockService` + `TEA_REQ_`)**: toàn bộ nhóm thao tác ghi của giảng viên (`handleTeacherControlSession`, `handleTeacherManualMark`, `handleTeacherResetDevice`, `TEACHER_TOGGLE_REG`) chạy bên trong `LockService.getScriptLock()` và khử trùng lặp `requestId` qua `teacherReqCacheKey_` (`TEA_REQ_<rid>`) phân tầng theo `(action|subAction|target)` để gửi lặp không bị ghi đè hay cộng đôi.
 - **Gia hạn +2p (`EXTEND_2M`, 4 nhánh)**:
   - Phiên đã đóng: mở lại `2 phút`, tất cả tính **`P`**.
   - Phiên 2 đang mở: cộng `2 phút` vào `closesAtMs`.
@@ -46,14 +46,14 @@ Trên **Master Sheet**, hệ thống lưu trữ thống nhất bằng 4 mã tr�
 
 ---
 
-## 2. Quy tắc Xử lý Nhiều Phiên Trong Cùng 1 Ngày & Đồng bộ Sheet (`code3.15.0.text`, `sync.txt`)
+## 2. Quy tắc Xử lý Nhiều Phiên Trong Cùng 1 Ngày & Đồng bộ Sheet (`code3.15.1.text`, `sync.txt`)
 
 1. **Lọc phiên rỗng (Ghost/Test Sessions)**: Ngày nào mà tất cả các phiên mở ra đã đóng và có **`0` sinh viên có mặt/đi trễ/có phép/chấm tay** (`P = 0, L = 0, E = 0, TEACHER_MANUAL = 0`) thì coi là phiên mở nhầm/test $\rightarrow$ **Không tính là 1 buổi học đã diễn ra** và không tính vắng cho sinh viên.
 2. **Gộp phiên trùng ngày (`1 ngày = 1 buổi học = 1 cột trên Sheet`)**:
-   - Trên cả Sổ Điểm danh Lớp ([`sync.txt`](sync.txt)) và Tab Lớp của Master Sheet ([`code3.15.0.text` — `buildGroupedClassDayRecords_`](code3.15.0.text)), các phiên mở cùng ngày của cùng 1 lớp được gộp thành **1 buổi duy nhất trong ngày**.
+   - Trên cả Sổ Điểm danh Lớp ([`sync.txt`](sync.txt)) và Tab Lớp của Master Sheet ([`code3.15.1.text` — `buildGroupedClassDayRecords_`](code3.15.1.text)), các phiên mở cùng ngày của cùng 1 lớp được gộp thành **1 buổi duy nhất trong ngày**.
    - Giữa các phiên trong cùng ngày:
-     - Thứ tự ưu tiên chuẩn trong `getSessionAttendanceMap` và hợp nhất cùng ngày là **`TEACHER_MANUAL > P > E > L`** (bản ghi `TEACHER_MANUAL` luôn thắng theo lần chấm cuối cùng của Giảng viên, hỗ trợ cả duyệt phép `E` cho buổi cũ).
-     - Trạng thái vắng (`-`) ở phiên sau **không bao giờ đè** lên trạng thái `P / E / L` mà sinh viên đã điểm danh hợp lệ ở phiên trước trong cùng ngày (xem `mergeAttendance`).
+     - Trong cùng một vòng phiên (`getSessionAttendanceMap`), thứ tự ưu tiên chuẩn là **`TEACHER_MANUAL > P > E > L`** (bản ghi `TEACHER_MANUAL` luôn thắng theo lần chấm cuối cùng của Giảng viên, hỗ trợ cả duyệt phép `E` cho buổi cũ; trạng thái `-` không đè `P / E / L` trong cùng vòng phiên hoặc khi Phiên 2 chưa mở).
+     - Khi Phiên 2 (`P2`) **đã mở** trong ngày, kết quả chốt ngày giữa Phiên 1 và Phiên 2 tuân theo bảng sự thật **`mergeAttendance(p1, p2, p2Opened)`** tại §2.3: có `E` ở Phiên 1 hoặc Phiên 2 $\rightarrow$ `E`; vắng mặt ở Phiên 2 (không phải `P/L` và không có `E`) $\rightarrow$ **`-`** (kể cả khi Phiên 1 đã `P` hoặc `L`); có mặt ở Phiên 2 và Phiên 1 là `P` $\rightarrow$ `P`; có mặt ở Phiên 2 nhưng Phiên 1 là `L` hoặc `-` $\rightarrow$ `L`.
    - **Quét `Sessions_Log` theo đuôi O(tail) (`getTodayClassSessionsBundle_`)**: đọc ngược từ cuối `Sessions_Log` theo từng khối `100` dòng (cửa sổ `dayStartMs - 24h` hỗ trợ phiên qua đêm), dừng ngay khi tìm đủ `p1Session && p2Session` hoặc vượt ngưỡng `25 + pad` dòng live cũ (bỏ qua dòng `/_HIST$/i` và `openedAtMs <= 0`). `QR_SES_RESTORE_TAIL_PAD` lưu dạng JSON `{ pad, expiresAtMs }` với TTL 48 giờ để bảo toàn nhận diện phiên mở ngay sau khi khôi phục lớp (`restoreDeletedClassBackup_`).
    - **Lấy dữ liệu từ Sheet & Lịch sử điểm danh đã gộp theo ngày**: Thống kê hiển thị cho Sinh viên kết hợp dữ liệu từ Sheet và lịch sử thiết bị đã gộp theo `dayKey` (`yyyy-MM-dd`) để khớp 100% với số liệu Giảng viên. Server thắng theo ngày: ngày nào Sheet đã có bản ghi (trừ `OPEN`) thì dùng số server; lịch sử local chỉ bù các ngày server chưa có.
    - **Đồng bộ hai chiều Web $\rightleftarrows$ File lớp (Google Sheet / `.XLSX`, `sync.txt`)**:
@@ -132,9 +132,9 @@ $$\text{Điểm\_còn\_lại} = \text{round}_2\Big(10.0 - (\text{Số\_dấu\_x}
 
 ---
 
-## 4. Quy tắc Định vị GPS & Tâm Phòng Học (`Location_Mode`, `code3.15.0.text`)
+## 4. Quy tắc Định vị GPS & Tâm Phòng Học (`Location_Mode`, `code3.15.1.text`)
 
-Được quy định tại `handleStudentCheckIn`, `handleTeacherStartSession` và `getVerifiedPlaces_` trong [`code3.15.0.text`](code3.15.0.text) cùng `acquireLiveHighAccuracyGps` / `inspectGpsForSpoofing` trong [`js/schedule-config.js`](js/schedule-config.js):
+Được quy định tại `handleStudentCheckIn`, `handleTeacherStartSession` và `getVerifiedPlaces_` trong [`code3.15.1.text`](code3.15.1.text) cùng `acquireLiveHighAccuracyGps` / `inspectGpsForSpoofing` trong [`js/schedule-config.js`](js/schedule-config.js):
 
 1. **Bán kính phòng học chuẩn (`Radius_Meters`)**: Mặc định **`100m`** (cấu hình trong `Classes_Config`). Haversine clamp tích vô hướng về `[-1, 1]` để tránh `NaN` ở điểm đối cực (`C5-06`).
 2. **Bù trừ sai số GPS trong nhà (`accuracyAllowance`) & Chặn GPS không hợp lệ**:
@@ -156,14 +156,14 @@ $$\text{Điểm\_còn\_lại} = \text{round}_2\Big(10.0 - (\text{Số\_dấu\_x}
    - **Tâm sai/cũ tự lành**: khi GPS giảng viên tốt ở gần một địa điểm xác thực, tâm lớp tự đổi về địa điểm đó.
    - **Đặt tâm lớp bằng tay**: lớp chưa có tâm thì lưu ngay (thiết lập lần đầu); lớp đã có tâm thì chỉ áp cho phiên đang mở, lưu lâu dài khi đủ 3 sinh viên xác nhận. Ghim cách tâm cũ `> 850m` phải bấm Xác nhận hai lần.
    - **Hủy phiên mở nhầm (`CANCEL_MISTAKEN_SESSION`)**: không đổi tâm lớp và xoá `VERIFIED_PLACES_V1_<classId>` để tính lại sạch nếu phiên vừa huỷ từng góp điểm.
-   - Sinh viên bị gắn cờ chống giả GPS (`FROZEN_GPS`, `ROUND_ACCURACY`, `DUPLICATE_COORDS`, `mockGpsSuspect`) không được dùng làm mẫu tâm (`FROZEN_GPS` và `ROUND_ACCURACY` kiểm tra tại `inspectGpsForSpoofing` phía client).
+   - Sinh viên bị gắn cờ chống giả GPS (`FROZEN_GPS`, `DUPLICATE_COORDS`, `mockGpsSuspect`) không được dùng làm mẫu tâm (`FROZEN_GPS` kiểm tra tại `analyzeGpsReadingTrail` / `inspectGpsForSpoofing` phía client; `STALE_GPS_TIMESTAMP` đối chiếu theo đồng hồ bù độ lệch giờ máy chủ `ccsServerClockOffsetMs`).
    - **Múi giờ** đọc từ Script Property `QR_TIMEZONE` (mặc định múi giờ script, rồi `Asia/Ho_Chi_Minh`); chỉ tự lưu múi giờ giảng viên khi hệ thống chưa có phiên nào.
 
 ---
 
-## 5. Quy tắc Khóa Thiết Bị 1-1 & Chống Gian Lận (`Anti-Cheat`, `code3.15.0.text`)
+## 5. Quy tắc Khóa Thiết Bị 1-1 & Chống Gian Lận (`Anti-Cheat`, `code3.15.1.text`)
 
-Được quy định tại `handlePing`, `handleStudentCheckIn`, `handleTeacherResetDevice`, `planDevicePending_`, `evaluateRound2Pin10s_` và `sanitizeSheetCell_` trong [`code3.15.0.text`](code3.15.0.text). Phía thiết bị lưu thêm Device Vault 3 lớp (`localStorage` + Cookie 365 ngày + `IndexedDB` `CCS_Security_Vault_v1`) và chặn tab ẩn danh/Private:
+Được quy định tại `handlePing`, `handleStudentCheckIn`, `handleTeacherResetDevice`, `planDevicePending_`, `evaluateRound2Pin10s_` và `sanitizeSheetCell_` trong [`code3.15.1.text`](code3.15.1.text). Phía thiết bị lưu thêm Device Vault 3 lớp (`localStorage` + Cookie 365 ngày + `IndexedDB` `CCS_Security_Vault_v1`) và chặn tab ẩn danh/Private:
 
 1. **Khóa Thiết bị 1-1 (`Device_Registry` sheet) & Chờ mở khóa đúng máy (`DEV_PEND_` / `DEVICE_REBOUND`)**:
    - Mỗi `Student_ID` chỉ được gắn với **1 `Device_ID` (`ACTIVE`)** và mỗi `Device_ID` chỉ được gắn với **1 `Student_ID`**.
@@ -178,16 +178,19 @@ $$\text{Điểm\_còn\_lại} = \text{round}_2\Big(10.0 - (\text{Số\_dấu\_x}
    - Từ chối ngay nếu `checkMs <= 0` (`PIN_WRONG`), khóa 25 giây sau 4 lần nhập sai (`PIN_LOCKED`).
    - Ở giữa khung 10s (`10000 - offsetIntoBucketMs > futureGraceMs`), dò các bucket quá khứ **`-2..-6` trước bucket tương lai `+1`** (`[0, -1, -2, -3, -4, -5, -6, 1, 2]`) để phân biệt chính xác `PIN_EXPIRED` với `PIN_WRONG`.
 4. **Gắn cờ nghi vấn mềm (`Soft-Flag` — Vẫn cho điểm danh nhưng báo cảnh báo cho Giảng viên)**:
-   - `SUSPECT_WITH_DEVTOOLS`: Phát hiện can thiệp định vị (giả lập GPS, DevTools) từ phía trình duyệt (`FROZEN_GPS`, `ROUND_ACCURACY`, `MOCK_ACCURACY_PATTERN`, `STALE_GPS_TIMESTAMP`, `F12_GEO_OVERRIDE`).
+   - `SUSPECT_WITH_DEVTOOLS`: Phát hiện can thiệp định vị (giả lập GPS, DevTools) từ phía trình duyệt (`FROZEN_GPS`, `MOCK_ACCURACY_PATTERN`, `STALE_GPS_TIMESTAMP`, `F12_GEO_OVERRIDE`).
    - `SUSPECT_PIN_RELAY`: Phiên `PIN_10S`, nghi vấn nhận mã PIN qua tin nhắn (nhập quá sát thời điểm xoay mã so với thời gian chờ hợp lý).
    - `SUSPECT_WITH_<MSSV>` (Trùng tọa độ tuyệt đối): 2 thiết bị có `Lat` và `Lng` trùng khớp tuyệt đối tới **6 chữ số thập phân** (`0.000000`) trong vòng **`45 giây`** (đồng thời thu hồi đóng góp của phiên khỏi `VERIFIED_PLACES_V1_`).
    - `SUSPECT_WITH_<MSSV>` (Trùng vân tay phần cứng `deviceFp`): 2 trình duyệt trên cùng 1 điện thoại (ví dụ Safari + Chrome hoặc Ẩn danh) có cùng `Canvas + WebGL + Screen + Cores + Memory hash` điểm danh cách nhau **`<= 20 giây`** và khoảng cách **`<= 5m`**.
+5. **Giới hạn Thiết kế & Khuyến nghị Vận hành Bảo mật (`H10`, `H11`)**:
+   - **Định danh dựa trên MSSV & gắn thiết bị lần đầu (`H10` — Trust-on-First-Use)**: Hệ thống không yêu cầu tài khoản SSO trường mà định danh bằng `MSSV` kết hợp khóa thiết bị đầu tiên (`Trust-on-First-Use` trong `Device_Registry`). Khi cổng `Registration_Open` đang mở (`MỞ`), người biết một `MSSV` chưa đăng ký có thể gắn thiết bị trước cho mã đó. **Khuyến nghị vận hành**: Giảng viên nên khóa cổng đăng ký thiết bị mới (`ĐK thiết bị: KHÓA` / `Registration_Open = NO`) ngay sau tuần học đầu tiên, và chỉ mở khóa từng sinh viên tại lớp qua nút `Mở khóa`.
+   - **Tọa độ GPS phía trình duyệt ở chế độ 1-Chạm so với `PIN_10S` (`H11` — `STATIC` vs `PIN_10S`)**: Ở chế độ `STATIC` (1-Chạm, `BUTTON_GPS_CHECKIN`), tọa độ GPS do trình duyệt phía client gửi lên nên chỉ kiểm chứng được ở mức trình duyệt kèm các cờ nghi vấn mềm (`Soft-Flag`). Khi cần bằng chứng hiện diện vật lý mạnh tại phòng học, Giảng viên bật Phiên 2 ở chế độ **`PIN_10S`** (mã PIN 4 số đổi mỗi 10 giây chiếu trực tiếp tại lớp).
 
 ---
 
 ## 6. Quy tắc Nhận Diện Lịch Học Tự Động (`js/schedule-config.js`, `js/student.js`)
 
-Được quy định tại [`js/schedule-config.js`](js/schedule-config.js), [`js/student.js`](js/student.js) và `parseClassScheduleInfoBackend` trong [`code3.15.0.text`](code3.15.0.text):
+Được quy định tại [`js/schedule-config.js`](js/schedule-config.js), [`js/student.js`](js/student.js) và `parseClassScheduleInfoBackend` trong [`code3.15.1.text`](code3.15.1.text):
 
 1. **Khung giờ tiết học chuẩn IUH (`PERIOD_SLOTS`)**:
    - **Tiết 1–3**: `06:30 – 09:00`
@@ -209,9 +212,9 @@ $$\text{Điểm\_còn\_lại} = \text{round}_2\Big(10.0 - (\text{Số\_dấu\_x}
 
 ---
 
-## 7. Quy tắc Đồng Bộ File Điểm Danh, Định Dạng MSSV & Hợp Nhất Backend (`sync.txt`, `code3.15.0.text`)
+## 7. Quy tắc Đồng Bộ File Điểm Danh, Định Dạng MSSV & Hợp Nhất Backend (`sync.txt`, `code3.15.1.text`)
 
-Được quy định tại `openAttendanceStyleDialog`, `updateTargetAttendanceFile_`, `normalizeStudentId_`, `pickStudentIdCellSync_`, `parseDateCell_`, `parseDateString_`, `scanSheetDateColumns_`, `detectSheetLayout_`, `safeSheetCell_` trong [`sync.txt`](sync.txt) và các hàm tương ứng trong [`code3.15.0.text`](code3.15.0.text):
+Được quy định tại `openAttendanceStyleDialog`, `updateTargetAttendanceFile_`, `normalizeStudentId_`, `pickStudentIdCellSync_`, `parseDateCell_`, `parseDateString_`, `scanSheetDateColumns_`, `detectSheetLayout_`, `safeSheetCell_` trong [`sync.txt`](sync.txt) và các hàm tương ứng trong [`code3.15.1.text`](code3.15.1.text):
 
 1. **Tùy biến Ký hiệu & Màu nền Điểm danh (`5. Attendance Mark Settings`)**:
    - `openAttendanceStyleDialog` hỗ trợ 3 chế độ: **`CENTER`** (`P` trống, `L` vàng `#ffff00`, `E` cam `#ff9900`, `-` chữ `'x'`), **`PLA`** (`P`, `L`, `E`, `A`), và **`CUSTOM`** (nhập chữ & màu Hex riêng cho `P`, `L`, `E`, `-`).
@@ -238,13 +241,13 @@ $$\text{Điểm\_còn\_lại} = \text{round}_2\Big(10.0 - (\text{Số\_dấu\_x}
 1. **Giao diện Học thuật Tinh gọn (`No AI Icons`) & Chuẩn Hóa I18N (`t(key, params)`)**:
    - **Tuyệt đối không sử dụng Emoji / AI Icons** trên toàn bộ giao diện Web (`index.html`, `css/styles.css`, `js/*.js`).
    - Dùng Typography rõ ràng (`Be Vietnam Pro` + `JetBrains Mono`) và chấm tròn `7px` (`.att-dot`) cho `P / L / E / A`.
-   - Toàn bộ chuỗi giao diện dùng chung từ điển song ngữ `I18N` (**433 key đối xứng 100% VI/EN**) qua `t(key, params)` (`applyLanguage()` dịch cả `[data-i18n-aria]` và `document.title`), không để logic `currentLang === 'en'` rải rác trong `student.js` hay `teacher.js`.
-   - **Modal Focus Trap & Ngăn xếp `Esc`**: toàn bộ 3 modal (`#app-modal`, `#center-modal`, `#confirm-modal`) có `role="dialog"`, vòng lặp focus `Tab`/`Shift+Tab`, khôi phục focus về phần tử mở khi đóng, và thứ tự `Esc` theo tầng (`#confirm-modal` > `#center-modal` > `#app-modal` > PIN spotlight) nhờ `e.stopImmediatePropagation()`.
-   - **Quản lý Timer & Phiên bản Web (`CLIENT_APP_VERSION`)**: chuyển chế độ `TEACHER <-> STUDENT` dọn sạch toàn bộ interval/timeout (`stopAllTeacherTimers()`, `stopStudentLiveSessionPolling()`, `hideUndoToast()`) kèm biến epoch chống race `await`; `maybeScheduleSilentVersionReload_` tự reload êm tối đa 1 lần khi lệch `SYSTEM_VERSION` (dùng khóa `sessionStorage` `cc_ver_reloaded_<ver>` và hoãn sang `_pendingReloadVersion` nếu đang nộp bài, đo GPS, thao tác giảng viên, nhập `#stu-p2-pin-box`, hoặc đang mở modal).
+   - Toàn bộ chuỗi giao diện dùng chung từ điển song ngữ `I18N` (**456 key đối xứng 100% VI/EN**) qua `t(key, params)` (`applyLanguage()` dịch cả `[data-i18n-aria]` và `document.title`), không để logic `currentLang === 'en'` hay `getUiLang_() === 'en'` rải rác trong `student.js` hay `teacher.js`.
+   - **Modal Focus Trap & Ngăn xếp `Esc`**: toàn bộ 3 modal (`#app-modal`, `#center-modal`, `#confirm-modal`) có `role="dialog"` / `role="alertdialog"`, vòng lặp focus `Tab`/`Shift+Tab`, khôi phục focus về phần tử mở khi đóng, và thứ tự `Esc` theo tầng (`#confirm-modal` > `#center-modal` > `#app-modal` > PIN spotlight) nhờ `e.stopImmediatePropagation()`.
+   - **Quản lý Timer & Phiên bản Web (`CLIENT_APP_VERSION`)**: chuyển chế độ `TEACHER <-> STUDENT` dọn sạch toàn bộ interval/timeout (`stopAllTeacherTimers()`, `stopStudentLiveSessionPolling()`, `hideUndoToast()`) kèm biến epoch chống race `await`; `maybeScheduleSilentVersionReload_` tự reload êm tối đa 1 lần khi `compareSemver_(serverVersion, CLIENT_APP_VERSION) > 0` (dùng khóa `sessionStorage` `cc_ver_reloaded_<ver>` kèm dự phòng `window.name` khi `sessionStorage` bị chặn, và hoãn sang `_pendingReloadVersion` nếu đang nộp bài, đo GPS, thao tác giảng viên, nhập `#stu-p2-pin-box`, hoặc đang mở modal).
 2. **Quy tắc Đánh số Phiên bản & Đồng bộ (`changelog-and-versioning.md`)**:
-   - Mỗi lần cập nhật tính năng hoặc sửa lỗi: tăng `SYSTEM_VERSION` (`X.Y.Z`), đổi tên file [`code<X.Y.Z>.text`](code3.15.0.text) ở cả thư mục máy và trên Google Drive (`14mEoxJJ1_USzlYorIvnZBHJwzzK1KDOj`) khi có thay đổi backend, cập nhật [`sync.txt`](sync.txt) (`1TA3scTqHwz8btQYJbzDSPiP6K3QCsxyA`), [`changelog.md`](changelog.md) (`18y2_402KSn4KfRZ0LExDlnCmB6UsqGPz`) song ngữ Anh–Việt, `CLIENT_APP_VERSION` (`js/schedule-config.js`), tiêu đề các file JS và query string `?v=<X.Y.Z>` ở `index.html`.
+   - Mỗi lần cập nhật tính năng hoặc sửa lỗi: tăng `SYSTEM_VERSION` (`X.Y.Z`), đổi tên file [`code<X.Y.Z>.text`](code3.15.1.text) ở cả thư mục máy và trên Google Drive (`14mEoxJJ1_USzlYorIvnZBHJwzzK1KDOj`) khi có thay đổi backend, cập nhật [`sync.txt`](sync.txt) (`1TA3scTqHwz8btQYJbzDSPiP6K3QCsxyA`), [`changelog.md`](changelog.md) (`18y2_402KSn4KfRZ0LExDlnCmB6UsqGPz`) song ngữ Anh–Việt, `CLIENT_APP_VERSION` (`js/schedule-config.js`), tiêu đề các file JS và query string `?v=<X.Y.Z>` ở `index.html`.
 3. **Quy tắc Sửa Code Tối Thiểu & Kiểm Thử Thực Tế (`ui-demo-preview.md`)**:
    - **Chỉ sửa đúng chỗ cần sửa**: can thiệp đúng dòng/hàm cần thay đổi, không tự ý thêm comment giới thiệu hay văn bản UI ngoài yêu cầu.
    - **Kiểm thử trên Windows & Linux**:
      - Thay đổi **Giao diện / Layout**: trên Linux dựng bản nháp `/tmp/ccs-demo`; trên Windows kiểm định qua Headless Chromium CDP (`test-p4-chromium-audit.js` ở 5 kích thước `320px`, `390px`, `412px`, `768px`, `1920px`) hoặc preview tĩnh.
-     - Thay đổi **Code / Logic / Backend**: chạy bộ test thực tế `node ".agent/skills/appscript-deploy/scripts/run-all-tests.js"` (**22 bộ test**) và `node ".agent/skills/appscript-deploy/scripts/deploy-appscript.js" --stage-only` để đóng gói `.clasp/` kiểm chứng trước khi deploy.
+     - Thay đổi **Code / Logic / Backend**: chạy bộ test thực tế `node ".agent/skills/appscript-deploy/scripts/run-all-tests.js"` (**23 bộ test**) và `node ".agent/skills/appscript-deploy/scripts/deploy-appscript.js" --stage-only` để đóng gói `.clasp/` kiểm chứng trước khi deploy.

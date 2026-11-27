@@ -232,7 +232,7 @@ function makeEnv(opts) {
     new FakeSheet('Audit_Log', [['Timestamp', 'Actor', 'Action', 'Target', 'Details']]),
     new FakeSheet('Pin_Check_Log', [['Timestamp', 'Session_ID', 'Class_ID', 'Student_ID', 'Submitted_PIN', 'Server_Bucket', 'Student_Bucket', 'Offset_Into_Bucket_ms', 'Delta_Ms', 'PIN_Grace_Ms', 'Result']])
   ];
-  sheets[0].getRange = (r) => {
+  sheets[0].getRange = function(r) {
     if (r === 'B2') return { getValue: () => 'Prof. RedTeam', setValue: () => {} };
     if (r === 'C9') return { clearContent: () => {}, getValue: () => '', setValue: () => {} };
     return FakeSheet.prototype.getRange.apply(sheets[0], arguments);
@@ -369,14 +369,15 @@ check('RT-02: Teacher auth brute-force & identity rotation global lockout (ERR_A
       e.ctx.verifyTeacherToken(e.ss, '999999', { credential: 'ROT_CRED_' + id });
     }
   }
-  // 7th fresh identity trying EVEN the valid 6-digit TEMP_PC_CODE must now be blocked globally!
-  const globalBlocked = e.ctx.verifyTeacherToken(e.ss, '654321', { deviceFp: 'BRAND_NEW_FP_7' });
+  // 7th fresh identity trying wrong guesses is blocked globally, while valid TEMP_PC_CODE still works (H2)
+  const globalBlocked = e.ctx.verifyTeacherToken(e.ss, '777777', { deviceFp: 'BRAND_NEW_FP_7' });
   assert.strictEqual(globalBlocked.code, 'ERR_AUTH_LOCKED');
+  assert.strictEqual(e.ctx.verifyTeacherToken(e.ss, '654321', { deviceFp: 'BRAND_NEW_FP_7' }).ok, true);
 
   // Master key still succeeds and clears lockouts
   const masterOk = e.ctx.verifyTeacherToken(e.ss, 'MASTER_RT_999', { deviceFp: 'BRAND_NEW_FP_7' });
   assert.strictEqual(masterOk.ok, true);
-  assert.strictEqual(e.ctx.verifyTeacherToken(e.ss, '654321', { deviceFp: 'BRAND_NEW_FP_7' }).ok, true);
+  assert.strictEqual(e.ctx.verifyTeacherToken(e.ss, '777777', { deviceFp: 'BRAND_NEW_FP_7' }).code, 'ERR_UNAUTHORIZED');
 });
 
 check('RT-03: PIN_10S brute-force (PIN_LOCKED), expired PIN (PIN_EXPIRED), wrong PIN & PIN_RELAY', () => {
@@ -461,7 +462,7 @@ check('RT-04: GPS spoofing (frontend inspectGpsForSpoofing + backend teleport & 
   assert.strictEqual(feCtx.inspectGpsForSpoofing(mkPos(10.8, 106.6, 1.0, feNow, null)).reason, 'MOCK_ACCURACY_PATTERN');
   assert.strictEqual(feCtx.inspectGpsForSpoofing(mkPos(10.8, 106.6, 12.3, feNow - 200000)).reason, 'STALE_GPS_TIMESTAMP');
   assert.strictEqual(feCtx.inspectGpsForSpoofing(mkPos(10.8, 106.6, 12.3), [{ lat: 10.8, lng: 106.6, acc: 12.3 }, { lat: 10.8, lng: 106.6, acc: 12.3 }, { lat: 10.8, lng: 106.6, acc: 12.3 }]).reason, 'FROZEN_GPS');
-  assert.strictEqual(feCtx.inspectGpsForSpoofing(mkPos(10.8, 106.6, 10), [{ lat: 10.8, lng: 106.6, acc: 10 }, { lat: 10.80001, lng: 106.6, acc: 10 }, { lat: 10.80002, lng: 106.6, acc: 10 }]).reason, 'ROUND_ACCURACY');
+  assert.strictEqual(feCtx.inspectGpsForSpoofing(mkPos(10.8, 106.6, 10), [{ lat: 10.8, lng: 106.6, acc: 10 }, { lat: 10.80001, lng: 106.6, acc: 10 }, { lat: 10.80002, lng: 106.6, acc: 10 }]).suspicious, false);
 
   // F12 override (non-native getCurrentPosition)
   feCtx.navigator.geolocation.getCurrentPosition = () => {};

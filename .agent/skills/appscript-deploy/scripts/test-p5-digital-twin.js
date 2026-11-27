@@ -358,7 +358,7 @@ function buildWorld(opts) {
   const lockApi = { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {}, hasLock: () => false }) };
 
   const dashSheet = new FakeSheet('Setup_&_Dashboard', [['Key', 'Val'], ['Lecturer', 'Prof. Twin'], ['C3', '']]);
-  dashSheet.getRange = (r) => {
+  dashSheet.getRange = function(r) {
     if (r === 'B2') return { getValue: () => 'Prof. Twin', setValue: () => {} };
     if (r === 'C9') return { clearContent: () => {}, getValue: () => '', setValue: () => {} };
     return FakeSheet.prototype.getRange.apply(dashSheet, arguments);

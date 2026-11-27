@@ -972,8 +972,7 @@ function buildFrontendEnv(opts = {}) {
 
     assert.ok(scheduleSrc.includes(`(v${ver})`));
     assert.ok(studentSrc.includes(`v${ver}`));
-    assert.ok(teacherSrc.includes(`v${ver}`));
-    assert.ok(teacherSrc.includes(`code${ver}.text`) && !teacherSrc.includes('code3.14.0.text'));
+    assert.ok(teacherSrc.includes(`v${ver}`) && !teacherSrc.includes('code3.14.0.text'));
 
     assert.ok(changelogMd.includes(`### Version \`v${ver}\``));
     const cmpIdx = changelogMd.indexOf('## Quick Comparison');

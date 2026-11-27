@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * STUDENT CONTROLLER (js/student.js — v3.15.0)
+ * STUDENT CONTROLLER (js/student.js — v3.15.1)
  *  - Course & Lecturer Selector with Real-Time Period / Calendar Auto-Select
  *  - Official Attendance Score (Base 10.0), Same-Day Session Merging, Near-Limit Warning & Exam Ban (CẤM THI)
  *  - Live Classroom Group Assignment Card (#stu-group-card)
@@ -136,10 +136,12 @@ function startStudentLiveSessionPolling() {
   }
   if (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT') return;
   studentLivePollTimer = setInterval(() => {
-    if (!document.hidden && currentMode === 'STUDENT' && !isSubmitting) {
+    if (!document.hidden && currentMode === 'STUDENT' && !isSubmitting && !pingInFlight) {
+      const now = Date.now();
+      if (pingNextAllowedAtMs > 0 && now < pingNextAllowedAtMs) return;
       // Idle (no open session on the last PING): poll every 10s instead of 5s to spare the server quota.
-      if (!studentAnySessionOpen && Date.now() - studentLastPollMs < 9000) return;
-      studentLastPollMs = Date.now();
+      if (pingBackoffMs === 0 && !studentAnySessionOpen && now - studentLastPollMs < 9000) return;
+      studentLastPollMs = now;
       syncStudentLiveScheduleFromServer();
     }
   }, 5000);
@@ -147,6 +149,10 @@ function startStudentLiveSessionPolling() {
 
 function stopStudentLiveSessionPolling() {
   studentModeEpoch++;
+  pingSeq++;
+  pingInFlight = false;
+  pingBackoffMs = 0;
+  pingNextAllowedAtMs = 0;
   if (studentLivePollTimer) {
     clearInterval(studentLivePollTimer);
     studentLivePollTimer = null;
@@ -161,6 +167,10 @@ function stopStudentLiveSessionPolling() {
   }
 }
 
+let pingInFlight = false;
+let pingSeq = 0;
+let pingBackoffMs = 0;
+let pingNextAllowedAtMs = 0;
 let studentAnySessionOpen = true;
 let studentLastPollMs = 0;
 let studentHasManuallySelectedClass = false;
@@ -173,18 +183,22 @@ let lastAutoFocusedOpenSessionId = '';
  */
 async function syncStudentLiveScheduleFromServer() {
   if (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT') return;
+  if (pingInFlight) return;
   const epoch = studentModeEpoch;
-  if (typeof ensureDeviceVaultReady === 'function') {
-    try { await ensureDeviceVaultReady(); } catch (e) {}
-  }
-  if (epoch !== studentModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT')) return;
-  const profiles = getStudentProfiles();
-  const instIds = Object.keys(profiles);
-  const activeInst = safeGetLocal('cc_active_inst', instIds[0] || '');
-  const activeProfile = profiles[activeInst];
-  const apiUrl = activeProfile ? activeProfile.apiUrl : (stuPendingUnlock && stuPendingUnlock.apiUrl) || DEFAULT_LECTURER_API;
+  const seq = ++pingSeq;
+  pingInFlight = true;
 
   try {
+    if (typeof ensureDeviceVaultReady === 'function') {
+      try { await ensureDeviceVaultReady(); } catch (e) {}
+    }
+    if (seq !== pingSeq || epoch !== studentModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT')) return;
+    const profiles = getStudentProfiles();
+    const instIds = Object.keys(profiles);
+    const activeInst = safeGetLocal('cc_active_inst', instIds[0] || '');
+    const activeProfile = profiles[activeInst];
+    const apiUrl = activeProfile ? activeProfile.apiUrl : (stuPendingUnlock && stuPendingUnlock.apiUrl) || DEFAULT_LECTURER_API;
+
     const pingPayload = { action: 'PING' };
     const pingSid = (activeProfile && activeProfile.studentId) || (stuPendingUnlock ? stuPendingUnlock.studentId : '');
     if (pingSid) {
@@ -193,108 +207,124 @@ async function syncStudentLiveScheduleFromServer() {
       if (pingCred && pingCred.length >= 20) pingPayload.credential = pingCred;
     }
     const pingRes = await callBackend(apiUrl, pingPayload, 1);
-    if (epoch !== studentModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT')) return;
-    if (pingRes && pingRes.ok) {
-      studentAnySessionOpen = Array.isArray(pingRes.classes) ? pingRes.classes.some(c => c && c.sessionOpenNow) : true;
-      if (stuPendingUnlock && !stuPendingUnlock.submitting) {
-        const pend = stuPendingUnlock;
-        const pendCls = (Array.isArray(pingRes.classes) ? pingRes.classes : []).find(c => c && c.classId === pend.classId);
-        const stillOpen = !pendCls || (pendCls.sessionOpenNow &&
-          (!pend.sessionId || String(pendCls.activeSessionId || '') === pend.sessionId));
-        if (!stillOpen) {
-          stuPendingUnlock = null;
-        } else if (pingRes.studentAuth === true) {
-          autoCheckInAfterUnlock();
-        }
-      }
-      ingestServerScheduleData(pingRes);
-      notifyAnchorRevertedIfAny(pingRes);
-      const latestProfiles = getStudentProfiles();
-      const latestInstIds = Object.keys(latestProfiles);
-      let latestActiveInst = safeGetLocal('cc_active_inst', latestInstIds[0] || '');
-      if (!latestProfiles[latestActiveInst]) latestActiveInst = latestInstIds[0] || '';
-      const latestActiveProfile = latestActiveInst ? latestProfiles[latestActiveInst] : null;
-      let enrolledChanged = false;
-      // Merge any updated class metadata and dynamically sync enrolledClassIds when authenticated
-      if (latestActiveProfile && Array.isArray(pingRes.classes)) {
-        const serverClassMap = {};
-        pingRes.classes.forEach(sc => {
-          if (sc && sc.classId) serverClassMap[sc.classId] = sc;
-        });
-        const statsMap = (pingRes.studentStats && typeof pingRes.studentStats === 'object') ? pingRes.studentStats : {};
-        const stuAuthed = pingRes.studentAuth === true;
-        const prevEnrolled = Array.isArray(latestActiveProfile.enrolledClasses) ? latestActiveProfile.enrolledClasses : [];
-        const enrolledBeforeJson = JSON.stringify(prevEnrolled);
-        const mapEnrolledEntry = (ec, sc) => {
-          const base = ec ? Object.assign({}, ec) : { classId: sc.classId, className: sc.className || sc.classId };
-          delete base.activeQrSecret;
-          const cid = base.classId || (sc && sc.classId) || '';
-          const st = (stuAuthed && statsMap[cid]) || base.attendanceStats || null;
-          return sc ? Object.assign({}, base, {
-            className: sc.className || base.className,
-            scheduleInfo: sc.scheduleInfo || base.scheduleInfo,
-            sessionOpenNow: Boolean(sc.sessionOpenNow),
-            activeRound: Number(sc.activeRound || 1),
-            activeSessionId: String(sc.activeSessionId || ''),
-            activeQrMode: String(sc.activeQrMode || 'STATIC'),
-            round2OpenedToday: Boolean(sc.round2OpenedToday),
-            activeGroupSplit: (stuAuthed && sc.activeGroupSplit !== undefined) ? sc.activeGroupSplit : (base.activeGroupSplit || null),
-            attendanceStats: st
-          }) : Object.assign({}, base, { attendanceStats: st });
-        };
-        if (stuAuthed && Array.isArray(pingRes.enrolledClassIds)) {
-          const prevById = {};
-          prevEnrolled.forEach(ec => {
-            if (ec && ec.classId) prevById[ec.classId] = ec;
-          });
-          const nextEnrolled = [];
-          const seenIds = new Set();
-          pingRes.enrolledClassIds.forEach(rawCid => {
-            const cid = String(rawCid || '').trim();
-            if (!cid || seenIds.has(cid)) return;
-            if (typeof REMOVED_SAMPLE_CLASSES !== 'undefined' && REMOVED_SAMPLE_CLASSES.includes(cid.toUpperCase())) return;
-            seenIds.add(cid);
-            const sc = serverClassMap[cid] || null;
-            const ec = prevById[cid] || null;
-            if (!ec && !sc) {
-              nextEnrolled.push({ classId: cid, className: cid, attendanceStats: statsMap[cid] || null });
-            } else {
-              nextEnrolled.push(mapEnrolledEntry(ec, sc));
-            }
-          });
-          latestActiveProfile.enrolledClasses = nextEnrolled;
-        } else if (Array.isArray(latestActiveProfile.enrolledClasses)) {
-          latestActiveProfile.enrolledClasses = prevEnrolled.map(ec => mapEnrolledEntry(ec, ec && serverClassMap[ec.classId]));
-        }
-        enrolledChanged = JSON.stringify(latestActiveProfile.enrolledClasses) !== enrolledBeforeJson;
-        if (enrolledChanged && latestActiveInst) saveStudentProfile(latestActiveInst, latestActiveProfile);
-      }
-      if (currentMode === 'STUDENT' && latestInstIds.length > 0) {
-        const pinBox = document.getElementById('stu-p2-pin-box');
-        const isPinBoxOpen = Boolean(pinBox && !pinBox.classList.contains('hidden'));
-        if (isPinBoxOpen) {
-          const selClassEl = document.getElementById('sel-student-class');
-          const curClassId = selClassEl ? selClassEl.value : '';
-          const activeCls = (latestActiveProfile && Array.isArray(latestActiveProfile.enrolledClasses))
-            ? latestActiveProfile.enrolledClasses.find(c => c && c.classId === curClassId)
-            : null;
-          if (activeCls && activeCls.sessionOpenNow && Number(activeCls.activeRound || 1) === 2) {
-            if (String(activeCls.activeQrMode || 'STATIC').toUpperCase() !== 'PIN_10S') {
-              const savedGps = window.lockedRound2GpsPos;
-              cancelStudentPin10sModal();
-              if (!isSubmitting) {
-                executeStudentCheckIn('BUTTON_GPS_CHECKIN', savedGps);
-              }
-            }
-            return;
-          }
-          cancelStudentPin10sModal();
-        }
-        const selFocusEl = document.getElementById('sel-student-class');
-        if (enrolledChanged || !selFocusEl || document.activeElement !== selFocusEl) onStudentInstChange(true);
+    if (seq !== pingSeq || epoch !== studentModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT')) return;
+    if (!pingRes || !pingRes.ok) {
+      pingBackoffMs = pingBackoffMs > 0 ? Math.min(30000, pingBackoffMs * 2) : 10000;
+      pingNextAllowedAtMs = Date.now() + pingBackoffMs;
+      return;
+    }
+    pingBackoffMs = 0;
+    pingNextAllowedAtMs = 0;
+    if (isSubmitting) return;
+
+    studentAnySessionOpen = Array.isArray(pingRes.classes) ? pingRes.classes.some(c => c && c.sessionOpenNow) : true;
+    if (stuPendingUnlock && !stuPendingUnlock.submitting) {
+      const pend = stuPendingUnlock;
+      const pendCls = (Array.isArray(pingRes.classes) ? pingRes.classes : []).find(c => c && c.classId === pend.classId);
+      const stillOpen = !pendCls || (pendCls.sessionOpenNow &&
+        (!pend.sessionId || String(pendCls.activeSessionId || '') === pend.sessionId));
+      if (!stillOpen) {
+        stuPendingUnlock = null;
+      } else if (pingRes.studentAuth === true) {
+        autoCheckInAfterUnlock();
       }
     }
-  } catch (e) {}
+    ingestServerScheduleData(pingRes);
+    notifyAnchorRevertedIfAny(pingRes);
+    const latestProfiles = getStudentProfiles();
+    const latestInstIds = Object.keys(latestProfiles);
+    let latestActiveInst = safeGetLocal('cc_active_inst', latestInstIds[0] || '');
+    if (!latestProfiles[latestActiveInst]) latestActiveInst = latestInstIds[0] || '';
+    const latestActiveProfile = latestActiveInst ? latestProfiles[latestActiveInst] : null;
+    let enrolledChanged = false;
+    // Merge any updated class metadata and dynamically sync enrolledClassIds when authenticated
+    if (latestActiveProfile && Array.isArray(pingRes.classes)) {
+      const serverClassMap = {};
+      pingRes.classes.forEach(sc => {
+        if (sc && sc.classId) serverClassMap[sc.classId] = sc;
+      });
+      const statsMap = (pingRes.studentStats && typeof pingRes.studentStats === 'object') ? pingRes.studentStats : {};
+      const stuAuthed = pingRes.studentAuth === true;
+      const prevEnrolled = Array.isArray(latestActiveProfile.enrolledClasses) ? latestActiveProfile.enrolledClasses : [];
+      const enrolledBeforeJson = JSON.stringify(prevEnrolled);
+      const mapEnrolledEntry = (ec, sc) => {
+        const base = ec ? Object.assign({}, ec) : { classId: sc.classId, className: sc.className || sc.classId };
+        delete base.activeQrSecret;
+        const cid = base.classId || (sc && sc.classId) || '';
+        const st = (stuAuthed && statsMap[cid]) || base.attendanceStats || null;
+        return sc ? Object.assign({}, base, {
+          className: sc.className || base.className,
+          scheduleInfo: sc.scheduleInfo || base.scheduleInfo,
+          sessionOpenNow: Boolean(sc.sessionOpenNow),
+          activeRound: Number(sc.activeRound || 1),
+          activeSessionId: String(sc.activeSessionId || ''),
+          activeQrMode: String(sc.activeQrMode || 'STATIC'),
+          round2OpenedToday: Boolean(sc.round2OpenedToday),
+          activeGroupSplit: (stuAuthed && sc.activeGroupSplit !== undefined) ? sc.activeGroupSplit : (base.activeGroupSplit || null),
+          attendanceStats: st
+        }) : Object.assign({}, base, { attendanceStats: st });
+      };
+      if (stuAuthed && Array.isArray(pingRes.enrolledClassIds)) {
+        const prevById = {};
+        prevEnrolled.forEach(ec => {
+          if (ec && ec.classId) prevById[ec.classId] = ec;
+        });
+        const nextEnrolled = [];
+        const seenIds = new Set();
+        pingRes.enrolledClassIds.forEach(rawCid => {
+          const cid = String(rawCid || '').trim();
+          if (!cid || seenIds.has(cid)) return;
+          if (typeof REMOVED_SAMPLE_CLASSES !== 'undefined' && REMOVED_SAMPLE_CLASSES.includes(cid.toUpperCase())) return;
+          seenIds.add(cid);
+          const sc = serverClassMap[cid] || null;
+          const ec = prevById[cid] || null;
+          if (!ec && !sc) {
+            nextEnrolled.push({ classId: cid, className: cid, attendanceStats: statsMap[cid] || null });
+          } else {
+            nextEnrolled.push(mapEnrolledEntry(ec, sc));
+          }
+        });
+        latestActiveProfile.enrolledClasses = nextEnrolled;
+      } else if (Array.isArray(latestActiveProfile.enrolledClasses)) {
+        latestActiveProfile.enrolledClasses = prevEnrolled.map(ec => mapEnrolledEntry(ec, ec && serverClassMap[ec.classId]));
+      }
+      enrolledChanged = JSON.stringify(latestActiveProfile.enrolledClasses) !== enrolledBeforeJson;
+      if (enrolledChanged && latestActiveInst) saveStudentProfile(latestActiveInst, latestActiveProfile);
+    }
+    if (!isSubmitting && currentMode === 'STUDENT' && latestInstIds.length > 0) {
+      const pinBox = document.getElementById('stu-p2-pin-box');
+      const isPinBoxOpen = Boolean(pinBox && !pinBox.classList.contains('hidden'));
+      if (isPinBoxOpen) {
+        const selClassEl = document.getElementById('sel-student-class');
+        const curClassId = selClassEl ? selClassEl.value : '';
+        const activeCls = (latestActiveProfile && Array.isArray(latestActiveProfile.enrolledClasses))
+          ? latestActiveProfile.enrolledClasses.find(c => c && c.classId === curClassId)
+          : null;
+        if (activeCls && activeCls.sessionOpenNow && Number(activeCls.activeRound || 1) === 2) {
+          if (String(activeCls.activeQrMode || 'STATIC').toUpperCase() !== 'PIN_10S') {
+            const savedGps = window.lockedRound2GpsPos;
+            cancelStudentPin10sModal();
+            if (!isSubmitting) {
+              executeStudentCheckIn('BUTTON_GPS_CHECKIN', savedGps);
+            }
+          }
+          return;
+        }
+        cancelStudentPin10sModal();
+      }
+      const selFocusEl = document.getElementById('sel-student-class');
+      if (enrolledChanged || !selFocusEl || document.activeElement !== selFocusEl) onStudentInstChange(true);
+    }
+  } catch (e) {
+    if (seq === pingSeq && epoch === studentModeEpoch && (typeof currentMode === 'undefined' || currentMode === 'STUDENT')) {
+      pingBackoffMs = pingBackoffMs > 0 ? Math.min(30000, pingBackoffMs * 2) : 10000;
+      pingNextAllowedAtMs = Date.now() + pingBackoffMs;
+    }
+  } finally {
+    if (seq === pingSeq) {
+      pingInFlight = false;
+    }
+  }
 }
 
 let anchorRevertShownKey_ = '';
@@ -867,7 +897,7 @@ function renderStudentAttendanceSummary(instId, classId) {
 
   const scoreMetaRowHtml = `
     <div class="att-history-row att-history-row-summary">
-      <span class="att-history-time">${escapeHtml(t('stu_att_score_label'))}: ${scoreVal} / 10</span>
+      <span class="att-history-time">${escapeHtml(t('stu_att_score_label'))}: ${scoreVal} / ${baseVal}</span>
       <span class="att-history-status">${escapeHtml(t('stu_att_equiv_label'))}: ${equivVal}${showAbsLimit ? ' / ' + banAbsVal : ''}</span>
     </div>
   `;
@@ -887,6 +917,7 @@ function renderStudentAttendanceSummary(instId, classId) {
   const historyHtml = scoreMetaRowHtml + historyRowsHtml;
 
   bar.classList.toggle('expanded', stuAttHistoryExpanded);
+  bar.setAttribute('aria-expanded', stuAttHistoryExpanded ? 'true' : 'false');
   bar.innerHTML = `
     <div class="stu-att-header-row">
       <div class="stu-att-chips">
@@ -1039,11 +1070,33 @@ function promptStudentOnboardConfirm() {
     document.getElementById('inp-student-id').focus();
     return;
   }
+  const defaultApiNorm = normalizeApiUrl(DEFAULT_LECTURER_API);
+  const rawCustomUrl = typeof window !== 'undefined'
+    ? String(window.customOnboardApiUrl || (window.customOnboardNeedsConfirm ? window.pendingCustomOnboardApiUrl : '') || '').trim()
+    : '';
+  const normCustomUrl = rawCustomUrl ? normalizeApiUrl(rawCustomUrl) : '';
+  const needsCustomWarn = Boolean(
+    (normCustomUrl && normCustomUrl !== defaultApiNorm) ||
+    (typeof window !== 'undefined' && window.customOnboardNeedsConfirm)
+  );
+  let confirmBody = t('stu_onboard_confirm_body', { id: studentId });
+  if (needsCustomWarn) {
+    const warnUrl = normCustomUrl || rawCustomUrl;
+    let warnLine = t('stu_onboard_custom_api_warn', { url: warnUrl });
+    if (warnUrl && !warnLine.includes(warnUrl)) {
+      warnLine += '\n' + warnUrl;
+    }
+    confirmBody += '\n\n' + warnLine;
+  }
   openConfirmModal(
     t('stu_onboard_confirm_title'),
-    t('stu_onboard_confirm_body', { id: studentId }),
+    confirmBody,
     t('stu_onboard_confirm_btn'),
     async () => {
+      if (typeof window !== 'undefined' && window.customOnboardNeedsConfirm && window.pendingCustomOnboardApiUrl) {
+        window.customOnboardApiUrl = normalizeApiUrl(window.pendingCustomOnboardApiUrl);
+        window.customOnboardNeedsConfirm = false;
+      }
       await submitStudentOnboarding();
     },
     {
@@ -1483,26 +1536,28 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
   }
 
   // Immediately lock button to block rapid spam taps
-  isSubmitting = true;
-  const btn = document.getElementById('btn-start-checkin');
-  const btnLabel = document.getElementById('btn-start-checkin-label');
-  const dot = document.getElementById('gps-dot');
-  const readout = document.getElementById('gps-readout');
-
-  btn.disabled = true;
-  if (btnLabel) {
-    btnLabel.textContent = t('stu_submitting_btn');
-  } else {
-    btn.textContent = t('stu_submitting_btn');
-  }
-
-  if (dot) dot.className = 'status-dot dot-busy';
-  if (readout) {
-    readout.textContent = t('stu_checkin_verifying_gps_readout');
-  }
-  showStatus(t('stu_checkin_submitting_status'), 'warn', 'checkin-inline-status');
-
   try {
+    isSubmitting = true;
+    const btn = document.getElementById('btn-start-checkin');
+    const btnLabel = document.getElementById('btn-start-checkin-label');
+    const dot = document.getElementById('gps-dot');
+    const readout = document.getElementById('gps-readout');
+
+    if (btn) {
+      btn.disabled = true;
+      if (btnLabel) {
+        btnLabel.textContent = t('stu_submitting_btn');
+      } else {
+        btn.textContent = t('stu_submitting_btn');
+      }
+    }
+
+    if (dot) dot.className = 'status-dot dot-busy';
+    if (readout) {
+      readout.textContent = t('stu_checkin_verifying_gps_readout');
+    }
+    showStatus(t('stu_checkin_submitting_status'), 'warn', 'checkin-inline-status');
+
     // Always acquire fresh live GPS on check-in (or use the just-locked Round 2 GPS fix during 10s PIN entry)
     let pos =(preLockedGpsPos && isValidGpsPos(preLockedGpsPos) && (Date.now() - Number(preLockedGpsPos.timestamp)) <= 60000) ? preLockedGpsPos : null;
     const isFreshGpsFix = !pos;
@@ -1605,7 +1660,6 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
       }
       saveTodayStudentReceipt(recordedClassId, r);
       renderStudentAttendanceSummary(instId, recordedClassId);
-      renderTodayStudentReceipt(recordedClassId, true);
       showStatus(formatServerMessage(res.code, {
         status: r.status,
         time: r.time,
@@ -1614,11 +1668,16 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
       if ((stuPendingUnlock && stuPendingUnlock.studentId === profile.studentId) || profile === stuTempProfile) {
         await finishUnlockedCheckIn(profile, instId);
       }
-    } else if (res && res.code === 'ERR_NETWORK') {
+      isSubmitting = false;
+      renderTodayStudentReceipt(recordedClassId, true);
+    } else if (res && (res.code === 'ERR_NETWORK' || res.code === 'ERR_TIMEOUT')) {
+      const curClsObj = getSelectedStudentEnrolledClassObj(classId);
       const checkRec = await callBackend(profile.apiUrl, {
         action: 'CHECK_RECEIPT',
         requestId: requestId,
-        studentId: profile.studentId
+        studentId: profile.studentId,
+        credential: getOrCreateDeviceCredential(),
+        sessionId: (curClsObj && curClsObj.activeSessionId) ? String(curClsObj.activeSessionId) : ''
       }, 1);
       if (checkRec && checkRec.ok && checkRec.receipt) {
         const recordedClassId = checkRec.receipt.classId || classId;
@@ -1633,6 +1692,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
         }
         saveTodayStudentReceipt(recordedClassId, checkRec.receipt);
         renderStudentAttendanceSummary(instId, recordedClassId);
+        isSubmitting = false;
         renderTodayStudentReceipt(recordedClassId, true);
         showStatus(formatServerMessage('CONFIRMED_' + (checkRec.receipt.status === 'P' ? 'PRESENT' : 'LATE'), {
           time: checkRec.receipt.time,
@@ -1640,10 +1700,21 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
         }), isLate ? 'warn' : 'success', 'checkin-inline-status');
       } else {
         const pinBox = document.getElementById('stu-p2-pin-box');
-      if (pinBox && !pinBox.classList.contains('hidden')) {
-        cancelStudentPin10sModal();
-      }
-      startCheckInButtonCooldown(3);
+        const isPinPadOpen = isPin10Attempt || Boolean(pinBox && !pinBox.classList.contains('hidden'));
+        if (isPinPadOpen && res.code === 'ERR_TIMEOUT') {
+          window.lockedRound2TrailReadings = trailReadings;
+          openStudentPin10sBox(pos);
+          showStatus(
+            formatServerMessage('ERR_TIMEOUT', res.params || {}, res.message || ''),
+            'warn',
+            'checkin-inline-status'
+          );
+          return;
+        }
+        if (pinBox && !pinBox.classList.contains('hidden')) {
+          cancelStudentPin10sModal();
+        }
+        startCheckInButtonCooldown(3);
         if (typeof pulseButtonConfirm === 'function') {
           pulseButtonConfirm(
             'btn-start-checkin',
@@ -1653,7 +1724,13 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
             { skipSaveOrig: true }
           );
         }
-        showStatus(t('stu_checkin_net_retry_status'), 'err', 'checkin-inline-status');
+        showStatus(
+          res.code === 'ERR_TIMEOUT'
+            ? formatServerMessage('ERR_TIMEOUT', res.params || {}, res.message || '')
+            : t('stu_checkin_net_retry_status'),
+          'err',
+          'checkin-inline-status'
+        );
       }
     } else {
       const errCode = res ? res.code : 'ERR_UNKNOWN';
@@ -1668,6 +1745,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
             activeQrMode: String((res && res.qrMode) || 'PIN_10S')
           });
         }
+        window.lockedRound2TrailReadings = trailReadings;
         openStudentPin10sBox(pos);
         const slotsWrap = document.getElementById('stu-p2-pin-slots-wrap');
         if (slotsWrap && (errCode === 'PIN_EXPIRED' || errCode === 'PIN_WRONG' || errCode === 'PIN_LOCKED')) {
@@ -1683,13 +1761,24 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
         return;
       }
       const pinBox = document.getElementById('stu-p2-pin-box');
+      const isPinPadOpen = isPin10Attempt || Boolean(pinBox && !pinBox.classList.contains('hidden'));
+      if (isPinPadOpen && (errCode === 'ERR_SERVER_BUSY' || errCode === 'ERR_TIMEOUT')) {
+        window.lockedRound2TrailReadings = trailReadings;
+        openStudentPin10sBox(pos);
+        showStatus(
+          formatServerMessage(errCode, res ? res.params : {}, res ? res.message : ''),
+          'warn',
+          'checkin-inline-status'
+        );
+        return;
+      }
       if (pinBox && !pinBox.classList.contains('hidden')) {
         cancelStudentPin10sModal();
       }
       startCheckInButtonCooldown(3);
       const shortErrBtnLabel = errCode === 'ERR_SESSION_CLOSED'
         ? t('stu_err_btn_closed')
-        : (errCode === 'ERR_LOCATION_OUT_OF_RANGE' || errCode === 'ERR_OUT_OF_RANGE')
+        : errCode === 'ERR_LOCATION_OUT_OF_RANGE'
           ? t('stu_err_btn_out_of_range')
           : t('stu_err_btn_failed');
       if (typeof pulseButtonConfirm === 'function') {
@@ -1731,7 +1820,6 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
 }
 
 function resetCheckInButtonImmediate() {
-  isSubmitting = false;
   const btn = document.getElementById('btn-start-checkin');
   const defaultText = t('stu_one_tap_checkin_btn');
   if (btn) {
@@ -1767,6 +1855,7 @@ function startCheckInButtonCooldown(seconds) {
 }
 
 function syncStudentCheckInButtonState(classId, animatePulse = false) {
+  if (isSubmitting) return;
   const btn = document.getElementById('btn-start-checkin');
   if (!btn) return;
   if (checkInCooldownTimer) {
@@ -1804,20 +1893,55 @@ function syncStudentCheckInButtonState(classId, animatePulse = false) {
   }
 
   const clsObj = getSelectedStudentEnrolledClassObj(classId);
+  const isRound1OpenNow = Boolean(
+    clsObj &&
+    clsObj.sessionOpenNow &&
+    Number(clsObj.activeRound || 1) === 1
+  );
   const isRound2OpenNow = Boolean(
     clsObj &&
     clsObj.sessionOpenNow &&
     Number(clsObj.activeRound || 1) === 2
   );
+  const activeSesId = (clsObj && clsObj.activeSessionId) ? String(clsObj.activeSessionId).trim() : '';
+  const recSesId = (todayRec && todayRec.sessionId) ? String(todayRec.sessionId).trim() : '';
+  const serverHistToday = (clsObj && clsObj.attendanceStats && Array.isArray(clsObj.attendanceStats.history))
+    ? clsObj.attendanceStats.history.find(h => h && normalizeSessionDayKey(h.dayKey || h.date || '') === todayKey)
+    : null;
+  const isCanceledToday = Boolean(
+    todayRec &&
+    clsObj &&
+    clsObj.attendanceStats &&
+    Array.isArray(clsObj.attendanceStats.history) &&
+    !clsObj.sessionOpenNow &&
+    !serverHistToday
+  );
+  const isStaleR1Receipt = Boolean(isRound1OpenNow && activeSesId && recSesId && recSesId !== activeSesId);
+  const isStaleR2Receipt = Boolean(isRound2OpenNow && Number(todayRec && todayRec.round || 1) === 2 && activeSesId && recSesId && recSesId !== activeSesId);
+  if (classId && (isStaleR1Receipt || isStaleR2Receipt || isCanceledToday)) {
+    safeRemoveLocal(`cc_receipt_${classId}_${todayKey}`);
+    try {
+      const sidClean = String((todayRec && todayRec.studentId) || '').trim().toUpperCase();
+      if (sidClean) {
+        const mkKey = `cc_stu_att_marks_${sidClean}_${classId}`;
+        const rawMk = safeGetLocal(mkKey, null);
+        if (rawMk) {
+          const parsedMk = JSON.parse(rawMk) || {};
+          delete parsedMk[todayKey];
+          safeSetLocal(mkKey, JSON.stringify(parsedMk));
+        }
+      }
+    } catch (e) {}
+    todayRec = null;
+  }
   const hasCheckedInRound2 = Boolean(
     todayRec &&
     (todayRec.status === 'P' || todayRec.status === 'L') &&
-    (Number(todayRec.round || 1) === 2 || (clsObj && clsObj.activeSessionId && todayRec.sessionId === clsObj.activeSessionId))
+    ((Number(todayRec.round || 1) === 2 && (!activeSesId || !recSesId || recSesId === activeSesId)) || (activeSesId && recSesId === activeSesId))
   );
 
   // If Round 2 is currently open and student has only checked in Round 1 (or not at all), unlock button for Round 2
   if (isRound2OpenNow && !hasCheckedInRound2) {
-    isSubmitting = false;
     const r2Label = t('stu_round2_checkin_btn');
     btn.disabled = false;
     btn.classList.remove('btn-pulse-success', 'btn-pulse-warn', 'btn-pulse-danger', 'btn-pulse-neutral', 'btn-checkin-done-P', 'btn-checkin-done-L');
@@ -1827,7 +1951,7 @@ function syncStudentCheckInButtonState(classId, animatePulse = false) {
   }
 
   btn.classList.remove('btn-checkin-round2');
-  if (todayRec && (todayRec.status === 'P' || todayRec.status === 'L')) {
+  if (todayRec && !isStaleR1Receipt && (todayRec.status === 'P' || todayRec.status === 'L')) {
     const isLate = todayRec.status === 'L';
     const shortTime = todayRec.time ? String(todayRec.time).slice(0, 5) : '';
     const timeSuffix = shortTime ? ` • ${shortTime}` : '';

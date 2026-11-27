@@ -476,15 +476,9 @@ check('C1-03', 'TEACHER_TOGGLE_REG retry with same requestId toggles only once',
   assert.strictEqual(env.ss.getSheetByName('Classes_Config').v[1][8], 'NO', 'Retry flipped Registration_Open back to YES');
 });
 
-check('C1-04', 'TEACHER_ROTATE_STATIC_QR uses LockService and deduplicates by requestId', () => {
+check('C1-04', 'Dead TEACHER_ROTATE_STATIC_QR endpoint removed cleanly (Step 18)', () => {
   const env = buildEnv();
-  const triesBefore = env.lockState.tries;
-  env.ctx.handleTeacherRotateStaticQr(env.ss, { classId: 'C1', requestId: 'RQ_ROT1' });
-  assert.ok(env.lockState.tries > triesBefore, 'TEACHER_ROTATE_STATIC_QR must acquire LockService');
-  const sec1 = env.ss.getSheetByName('Classes_Config').v[1][2];
-  env.ctx.handleTeacherRotateStaticQr(env.ss, { classId: 'C1', requestId: 'RQ_ROT1' });
-  const sec2 = env.ss.getSheetByName('Classes_Config').v[1][2];
-  assert.strictEqual(sec2, sec1, 'Retry with same requestId rotated QR secret a second time');
+  assert.strictEqual(typeof env.ctx.handleTeacherRotateStaticQr, 'undefined', 'handleTeacherRotateStaticQr must be removed');
 });
 
 check('C1-05', 'rebuildSingleClassGrid acquires and holds LockService internally during Attendance_Log read & roster write', () => {
@@ -917,6 +911,7 @@ check('C4-02', 'Formula Injection blocked on body.qrPayload -> Pin_Check_Log', (
   for (let i = 0; i < FORMULA_CORPUS.length; i++) {
     const payload = 'PIN10:' + FORMULA_CORPUS[i];
     const env = buildEnv();
+    env.ctx.handleStudentOnboard(env.ss, { studentId: '12345678', classId: 'C1', credential: cred });
     env.ctx.handleTeacherStartSession(env.ss, { classId: 'C1', requestId: 'S_PIN_FI_' + i });
     env.ctx.handleTeacherControlSession(env.ss, { classId: 'C1', subAction: 'CLOSE_NOW', requestId: 'C_FI_' + i });
     env.ctx.handleTeacherControlSession(env.ss, { classId: 'C1', subAction: 'OPEN_ROUND_2', qrMode: 'PIN_10S', requestId: 'R2_FI_' + i });

@@ -50,6 +50,7 @@ check('plain "lat,lng"', () => eq(P('10.8221, 106.6868'), 10.8221, 106.6868));
 check('plain with space only and negatives', () => eq(P('-33.8688 151.2093'), -33.8688, 151.2093));
 check('semicolon separator', () => eq(P('48.85;2.35'), 48.85, 2.35));
 check('Google Maps @lat,lng,zoom link', () => eq(P('https://www.google.com/maps/place/Foo/@21.0285,105.8542,17z/data=!3m1'), 21.0285, 105.8542));
+check('Google Maps !3d!4d pin takes priority over @lat,lng viewport', () => eq(P('https://www.google.com/maps/place/Room/@21.0200,105.8500,17z/data=!3m1!4b1!4m5!3m4!1s0x0:0x0!8m2!3d10.762622!4d106.660172'), 10.762622, 106.660172));
 check('q=lat,lng', () => eq(P('https://maps.google.com/?q=10.7769,106.7009'), 10.7769, 106.7009));
 check('q=lat%2Clng (encoded)', () => eq(P('https://www.google.com/maps?q=48.8566%2C2.3522'), 48.8566, 2.3522));
 check('ll=lat,lng', () => eq(P('https://maps.google.com/maps?ll=35.6762,139.6503&z=15'), 35.6762, 139.6503));
@@ -78,8 +79,8 @@ check('3 identical readings -> FROZEN_GPS', () => {
 check('jittering readings -> no flag', () => {
   assert.strictEqual(scCtx.analyzeGpsReadingTrail([R(10.8, 106.6, 12.5), R(10.80001, 106.60002, 13.1), R(10.8, 106.6, 12.5)]), '');
 });
-check('round accuracy repeated with moving coords -> ROUND_ACCURACY', () => {
-  assert.strictEqual(scCtx.analyzeGpsReadingTrail([R(10.8, 106.6, 10), R(10.80001, 106.6, 10), R(10.80002, 106.60001, 10)]), 'ROUND_ACCURACY');
+check('round accuracy repeated with moving coords (iPhone CoreLocation) -> no flag (H9)', () => {
+  assert.strictEqual(scCtx.analyzeGpsReadingTrail([R(10.8, 106.6, 10), R(10.80001, 106.6, 10), R(10.80002, 106.60001, 10)]), '');
 });
 check('same non-round accuracy with moving coords -> no flag', () => {
   assert.strictEqual(scCtx.analyzeGpsReadingTrail([R(10.8, 106.6, 12.4), R(10.80001, 106.6, 12.4), R(10.80002, 106.6, 12.4)]), '');
@@ -93,7 +94,7 @@ check('inspectGpsForSpoofing: soft flag, never hardBlock, real device untouched'
   const frozen = scCtx.inspectGpsForSpoofing(mkPos(), [R(1, 2, 9), R(1, 2, 9), R(1, 2, 9)]);
   assert.deepStrictEqual([frozen.suspicious, frozen.hardBlock, frozen.reason], [true, false, 'FROZEN_GPS']);
   const round = scCtx.inspectGpsForSpoofing(mkPos(), [R(1, 2, 20), R(1.00001, 2, 20), R(1.00002, 2, 20)]);
-  assert.deepStrictEqual([round.suspicious, round.hardBlock, round.reason], [true, false, 'ROUND_ACCURACY']);
+  assert.deepStrictEqual([round.suspicious, round.hardBlock], [false, false]);
   const real = scCtx.inspectGpsForSpoofing(mkPos(), [R(1, 2, 9.3), R(1.00001, 2.00001, 8.7), R(1.00002, 2, 9.0)]);
   assert.deepStrictEqual([real.suspicious, real.hardBlock], [false, false]);
   const noTrail = scCtx.inspectGpsForSpoofing(mkPos());

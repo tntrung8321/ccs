@@ -1320,22 +1320,22 @@ async function main() {
       await waitForAuditPageReady(cdp);
       const deferred = await cdp.eval(`
         (() => {
-          sessionStorage.removeItem('cc_ver_reloaded_3.14.99');
+          sessionStorage.removeItem('cc_ver_reloaded_3.99.99');
           window._pendingReloadVersion = '';
           window.__noReloadMarker = 'STILL_HERE';
           document.getElementById('stu-p2-pin-box').classList.remove('hidden');
-          const res = maybeScheduleSilentVersionReload_('3.14.99');
+          const res = maybeScheduleSilentVersionReload_('3.99.99');
           return {
             res,
             marker: window.__noReloadMarker,
             pending: window._pendingReloadVersion,
-            guardSet: sessionStorage.getItem('cc_ver_reloaded_3.14.99')
+            guardSet: sessionStorage.getItem('cc_ver_reloaded_3.99.99')
           };
         })()
       `);
       assert.strictEqual(deferred.res, false, 'Must defer while #stu-p2-pin-box is open');
       assert.strictEqual(deferred.marker, 'STILL_HERE');
-      assert.strictEqual(deferred.pending, '3.14.99');
+      assert.strictEqual(deferred.pending, '3.99.99');
       assert.strictEqual(deferred.guardSet, null);
 
       const readyBeforeCancel = await cdp.eval(`
@@ -1359,7 +1359,7 @@ async function main() {
       const afterReload = await cdp.eval(`
         (() => ({
           marker: window.__noReloadMarker || null,
-          guardSet: sessionStorage.getItem('cc_ver_reloaded_3.14.99'),
+          guardSet: sessionStorage.getItem('cc_ver_reloaded_3.99.99'),
           pending: window._pendingReloadVersion || ''
         }))()
       `);
@@ -1368,7 +1368,7 @@ async function main() {
       assert.strictEqual(afterReload.pending, '');
       await cdp.eval(`
         (() => {
-          try { sessionStorage.removeItem('cc_ver_reloaded_3.14.99'); } catch (e) {}
+          try { sessionStorage.removeItem('cc_ver_reloaded_3.99.99'); } catch (e) {}
           if (typeof stopStudentLiveSessionPolling === 'function') stopStudentLiveSessionPolling();
           if (typeof stopAllTeacherTimers === 'function') stopAllTeacherTimers();
         })()

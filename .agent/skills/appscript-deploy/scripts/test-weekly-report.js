@@ -5,7 +5,11 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.resolve(__dirname, '..', '..', '..', '..');
-const codeFile = fs.readdirSync(root).filter(f => /^code\d+\.\d+\.\d+\.text$/.test(f)).sort().pop();
+const codeFile = fs.readdirSync(root).filter(f => /^code\d+\.\d+\.\d+\.text$/.test(f)).sort((a, b) => {
+  const pa = a.match(/\d+/g).map(Number);
+  const pb = b.match(/\d+/g).map(Number);
+  return pa[0] - pb[0] || pa[1] - pb[1] || pa[2] - pb[2];
+}).pop();
 const codeSrc = fs.readFileSync(path.join(root, codeFile), 'utf8');
 const syncSrc = fs.readFileSync(path.join(root, 'sync.txt'), 'utf8');
 let pass = 0, fail = 0;

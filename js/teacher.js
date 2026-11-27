@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * LECTURER CONTROLLER (js/teacher.js — v3.15.0)
+ * LECTURER CONTROLLER (js/teacher.js — v3.15.1)
  *  - Sheet-Based Rotating 6-Digit Session Code & Master Key Authentication
  *  - Zero-Flicker Session & Class Restoration on Browser Refresh (F5)
  *  - Real-Time Class Auto-Selection (Google Calendar + Period Slots 123/456/789/10-12/13-15)
@@ -235,8 +235,40 @@ function syncProjectorPin10sLifecycle(ses) {
 }
 
 let lastTeacherWakeSyncMs = 0;
+
+function handleExpiredTeacherAuthIfDashboardVisible_() {
+  const dash = document.getElementById('box-teacher-dashboard');
+  if (dash && !dash.classList.contains('hidden')) {
+    logoutTeacher();
+    showStatus(t('tea_login_expired'), 'warn');
+    return true;
+  }
+  return false;
+}
+
+function formatTeacherApiError_(res, fallbackKey = 'ERR_NETWORK') {
+  if (typeof translateApiError === 'function') return translateApiError(res);
+  if (res && (res.code || res.message)) {
+    return formatServerMessage(res.code || fallbackKey, res.params || {}, res.message || '');
+  }
+  return t(fallbackKey);
+}
+
+function getActiveTeacherClassSelection_() {
+  const selEl = document.getElementById('sel-tea-class');
+  if (selEl) {
+    if (selEl.value) return String(selEl.value);
+    if (selEl.options && selEl.options.length > 0) return String(selEl.value || '');
+  }
+  return String(selectedTeacherClassId || '');
+}
+
 function onTeacherWakeEvent_() {
-  if (!document.hidden && currentMode === 'TEACHER' && getTeacherAuth()) {
+  if (!document.hidden && currentMode === 'TEACHER') {
+    if (!getTeacherAuth()) {
+      handleExpiredTeacherAuthIfDashboardVisible_();
+      return;
+    }
     const now = Date.now();
     if (now - lastTeacherWakeSyncMs > 800) {
       lastTeacherWakeSyncMs = now;
@@ -283,7 +315,7 @@ async function restoreTeacherSessionOnLoad(auth) {
     try {
       const cachedState = JSON.parse(cachedRaw);
       if (cachedState && cachedState.ok) {
-        await applyTeacherState(cachedState, false, true);
+        await applyTeacherState(cachedState, true);
       }
     } catch (e) {}
   }
@@ -345,13 +377,15 @@ async function loginTeacher() {
   document.getElementById('card-teacher-login').classList.add('hidden');
   document.getElementById('box-teacher-dashboard').classList.remove('hidden');
   hideStatus();
-  await applyTeacherState(res, true);
+  await applyTeacherState(res);
   if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
   startTeacherPolling();
 }
 
 function logoutTeacher() {
   const prevAuth = getTeacherAuth();
+  teacherState = null;
+  pendingManualMarks = {};
   safeRemoveLocal('cc_teacher_auth');
   safeRemoveSession('cc_teacher_auth');
   safeRemoveSession('cc_tea_state_cache');
@@ -372,31 +406,37 @@ function logoutTeacher() {
 }
 
 async function refreshTeacherState(force = false) {
-  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
   const auth = getTeacherAuth();
-  if (!auth || document.hidden) return;
+  if (!auth) {
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
+  if (document.hidden) return;
   if ((isPollingTeacher || teacherControlInFlightCount > 0) && !force) return;
 
   const epoch = teacherModeEpoch;
-  const selEl = document.getElementById('sel-tea-class');
-  const selClass = (selEl && selEl.value) ? selEl.value : selectedTeacherClassId;
+  const reqClassId = getActiveTeacherClassSelection_();
 
   try {
     isPollingTeacher = true;
     const res = await callBackend(auth.apiUrl, {
       action: 'TEACHER_GET_STATE',
       teacherToken: auth.token,
-      classId: selClass
+      classId: reqClassId
     }, 1);
 
     if (epoch !== teacherModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER')) return;
     if (teacherControlInFlightCount > 0 && !force) return;
+    if (getActiveTeacherClassSelection_() !== reqClassId) return;
 
     if (res && res.ok) {
-      await applyTeacherState(res, false);
+      await applyTeacherState(res);
     } else if (res && res.code === 'ERR_UNAUTHORIZED') {
       logoutTeacher();
       showStatus(t('tea_login_expired'), 'warn');
+    } else if (res && res.code === 'ERR_AUTH_LOCKED') {
+      showStatus(formatTeacherApiError_(res), 'err');
     }
   } finally {
     isPollingTeacher = false;
@@ -440,7 +480,8 @@ function compareStudentsVietnameseAZ(a, b) {
   return String((a && a.studentId) || '').localeCompare(String((b && b.studentId) || ''), 'vi');
 }
 
-async function applyTeacherState(state, isInitialLoad = false, isFromCache = false) {
+async function applyTeacherState(state, isFromCache = false, legacyIsFromCache = undefined) {
+  if (typeof legacyIsFromCache === 'boolean') isFromCache = legacyIsFromCache;
   if (!state) return;
   if (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER') return;
   const epoch = teacherModeEpoch;
@@ -466,8 +507,6 @@ async function applyTeacherState(state, isInitialLoad = false, isFromCache = fal
     if (sesDayKey && sesDayKey !== todayKey) {
       state.activeSession = null;
       state.round2OpenedToday = false;
-      state.round1Session = null;
-      state.round2Session = null;
       if (Array.isArray(state.roster)) {
         state.roster.forEach(st => {
           if (!st) return;
@@ -512,14 +551,24 @@ async function applyTeacherState(state, isInitialLoad = false, isFromCache = fal
     if (selectedTeacherClassId && selectedTeacherClassId !== state.selectedClassId && !isFromCache) {
       const auth = getTeacherAuth();
       if (auth) {
+        const reqAutoClassId = selectedTeacherClassId;
+        const prevDomClassId = getActiveTeacherClassSelection_();
         const switchedRes = await callBackend(auth.apiUrl, {
           action: 'TEACHER_GET_STATE',
           teacherToken: auth.token,
-          classId: selectedTeacherClassId
+          classId: reqAutoClassId
         }, 1);
         if (epoch !== teacherModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'TEACHER')) return;
+        const curDomClassId = getActiveTeacherClassSelection_();
+        if (
+          teacherHasManuallySelectedClass ||
+          selectedTeacherClassId !== reqAutoClassId ||
+          (curDomClassId !== prevDomClassId && curDomClassId !== reqAutoClassId)
+        ) {
+          return;
+        }
         if (switchedRes && switchedRes.ok) {
-          await applyTeacherState(switchedRes, false, false);
+          await applyTeacherState(switchedRes);
           return;
         }
       }
@@ -621,25 +670,25 @@ function promptOpenSessionConfirm() {
   const triggerBtn = document.getElementById('btn-tea-open-trigger');
   if (triggerBtn && triggerBtn.disabled) return;
 
-  const classId = document.getElementById('sel-tea-class').value;
-  if (!classId) {
+  const targetClassId = getActiveTeacherClassSelection_();
+  if (!targetClassId) {
     showStatus(t('tea_open_select_class_first'), 'warn');
     document.getElementById('sel-tea-class').focus();
     return;
   }
 
   const activeCfg = (teacherState && Array.isArray(teacherState.classes))
-    ? teacherState.classes.find(c => c && c.classId === classId)
+    ? teacherState.classes.find(c => c && c.classId === targetClassId)
     : null;
   const courseDates = typeof getClassCourseSessionDates === 'function'
-    ? getClassCourseSessionDates(classId, activeCfg ? activeCfg.scheduleInfo : null)
+    ? getClassCourseSessionDates(targetClassId, activeCfg ? activeCfg.scheduleInfo : null)
     : [];
   const todayKey = getTodayDateKey();
   const isTodayOnSheet = courseDates.length === 0 || courseDates.some(cd => cd.dayKey === todayKey);
 
   if (!isTodayOnSheet) {
     const todayShort = `${todayKey.slice(8, 10)}/${todayKey.slice(5, 7)}`;
-    const safeCid = escapeHtml(classId);
+    const safeCid = escapeHtml(targetClassId);
     const safeShort = escapeHtml(todayShort);
     const makeUpBodyHtml = `
       <div class="makeup-warn-lead">
@@ -657,10 +706,10 @@ function promptOpenSessionConfirm() {
       async () => {
         if (triggerBtn) triggerBtn.disabled = true;
         try {
-          await teacherStartSession(true);
+          await teacherStartSession(true, targetClassId);
         } finally {
           const curSes = teacherState ? teacherState.activeSession : null;
-          syncSessionControlButtonsState(curSes, Boolean(classId));
+          syncSessionControlButtonsState(curSes, Boolean(getActiveTeacherClassSelection_() || targetClassId));
         }
       },
       {
@@ -683,15 +732,15 @@ function promptOpenSessionConfirm() {
 
   openConfirmModal(
     t('tea_open_confirm_title'),
-    t('tea_open_confirm_body', { classId }),
+    t('tea_open_confirm_body', { classId: targetClassId }),
     t('tea_open_confirm_btn'),
     async () => {
       if (triggerBtn) triggerBtn.disabled = true;
       try {
-        await teacherStartSession(false);
+        await teacherStartSession(false, targetClassId);
       } finally {
         const curSes = teacherState ? teacherState.activeSession : null;
-        syncSessionControlButtonsState(curSes, Boolean(classId));
+        syncSessionControlButtonsState(curSes, Boolean(getActiveTeacherClassSelection_() || targetClassId));
       }
     },
     {
@@ -715,7 +764,7 @@ async function onTeacherClassChange() {
 
   if (!selectedTeacherClassId) {
     if (teacherState) {
-      await applyTeacherState(teacherState, false);
+      await applyTeacherState(teacherState);
     }
     return;
   }
@@ -832,7 +881,7 @@ function setupTeacherCountdown(ses, hasSelectedClass = true) {
       }
       teacherCountdownExpiryRefreshTimer = setTimeout(() => {
         teacherCountdownExpiryRefreshTimer = null;
-        if (currentMode === 'TEACHER' && getTeacherAuth()) {
+        if (currentMode === 'TEACHER') {
           refreshTeacherState(true);
         }
       }, 1200);
@@ -892,6 +941,7 @@ function parseCoordinateInput(text) {
   try { raw = decodeURIComponent(raw); } catch (e) {}
   const NUM = '(-?\\d{1,3}(?:\\.\\d+)?)';
   const patterns = [
+    new RegExp('!3d(-?\\d+(?:\\.\\d+)?)!4d(-?\\d+(?:\\.\\d+)?)', 'i'),
     new RegExp('@' + NUM + ',\\s*' + NUM),
     new RegExp('[?&](?:q|ll|query|center)=\\s*' + NUM + '\\s*[,+ ]\\s*' + NUM, 'i'),
     new RegExp('^\\s*' + NUM + '\\s*[,;\\s]\\s*' + NUM + '\\s*$')
@@ -932,12 +982,12 @@ function getTeacherAnchorInfo() {
   return ai && typeof ai === 'object' ? ai : null;
 }
 
-function anchorPendingLine(code, confirmedCount, isEn) {
+function anchorPendingLine(code, confirmedCount, forceEn) {
   const n = Number(confirmedCount);
   const prog = confirmedCount !== null && confirmedCount !== undefined && confirmedCount !== '' && isFinite(n) ? ` (${n}/3)` : '';
-  const useEn = typeof isEn === 'boolean' ? isEn : (typeof getUiLang_ === 'function' && getUiLang_() === 'en');
+  const useEn = typeof forceEn === 'boolean' ? forceEn : (typeof getUiLang_ === 'function' && getUiLang_() === 'en');
   if (code === 'NEW_PLACE_PENDING') {
-    const msg = (typeof t === 'function' && typeof isEn !== 'boolean')
+    const msg = (typeof t === 'function' && typeof forceEn !== 'boolean')
       ? t('tea_anchor_new_place')
       : (typeof I18N === 'object' && I18N
           ? (useEn ? I18N.en.tea_anchor_new_place : I18N.vi.tea_anchor_new_place)
@@ -945,7 +995,7 @@ function anchorPendingLine(code, confirmedCount, isEn) {
     return msg + prog;
   }
   if (code === 'DUAL_PENDING') {
-    const msg = (typeof t === 'function' && typeof isEn !== 'boolean')
+    const msg = (typeof t === 'function' && typeof forceEn !== 'boolean')
       ? t('tea_anchor_dual_pending')
       : (typeof I18N === 'object' && I18N
           ? (useEn ? I18N.en.tea_anchor_dual_pending : I18N.vi.tea_anchor_dual_pending)
@@ -1192,12 +1242,14 @@ async function applyCenterModalGps(forcePin) {
   const pos = await probeLecturerDeviceGpsFast();
   if (centerModalState !== st) return;
   const c = pos && pos.coords;
-  if (!c || typeof c.latitude !== 'number' || typeof c.longitude !== 'number' || (c.latitude === 0 && c.longitude === 0)) {
+  if (!c || typeof c.latitude !== 'number' || typeof c.longitude !== 'number' || !isFinite(c.latitude) || !isFinite(c.longitude) || (c.latitude === 0 && c.longitude === 0)) {
     if (forcePin) showCenterMsg(t('tea_center_no_gps'));
     return;
   }
-  st.gps = { lat: c.latitude, lng: c.longitude };
-  if (forcePin || st.lat === null) placeCenterPin(c.latitude, c.longitude, 'TEACHER_GPS', 17);
+  const acc = Number(c.accuracy);
+  const accOkForAutoPin = Number.isFinite(acc) && acc > 0 && acc <= 100;
+  st.gps = { lat: c.latitude, lng: c.longitude, accuracy: acc };
+  if (forcePin || (st.lat === null && accOkForAutoPin)) placeCenterPin(c.latitude, c.longitude, 'TEACHER_GPS', 17);
   else updateCenterModalUi();
 }
 
@@ -1237,7 +1289,11 @@ async function confirmCenterModal() {
   const st = centerModalState;
   if (!st || st.lat === null || st.busy) return;
   const auth = getTeacherAuth();
-  if (!auth) return;
+  if (!auth) {
+    closeCenterModal(true);
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
   const savedCenter = (teacherState && teacherState.classCenter && String(teacherState.selectedClassId) === String(st.classId)) ? teacherState.classCenter : null;
   const farM = centerPinFarMeters(savedCenter, st.lat, st.lng);
   const farKey = st.lat.toFixed(5) + ',' + st.lng.toFixed(5);
@@ -1295,10 +1351,14 @@ async function confirmCenterModal() {
   }
 }
 
-async function teacherStartSession(isMakeUpConfirmed = false) {
+async function teacherStartSession(isMakeUpConfirmed = false, explicitClassId = '') {
   const auth = getTeacherAuth();
-  const classId = document.getElementById('sel-tea-class').value;
-  if (!auth || !classId) {
+  if (!auth) {
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  const classId = explicitClassId || getActiveTeacherClassSelection_();
+  if (!classId) {
     showStatus(t('tea_start_need_class'), 'warn', 'tea-session-inline-status');
     return;
   }
@@ -1367,11 +1427,13 @@ async function executeStartSessionRequest(auth, classId, useGps, lat, lng, gpsAc
   });
 
   if (res && res.ok) {
+    const curSelClass = getActiveTeacherClassSelection_();
+    if (curSelClass && curSelClass !== classId) return;
     selectedTeacherClassId = classId;
     teacherHasManuallySelectedClass = true;
     safeSetSession('cc_tea_selected_class', selectedTeacherClassId);
     safeSetLocal('cc_tea_selected_class', selectedTeacherClassId);
-    await applyTeacherState(res, false);
+    await applyTeacherState(res);
     if (typeof pulseButtonConfirm === 'function') {
       pulseButtonConfirm(
         'btn-tea-open-trigger',
@@ -1407,25 +1469,25 @@ async function executeStartSessionRequest(auth, classId, useGps, lat, lng, gpsAc
 function promptOpenRound2Confirm() {
   const btnR2 = document.getElementById('btn-tea-open-round2');
   if (btnR2 && btnR2.disabled) return;
-  const classId = document.getElementById('sel-tea-class').value;
-  if (!classId) {
+  const targetClassId = getActiveTeacherClassSelection_();
+  if (!targetClassId) {
     showStatus(t('tea_select_class_first'), 'warn');
     return;
   }
   const minsInput = document.getElementById('inp-tea-p2-mins');
   const pinChk = document.getElementById('chk-tea-p2-pin10s');
   const rawMins = minsInput ? parseInt(minsInput.value, 10) : 5;
-  const durationMinutes = Math.min(15, Math.max(1, isNaN(rawMins) ? 5 : rawMins));
+  const durationMinutes = Math.min(30, Math.max(1, isNaN(rawMins) ? 5 : rawMins));
   if (minsInput) minsInput.value = String(durationMinutes);
   const isPin10s = Boolean(pinChk && pinChk.checked);
   const modeDesc = t(isPin10s ? 'tea_r2_mode_pin10' : 'tea_r2_mode_1tap');
 
   openConfirmModal(
     t('tea_r2_confirm_title'),
-    t('tea_r2_confirm_body', { classId, mins: durationMinutes, mode: modeDesc }),
+    t('tea_r2_confirm_body', { classId: targetClassId, mins: durationMinutes, mode: modeDesc }),
     t('tea_r2_confirm_btn'),
     async () => {
-      await openRound2Session();
+      await openRound2Session(targetClassId);
     },
     {
       confirmClass: 'btn btn-accent',
@@ -1434,14 +1496,14 @@ function promptOpenRound2Confirm() {
   );
 }
 
-async function openRound2Session() {
+async function openRound2Session(explicitClassId = '') {
   const btnR2 = document.getElementById('btn-tea-open-round2');
   if (btnR2 && btnR2.disabled) return;
   const minsInput = document.getElementById('inp-tea-p2-mins');
   const pinChk = document.getElementById('chk-tea-p2-pin10s');
   const rawMins = minsInput ? parseInt(minsInput.value, 10) : 5;
-  const durationMinutes = Math.min(15, Math.max(1, isNaN(rawMins) ? 5 : rawMins));
-  const qrMode =(pinChk && pinChk.checked) ? 'PIN_10S' : 'STATIC';
+  const durationMinutes = Math.min(30, Math.max(1, isNaN(rawMins) ? 5 : rawMins));
+  const qrMode = (pinChk && pinChk.checked) ? 'PIN_10S' : 'STATIC';
   if (minsInput) minsInput.value = String(durationMinutes);
 
   if (qrMode === 'PIN_10S') {
@@ -1453,7 +1515,7 @@ async function openRound2Session() {
       durationMinutes: durationMinutes,
       round2Mins: durationMinutes,
       qrMode: qrMode
-    });
+    }, explicitClassId);
   } finally {
     if (btnR2) btnR2.disabled = false;
   }
@@ -1461,6 +1523,7 @@ async function openRound2Session() {
 
 async function switchRound2QrMode(newMode) {
   const mode = String(newMode || 'STATIC').trim().toUpperCase();
+  const targetClassId = getActiveTeacherClassSelection_();
   const btnSwitch1Tap = document.getElementById('btn-tea-switch-1tap');
   if (mode !== 'PIN_10S' && btnSwitch1Tap && btnSwitch1Tap.disabled) {
     return;
@@ -1475,12 +1538,11 @@ async function switchRound2QrMode(newMode) {
   }
   if (teacherState && teacherState.activeSession) {
     teacherState.activeSession.qrMode = mode;
-    const selEl = document.getElementById('sel-tea-class');
-    const hasCls = Boolean((selEl && selEl.value) || selectedTeacherClassId);
+    const hasCls = Boolean(targetClassId);
     syncSessionControlButtonsState(teacherState.activeSession, hasCls);
   }
   try {
-    await teacherControlSession('SET_QR_MODE', { qrMode: mode });
+    await teacherControlSession('SET_QR_MODE', { qrMode: mode }, targetClassId);
   } finally {
     if (btnSwitch1Tap) btnSwitch1Tap.disabled = false;
   }
@@ -1489,17 +1551,17 @@ async function switchRound2QrMode(newMode) {
 function promptCloseSessionConfirm() {
   const btnClose = document.getElementById('btn-tea-close');
   if (btnClose && btnClose.disabled) return;
-  const classId = document.getElementById('sel-tea-class').value;
+  const targetClassId = getActiveTeacherClassSelection_();
   const ses = teacherState && teacherState.activeSession;
-  if (!classId || !ses || !ses.isOpen) return;
+  if (!targetClassId || !ses || !ses.isOpen) return;
   const roundNum = Number(ses.round || 1);
   openConfirmModal(
     t('tea_close_confirm_title'),
-    t('tea_close_confirm_body', { round: roundNum, classId }),
+    t('tea_close_confirm_body', { round: roundNum, classId: targetClassId }),
     t('tea_close_confirm_btn'),
     async () => {
       if (btnClose) btnClose.disabled = true;
-      await teacherControlSession('CLOSE_NOW');
+      await teacherControlSession('CLOSE_NOW', {}, targetClassId);
     },
     {
       confirmClass: 'btn btn-danger',
@@ -1508,10 +1570,14 @@ function promptCloseSessionConfirm() {
   );
 }
 
-async function teacherControlSession(subAction, extra = {}) {
+async function teacherControlSession(subAction, extra = {}, explicitClassId = '') {
   const auth = getTeacherAuth();
-  const classId = document.getElementById('sel-tea-class').value;
-  if (!auth || !classId) {
+  if (!auth) {
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  const classId = explicitClassId || getActiveTeacherClassSelection_();
+  if (!classId) {
     showStatus(t('tea_select_class_first'), 'warn');
     return;
   }
@@ -1521,9 +1587,6 @@ async function teacherControlSession(subAction, extra = {}) {
   if (subAction === 'EXTEND_2M' && btnExtend && btnExtend.disabled) {
     return;
   }
-  const prevSesId = (teacherState && teacherState.activeSession && teacherState.activeSession.sessionId)
-    ? String(teacherState.activeSession.sessionId)
-    : '';
   if (subAction === 'EXTEND_2M') {
     if (btnExtend) btnExtend.disabled = true;
     showStatus(t('tea_ctrl_extending'), 'warn', 'tea-session-inline-status');
@@ -1536,7 +1599,7 @@ async function teacherControlSession(subAction, extra = {}) {
   }
   teacherControlInFlightCount++;
   try {
-    let res = await callBackend(auth.apiUrl, Object.assign({
+    const res = await callBackend(auth.apiUrl, Object.assign({
       action: 'TEACHER_CONTROL_SESSION',
       teacherToken: auth.token,
       classId: classId,
@@ -1544,61 +1607,10 @@ async function teacherControlSession(subAction, extra = {}) {
       requestId: newTeacherRequestId()
     }, extra));
     if (res && res.ok) {
-      // Fallback if the deployed Google Apps Script Web App is still on an older Code.gs (< v3.6.1) that ignored CANCEL_MISTAKEN_SESSION
-      if (
-        subAction === 'CANCEL_MISTAKEN_SESSION' &&
-        prevSesId &&
-        res.activeSession &&
-        String(res.activeSession.sessionId) === prevSesId
-      ) {
-        const markedStudents = Array.isArray(res.roster)
-          ? res.roster.filter(s => s && s.studentId && s.status && s.status !== '-')
-          : [];
-        for (let i = 0; i < markedStudents.length; i++) {
-          await callBackend(auth.apiUrl, {
-            action: 'TEACHER_MANUAL_MARK',
-            teacherToken: auth.token,
-            classId: classId,
-            studentId: markedStudents[i].studentId,
-            status: '-',
-            targetSessionId: prevSesId
-          });
-        }
-        if (res.activeSession.isOpen) {
-          res = await callBackend(auth.apiUrl, {
-            action: 'TEACHER_CONTROL_SESSION',
-            teacherToken: auth.token,
-            classId: classId,
-            subAction: 'CLOSE_NOW',
-            requestId: newTeacherRequestId()
-          }) || res;
-        } else {
-          await callBackend(auth.apiUrl, {
-            action: 'TEACHER_REBUILD_REPORT',
-            teacherToken: auth.token,
-            classId: classId
-          });
-        }
-        if (res && Array.isArray(res.roster)) {
-          res.roster.forEach(s => {
-            s.status = '-';
-            s.time = '';
-            s.distance = '';
-          });
-        }
-        if (res && res.activeSession) {
-          res.activeSession.isOpen = false;
-        }
-        await applyTeacherState(res, false);
-        showStatus(
-          t('tea_ctrl_legacy_cancel_warn', { codeFile: 'code3.15.0.text' }),
-          'warn',
-          'tea-session-inline-status'
-        );
-        return;
+      const curSelClass = getActiveTeacherClassSelection_();
+      if (!curSelClass || curSelClass === classId) {
+        await applyTeacherState(res);
       }
-
-      await applyTeacherState(res, false);
       if (typeof pulseButtonConfirm === 'function') {
         if (subAction === 'EXTEND_2M') {
           pulseButtonConfirm('btn-tea-extend', t('tea_ctrl_extended_btn'), 'success', 1200, { skipRestoreHtml: true });
@@ -1628,7 +1640,7 @@ async function teacherControlSession(subAction, extra = {}) {
       }
     } else if (res && res.code) {
       showStatus(
-        formatServerMessage(res.code, res.params || {}, res.message || ''),
+        formatTeacherApiError_(res),
         'err',
         'tea-session-inline-status'
       );
@@ -1636,7 +1648,7 @@ async function teacherControlSession(subAction, extra = {}) {
   } finally {
     teacherControlInFlightCount = Math.max(0, teacherControlInFlightCount - 1);
     const curSes = teacherState ? teacherState.activeSession : null;
-    syncSessionControlButtonsState(curSes, Boolean(classId));
+    syncSessionControlButtonsState(curSes, Boolean(getActiveTeacherClassSelection_() || classId));
     if (typeof window !== 'undefined' && window._pendingReloadVersion && typeof maybeScheduleSilentVersionReload_ === 'function') {
       maybeScheduleSilentVersionReload_(window._pendingReloadVersion);
     }
@@ -1646,8 +1658,8 @@ async function teacherControlSession(subAction, extra = {}) {
 function promptCancelMistakenSession() {
   const btnCancelMistaken = document.getElementById('btn-tea-cancel-mistaken');
   if (btnCancelMistaken && btnCancelMistaken.disabled) return;
-  const classId = document.getElementById('sel-tea-class').value;
-  if (!classId) {
+  const targetClassId = getActiveTeacherClassSelection_();
+  if (!targetClassId) {
     showStatus(t('tea_select_class_first'), 'warn');
     return;
   }
@@ -1658,10 +1670,10 @@ function promptCancelMistakenSession() {
   }
   openConfirmModal(
     t('tea_cancel_confirm_title'),
-    t('tea_cancel_confirm_body', { label: ses.sessionLabel || ses.sessionId, classId }),
+    t('tea_cancel_confirm_body', { label: ses.sessionLabel || ses.sessionId, classId: targetClassId }),
     t('tea_cancel_confirm_btn'),
     async () => {
-      await teacherControlSession('CANCEL_MISTAKEN_SESSION');
+      await teacherControlSession('CANCEL_MISTAKEN_SESSION', {}, targetClassId);
     },
     {
       confirmClass: 'btn btn-danger',
@@ -1729,12 +1741,29 @@ function setTeacherRosterRoundView(roundView) {
   renderTeacherRoster();
 }
 
-function toggleStudentRowP2Detail(studentId) {
+function handleRosterRowKeydown(event, studentId) {
+  if (!event) return;
+  if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+    event.preventDefault();
+    toggleStudentRowP2Detail(studentId, true);
+  }
+}
+
+function toggleStudentRowP2Detail(studentId, restoreFocus = false) {
   const sid = String(studentId || '').trim();
   if (!sid) return;
   if (!(teacherState && teacherState.round2OpenedToday)) return;
   expandedP2DetailStudentIds[sid] = !expandedP2DetailStudentIds[sid];
   renderTeacherRoster();
+  if (restoreFocus && typeof document !== 'undefined' && document && typeof document.querySelectorAll === 'function') {
+    const rows = document.querySelectorAll('.roster-info-clickable[data-roster-sid]');
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute('data-roster-sid') === sid && typeof rows[i].focus === 'function') {
+        rows[i].focus();
+        break;
+      }
+    }
+  }
 }
 
 function getStudentStatusForRoundView(st, viewMode, p2Opened) {
@@ -1964,7 +1993,7 @@ function renderTeacherRoster() {
 
     return `
       <div class="roster-item ${suspectNote ? 'suspect-row' : ''}">
-        <div class="roster-student-info ${p2Opened ? 'roster-info-clickable' : ''}" ${p2Opened ? `onclick="toggleStudentRowP2Detail('${jsSid}')"` : ''}>
+        <div class="roster-student-info ${p2Opened ? 'roster-info-clickable' : ''}" ${p2Opened ? `role="button" tabindex="0" aria-expanded="${expandedP2DetailStudentIds[st.studentId] ? 'true' : 'false'}" data-roster-sid="${safeSid}" onclick="toggleStudentRowP2Detail('${jsSid}')" onkeydown="handleRosterRowKeydown(event, '${jsSid}')"` : ''}>
           <strong title="MSSV: ${safeSid}">${escapeHtml(st.fullName)}${escapeHtml(maskedTail)}</strong>
           ${cleanTime ? `<span class="roster-meta-time">${escapeHtml(cleanTime)}</span>` : ''}
           ${badgeText ? `<span class="roster-meta-badge">${escapeHtml(badgeText)}</span>` : ''}
@@ -2040,11 +2069,42 @@ async function copyPresentStudentsList() {
   });
   const textOut = lines.join('\n');
 
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+  let copiedOk = false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
       await navigator.clipboard.writeText(textOut);
+      copiedOk = true;
+    } catch (e) {
+      copiedOk = false;
     }
-  } catch (e) {}
+  }
+  if (!copiedOk) {
+    try {
+      if (document && document.body && typeof document.createElement === 'function' && typeof document.execCommand === 'function') {
+        const ta = document.createElement('textarea');
+        ta.value = textOut;
+        ta.setAttribute('readonly', '');
+        ta.setAttribute('aria-hidden', 'true');
+        ta.className = 'visually-hidden stu-pin-hidden-input';
+        document.body.appendChild(ta);
+        if (typeof ta.focus === 'function') ta.focus();
+        if (typeof ta.select === 'function') ta.select();
+        copiedOk = Boolean(document.execCommand('copy'));
+        if (typeof document.body.removeChild === 'function') {
+          document.body.removeChild(ta);
+        } else if (typeof ta.remove === 'function') {
+          ta.remove();
+        }
+      }
+    } catch (e) {
+      copiedOk = false;
+    }
+  }
+
+  if (!copiedOk) {
+    showStatus(t('tea_copy_err'), 'err', 'tea-session-inline-status');
+    return '';
+  }
 
   if (typeof pulseButtonConfirm === 'function') {
     pulseButtonConfirm(
@@ -2060,6 +2120,10 @@ async function copyPresentStudentsList() {
     'tea-session-inline-status'
   );
   return textOut;
+}
+
+function copyPresentStudentsToClipboard() {
+  return copyPresentStudentsList();
 }
 
 function getTeacherClassroomToolDayKey_() {
@@ -2151,18 +2215,42 @@ async function revokeCurrentSpotStudent() {
   const classKey = selectedTeacherClassId || 'DEFAULT';
   const saved = loadClassSpotState_(classKey);
   if (!saved || !saved.currentId) return;
+  const revokedId = String(saved.currentId);
   const list = (teacherState && teacherState.roster) || [];
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
-  const st = list.find(s => String(s.studentId) === String(saved.currentId));
-  const displayName = st ? formatProjectorDisplayName(st, list) : saved.currentId;
+  const st = list.find(s => String(s.studentId) === revokedId);
+  const displayName = st ? formatProjectorDisplayName(st, list) : revokedId;
   const revBtn = document.getElementById('btn-spot-revoke');
   if (revBtn) {
     revBtn.disabled = true;
     revBtn.textContent = stripRemainingEmojis(t('tea_spot_revoke_busy'));
   }
   try {
-    await teacherManualMark(saved.currentId, '-', p2Opened ? 'P2' : 'P1');
-    closeAppModal(true);
+    await teacherManualMark(revokedId, '-', p2Opened ? 'P2' : 'P1');
+    const updatedList = (teacherState && teacherState.roster) || [];
+    const updatedPresent = typeof getFinalPresentStudentsPool === 'function'
+      ? getFinalPresentStudentsPool(updatedList, p2Opened)
+      : updatedList.filter(s => s.status === 'P' || s.status === 'L');
+    const presentSet = new Set(updatedPresent.map(s => String(s.studentId)));
+    if (presentSet.has(revokedId)) {
+      if (revBtn) revBtn.textContent = stripRemainingEmojis(t('tea_spot_revoke_btn'));
+      return;
+    }
+    const oldIdx = saved.queueIds.indexOf(revokedId);
+    const nextQueue = saved.queueIds.filter(id => String(id) !== revokedId && presentSet.has(String(id)));
+    if (updatedPresent.length === 0) {
+      saveClassSpotState_(classKey, '', [], -1);
+      closeAppModal(true);
+    } else {
+      const baseIdx = oldIdx >= 0 ? oldIdx : Math.max(0, saved.cursor);
+      const finalQueue = nextQueue.length > 0
+        ? nextQueue
+        : shuffleIdsFisherYates_(updatedPresent.map(s => String(s.studentId)));
+      const nextCursor = baseIdx < finalQueue.length ? baseIdx : 0;
+      const nextId = finalQueue[nextCursor];
+      saveClassSpotState_(classKey, nextId, finalQueue, nextCursor);
+      triggerRandomSpotCheck('VIEW');
+    }
     showStatus(t('tea_spot_revoked_msg', { name: displayName }), 'warn');
   } finally {
     if (revBtn) revBtn.disabled = false;
@@ -2214,17 +2302,8 @@ function triggerRandomSpotCheck(actionMode = 'VIEW') {
     const existingIdx = saved.currentId ? queueIds.indexOf(saved.currentId) : -1;
     if (existingIdx !== -1) {
       cursor = existingIdx;
-    } else if (saved.currentId) {
-      const fallbackStu = list.find(s => String(s.studentId) === saved.currentId);
-      if (fallbackStu) {
-        presentMap[saved.currentId] = fallbackStu;
-        queueIds.unshift(saved.currentId);
-        cursor = 0;
-      } else {
-        cursor = 0;
-      }
     } else {
-      cursor = 0;
+      cursor = (cursor >= 0 && cursor < queueIds.length) ? cursor : 0;
     }
   }
 
@@ -2863,12 +2942,13 @@ function renderHistoryModalList() {
 
 function promptPastSessionConfirm(studentId, fullName, dayKey, dateLabel, sessionId, oldStatus, newStatus) {
   if (oldStatus === newStatus) return;
+  const targetClassId = getActiveTeacherClassSelection_();
   openConfirmModal(
     t('tea_past_confirm_title'),
     t('tea_past_confirm_body', { date: dateLabel, name: fullName, oldSt: oldStatus, newSt: newStatus }),
     t('tea_past_confirm_btn'),
     async () => {
-      await teacherMarkPastSession(studentId, dayKey, sessionId, newStatus);
+      await teacherMarkPastSession(studentId, dayKey, sessionId, newStatus, targetClassId);
     },
     {
       busyLabel: t('tea_past_confirm_busy')
@@ -2876,12 +2956,35 @@ function promptPastSessionConfirm(studentId, fullName, dayKey, dateLabel, sessio
   );
 }
 
-async function teacherMarkPastSession(studentId, dayKey, sessionId, newStatus) {
+async function teacherMarkPastSession(studentId, dayKey, sessionId, newStatus, explicitClassId = '') {
   const auth = getTeacherAuth();
-  const classId = document.getElementById('sel-tea-class').value || selectedTeacherClassId;
-  if (!auth || !classId || !studentId) return;
+  if (!auth) {
+    closeAppModal(true);
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  const classId = explicitClassId || getActiveTeacherClassSelection_();
+  if (!classId || !studentId) return;
 
   const rowDomId = `${studentId}_${dayKey}`;
+  const sidUpper = String(studentId || '').trim().toUpperCase();
+  const localMarksKey = `cc_stu_att_marks_${sidUpper}_${classId}`;
+  const prevLocalMarksRaw = safeGetLocal(localMarksKey, null);
+
+  let targetRosterRow = null;
+  let prevRosterStatus = undefined;
+  let targetHistItem = null;
+  let prevHistStatus = undefined;
+  if (teacherState && Array.isArray(teacherState.roster)) {
+    targetRosterRow = teacherState.roster.find(r => r && r.studentId === studentId) || null;
+    if (targetRosterRow) {
+      prevRosterStatus = targetRosterRow.status;
+      if (targetRosterRow.attendanceStats && Array.isArray(targetRosterRow.attendanceStats.history)) {
+        targetHistItem = targetRosterRow.attendanceStats.history.find(h => h && h.dayKey === dayKey) || null;
+        if (targetHistItem) prevHistStatus = targetHistItem.status;
+      }
+    }
+  }
 
   lastPulsedManualMark = {
     studentId: studentId,
@@ -2903,15 +3006,13 @@ async function teacherMarkPastSession(studentId, dayKey, sessionId, newStatus) {
   }
 
   if (teacherState && Array.isArray(teacherState.roster)) {
-    const st = teacherState.roster.find(r => r && r.studentId === studentId);
-    if (st) {
+    if (targetRosterRow) {
       const activeMeta = deriveActiveSessionDayMeta();
       if (activeMeta && activeMeta.dayKey === dayKey) {
-        st.status = newStatus;
+        targetRosterRow.status = newStatus;
       }
-      if (st.attendanceStats && Array.isArray(st.attendanceStats.history)) {
-        const hItem = st.attendanceStats.history.find(h => h && h.dayKey === dayKey);
-        if (hItem) hItem.status = newStatus;
+      if (targetHistItem) {
+        targetHistItem.status = newStatus;
       }
     }
     renderTeacherRoster();
@@ -2923,25 +3024,55 @@ async function teacherMarkPastSession(studentId, dayKey, sessionId, newStatus) {
     recordLocalStudentSessionMark(studentId, classId, dayKey, newStatus === '-' ? 'A' : newStatus, '');
   }
 
-  const res = await callBackend(auth.apiUrl, {
-    action: 'TEACHER_MANUAL_MARK',
-    teacherToken: auth.token,
-    classId: classId,
-    studentId: studentId,
-    status: newStatus,
-    targetDayKey: dayKey,
-    targetSessionId: sessionId
-  });
+  const reqId = typeof generateUUID === 'function' ? generateUUID() : newTeacherRequestId();
+  let res = null;
+  try {
+    res = await callBackend(auth.apiUrl, {
+      action: 'TEACHER_MANUAL_MARK',
+      requestId: reqId,
+      teacherToken: auth.token,
+      classId: classId,
+      studentId: studentId,
+      status: newStatus,
+      targetDayKey: dayKey,
+      targetSessionId: sessionId
+    });
+  } catch (err) {
+    res = { ok: false, code: 'ERR_NETWORK', message: err && err.message };
+  }
 
   if (res && res.ok) {
-    await applyTeacherState(res, false);
-    renderHistoryCalendarWidget();
-    renderHistoryModalList();
+    const curSelClass = getActiveTeacherClassSelection_();
+    if (!curSelClass || curSelClass === classId) {
+      await applyTeacherState(res);
+      renderHistoryCalendarWidget();
+      renderHistoryModalList();
+    }
     showStatus(
       t('tea_past_updated', { dayKey, status: newStatus, id: studentId }),
       'success',
       'tea-session-inline-status'
     );
+  } else {
+    lastPulsedManualMark = null;
+    if (targetRosterRow && prevRosterStatus !== undefined) {
+      targetRosterRow.status = prevRosterStatus;
+    }
+    if (targetHistItem && prevHistStatus !== undefined) {
+      targetHistItem.status = prevHistStatus;
+    }
+    if (prevLocalMarksRaw === null) {
+      safeRemoveLocal(localMarksKey);
+    } else {
+      safeSetLocal(localMarksKey, prevLocalMarksRaw);
+    }
+    const curSelClass = getActiveTeacherClassSelection_();
+    if (!curSelClass || curSelClass === classId) {
+      renderTeacherRoster();
+      renderHistoryCalendarWidget();
+      renderHistoryModalList();
+    }
+    showStatus(formatTeacherApiError_(res, 'tea_mark_update_err'), 'err');
   }
 }
 
@@ -3042,22 +3173,26 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
 }
 
 function unpublishClassroomGroupsFromModal() {
+  const targetClassId = getActiveTeacherClassSelection_();
   openConfirmModal(
     t('tea_grp_clear_title'),
     t('tea_grp_clear_body'),
     t('tea_grp_clear_confirm'),
     async () => {
-      const classKey = selectedTeacherClassId || 'DEFAULT';
-      currentDraftGroups = [];
-      clearClassGroupDraft_(classKey);
-      await publishClassroomGroupsToStudents(true);
-      closeAppModal(true);
+      const ok = await publishClassroomGroupsToStudents(true, targetClassId);
+      if (ok) {
+        closeAppModal(true);
+      }
     },
     {
       confirmClass: 'btn btn-danger',
       busyLabel: t('tea_grp_clear_busy')
     }
   );
+}
+
+async function clearGroupSplit(explicitClassId = '') {
+  return publishClassroomGroupsToStudents(true, explicitClassId);
 }
 
 function changeGroupMakerSize(newSize) {
@@ -3074,12 +3209,13 @@ function changeGroupMakerSize(newSize) {
 
 function openGroupMakerModal(forceShuffle = false) {
   const list = (teacherState && teacherState.roster) || [];
-  if (!selectedTeacherClassId || list.length === 0) {
+  const targetClassId = getActiveTeacherClassSelection_();
+  if (!targetClassId || list.length === 0) {
     showStatus(t('tea_grp_need_roster'), 'warn');
     return;
   }
 
-  const classKey = selectedTeacherClassId || 'DEFAULT';
+  const classKey = targetClassId || 'DEFAULT';
   if (!forceShuffle) {
     const savedDraft = loadClassGroupDraft_(classKey);
     const existingPublished = teacherState && teacherState.activeGroupSplit && Array.isArray(teacherState.activeGroupSplit.groups)
@@ -3107,7 +3243,7 @@ function openGroupMakerModal(forceShuffle = false) {
     '',
     t('tea_grp_send_btn'),
     async () => {
-      await publishClassroomGroupsToStudents(false);
+      await publishClassroomGroupsToStudents(false, targetClassId);
     },
     {
       wide: true,
@@ -3128,43 +3264,61 @@ function openGroupMakerModal(forceShuffle = false) {
   );
 }
 
-async function publishClassroomGroupsToStudents(clearGroups = false) {
+async function publishClassroomGroupsToStudents(clearGroups = false, explicitClassId = '') {
   const auth = getTeacherAuth();
-  const classId = document.getElementById('sel-tea-class').value || selectedTeacherClassId;
-  if (!auth || !classId) return;
+  if (!auth) {
+    closeAppModal(true);
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return false;
+  }
+  const classId = explicitClassId || getActiveTeacherClassSelection_();
+  if (!classId) return false;
 
-  const res = await callBackend(auth.apiUrl, {
-    action: 'TEACHER_PUBLISH_GROUPS',
-    teacherToken: auth.token,
-    classId: classId,
-    clear: Boolean(clearGroups),
-    groupSize: currentDraftGroupSize,
-    groups: clearGroups ? [] : currentDraftGroups.map(g => ({
-      groupNumber: g.groupNumber,
-      members: (g.members || []).map(m => ({
-        studentId: m.studentId,
-        fullName: m.fullName
+  let res = null;
+  try {
+    res = await callBackend(auth.apiUrl, {
+      action: 'TEACHER_PUBLISH_GROUPS',
+      teacherToken: auth.token,
+      classId: classId,
+      clear: Boolean(clearGroups),
+      groupSize: currentDraftGroupSize,
+      groups: clearGroups ? [] : currentDraftGroups.map(g => ({
+        groupNumber: g.groupNumber,
+        members: (g.members || []).map(m => ({
+          studentId: m.studentId,
+          fullName: m.fullName
+        }))
       }))
-    }))
-  });
+    });
+  } catch (err) {
+    res = { ok: false, code: 'ERR_NETWORK', message: err && err.message };
+  }
 
   if (res && res.ok) {
-    if (teacherState) {
+    const sentCount = currentDraftGroups.length;
+    if (clearGroups) {
+      currentDraftGroups = [];
+      clearClassGroupDraft_(classId || 'DEFAULT');
+    }
+    const curSelClass = getActiveTeacherClassSelection_();
+    if (teacherState && (!curSelClass || curSelClass === classId)) {
       teacherState.activeGroupSplit = res.activeGroupSplit || null;
     }
     showStatus(
-      clearGroups ? t('tea_grp_cleared_msg') : t('tea_grp_sent_msg', { count: currentDraftGroups.length }),
+      clearGroups ? t('tea_grp_cleared_msg') : t('tea_grp_sent_msg', { count: sentCount }),
       'success',
       'tea-session-inline-status'
     );
+    return true;
   } else {
     showStatus(
       res && res.code
-        ? formatServerMessage(res.code, res.params || {}, res.message || '')
+        ? formatTeacherApiError_(res, 'tea_grp_send_err')
         : t('tea_grp_send_err'),
       'err',
       'tea-session-inline-status'
     );
+    return false;
   }
 }
 
@@ -3241,8 +3395,12 @@ function updateTeacherLiveCountersFromRoster() {
 
 async function teacherManualMark(studentId, status, explicitTargetRound = '', silent = false) {
   const auth = getTeacherAuth();
-  const classId = document.getElementById('sel-tea-class').value || selectedTeacherClassId;
-  if (!auth || !classId) return;
+  if (!auth) {
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  const classId = getActiveTeacherClassSelection_();
+  if (!classId) return;
   if (teacherState && !teacherState.activeSession) {
     showStatus(t('tea_mark_no_session_today'), 'warn', 'tea-session-inline-status');
     return;
@@ -3385,17 +3543,23 @@ async function teacherManualMark(studentId, status, explicitTargetRound = '', si
   delete pendingManualMarks[studentId];
 
   if (res && res.ok) {
-    await applyTeacherState(res, false);
+    const curSelClass = getActiveTeacherClassSelection_();
+    if (!curSelClass || curSelClass === classId) {
+      await applyTeacherState(res);
+    }
   } else {
     if (!silent && typeof hideUndoToast === 'function') hideUndoToast();
     if (prevSnapshot && teacherState && Array.isArray(teacherState.roster)) {
       const targetRow = teacherState.roster.find(r => r && r.studentId === studentId);
       if (targetRow) Object.assign(targetRow, prevSnapshot);
-      updateTeacherLiveCountersFromRoster();
-      renderTeacherRoster();
+      const curSelClass = getActiveTeacherClassSelection_();
+      if (!curSelClass || curSelClass === classId) {
+        updateTeacherLiveCountersFromRoster();
+        renderTeacherRoster();
+      }
     }
     showStatus(
-      res && res.code ? formatServerMessage(res.code, res.params || {}, res.message || '') : t('tea_mark_update_err'),
+      res && res.code ? formatTeacherApiError_(res, 'tea_mark_update_err') : t('tea_mark_update_err'),
       'err',
       'tea-session-inline-status'
     );
@@ -3407,7 +3571,11 @@ async function teacherManualMark(studentId, status, explicitTargetRound = '', si
 
 function teacherResetStudentDevice(studentId, btnEl = null) {
   const auth = getTeacherAuth();
-  if (!auth || !studentId) return;
+  if (!auth) {
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  if (!studentId) return;
   const targetBtn = btnEl || document.getElementById(`btn-unlock-${studentId}`);
   if (targetBtn && targetBtn.disabled) return;
   const roster = (teacherState && Array.isArray(teacherState.roster)) ? teacherState.roster : [];
@@ -3431,7 +3599,11 @@ function teacherResetStudentDevice(studentId, btnEl = null) {
 
 async function executeTeacherResetStudentDevice(studentId, btnEl = null) {
   const auth = getTeacherAuth();
-  if (!auth || !studentId) return;
+  if (!auth) {
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  if (!studentId) return;
   const targetBtn = btnEl || document.getElementById(`btn-unlock-${studentId}`);
   if (targetBtn) targetBtn.disabled = true;
   try {
@@ -3461,7 +3633,7 @@ async function executeTeacherResetStudentDevice(studentId, btnEl = null) {
       refreshTeacherState(true);
     } else {
       showStatus(
-        res && (res.code || res.message) ? formatServerMessage(res.code, res.params, res.message) : t('tea_unlock_err'),
+        res && (res.code || res.message) ? formatTeacherApiError_(res, 'tea_unlock_err') : t('tea_unlock_err'),
         'warn',
         'tea-session-inline-status'
       );
@@ -3475,8 +3647,12 @@ async function teacherToggleRegGate() {
   const regBtn = document.getElementById('btn-reg-gate-toggle');
   if (regBtn && regBtn.disabled) return;
   const auth = getTeacherAuth();
-  const classId = document.getElementById('sel-tea-class').value;
-  if (!auth || !classId) {
+  if (!auth) {
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  const classId = getActiveTeacherClassSelection_();
+  if (!classId) {
     showStatus(t('tea_select_class_first'), 'warn', 'tea-admin-inline-status');
     return;
   }
@@ -3489,7 +3665,10 @@ async function teacherToggleRegGate() {
       classId: classId
     });
     if (res && res.ok) {
-      await applyTeacherState(res, false);
+      const curSelClass = getActiveTeacherClassSelection_();
+      if (!curSelClass || curSelClass === classId) {
+        await applyTeacherState(res);
+      }
       const updatedCfg = (res.classes || []).find(c => c && c.classId === classId);
       const isRegOpen = Boolean(updatedCfg && updatedCfg.regOpen);
       if (typeof pulseButtonConfirm === 'function') {
@@ -3502,7 +3681,11 @@ async function teacherToggleRegGate() {
         );
       }
       showStatus(t('tea_reg_updated'), 'success', 'tea-admin-inline-status');
+    } else {
+      showStatus(formatTeacherApiError_(res), 'err', 'tea-admin-inline-status');
     }
+  } catch (err) {
+    showStatus(formatTeacherApiError_({ ok: false, code: 'ERR_NETWORK', message: err && err.message }), 'err', 'tea-admin-inline-status');
   } finally {
     if (regBtn) regBtn.disabled = false;
   }
@@ -3512,8 +3695,11 @@ async function teacherRebuildSheet() {
   const syncBtn = document.getElementById('btn-tea-rebuild-sheet');
   if (syncBtn && syncBtn.disabled) return;
   const auth = getTeacherAuth();
-  const classId = document.getElementById('sel-tea-class').value;
-  if (!auth) return;
+  if (!auth) {
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  const classId = getActiveTeacherClassSelection_();
   if (syncBtn) {
     clearButtonPulseState(syncBtn);
     syncBtn.disabled = true;
@@ -3815,8 +4001,12 @@ async function saveTeacherRules() {
   const btn = document.getElementById('btn-rules-save');
   if (btn && btn.disabled) return;
   const auth = getTeacherAuth();
-  const classId = document.getElementById('sel-tea-class').value;
-  if (!auth || !classId) {
+  if (!auth) {
+    handleExpiredTeacherAuthIfDashboardVisible_();
+    return;
+  }
+  const classId = getActiveTeacherClassSelection_();
+  if (!classId) {
     showStatus(t('tea_select_class_first'), 'warn', 'tea-rules-inline-status');
     return;
   }
@@ -3840,11 +4030,14 @@ async function saveTeacherRules() {
     if (res && res.ok) {
       rulesPanelKey = '';
       const changedCount = previewAttendanceRuleChange((teacherState && teacherState.roster) || [], rulesPanelSaved, readRulesForm_()).length;
-      await applyTeacherState(res, false);
+      const curSelClass = getActiveTeacherClassSelection_();
+      if (!curSelClass || curSelClass === classId) {
+        await applyTeacherState(res);
+      }
       const tail = changedCount > 0 ? t('tea_rules_saved_tail', { count: changedCount }) : '';
       showStatus(t('tea_rules_saved') + tail, 'success', 'tea-rules-inline-status');
     } else {
-      showStatus(formatServerMessage(res && res.code ? res.code : 'ERR_NETWORK'), 'err', 'tea-rules-inline-status');
+      showStatus(formatTeacherApiError_(res), 'err', 'tea-rules-inline-status');
     }
   } catch (e) {
     showStatus(t('tea_rules_save_err'), 'err', 'tea-rules-inline-status');

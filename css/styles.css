@@ -419,7 +419,6 @@ select.unselected-warning {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  flex-wrap: balance;
   margin-top: 8px;
 }
 
@@ -849,7 +848,6 @@ select.unselected-warning {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  flex-wrap: balance;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -863,7 +861,6 @@ select.unselected-warning {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  flex-wrap: balance;
 }
 
 .filter-tab {
@@ -1937,8 +1934,8 @@ select.unselected-warning {
 
 .btn-pulse-success,
 .btn-pulse-success:disabled {
-  background: #16a34a !important;
-  border-color: #15803d !important;
+  background: #15803d !important;
+  border-color: #166534 !important;
   color: #ffffff !important;
   opacity: 1 !important;
 }
@@ -1988,12 +1985,12 @@ select.unselected-warning {
 
 .btn-checkin-hero.btn-checkin-done-P,
 .btn-checkin-hero.btn-checkin-done-P:disabled {
-  background: #16a34a !important;
-  border-color: #15803d !important;
+  background: #15803d !important;
+  border-color: #166534 !important;
   color: #ffffff !important;
   opacity: 1 !important;
   cursor: default !important;
-  box-shadow: 0 2px 6px rgba(22, 163, 74, 0.24) !important;
+  box-shadow: 0 2px 6px rgba(21, 128, 61, 0.24) !important;
 }
 
 .btn-checkin-hero.btn-checkin-done-L,
@@ -2561,6 +2558,7 @@ select.unselected-warning {
   pointer-events: none;
   width: 1px;
   height: 1px;
+  font-size: 16px;
 }
 
 .stu-p2-pin-footer {

@@ -422,7 +422,7 @@ check('3.1: currentLang / isEn only appear in allowed core/VM-compat locations',
     const violations = [];
     src.split(/\r?\n/).forEach((line, idx) => {
       const code = line.replace(/\/\/.*$/, '');
-      if (/\bcurrentLang\b|\bisEn\b/.test(code)) {
+      if (/\bcurrentLang\b|\bisEn\b|getUiLang_\s*\(\s*\)\s*[!=]==?\s*['"](?:en|vi)['"]/.test(code)) {
         if (!allowedPred(line, idx + 1)) {
           violations.push(`${file}:${idx + 1}: ${line.trim()}`);
         }
@@ -444,11 +444,13 @@ check('3.1: currentLang / isEn only appear in allowed core/VM-compat locations',
     line.includes("I18N[currentLang].ERR_SERVER_BUSY")
   );
 
-  // teacher.js: only anchorPendingLine VM-compat signature/guard
+  // teacher.js: only anchorPendingLine VM-compat signature/guard & numeric/date format helpers
   checkLines(teacherJs, 'js/teacher.js', (line) =>
     line.includes('function anchorPendingLine(code, confirmedCount, isEn)') ||
     line.includes("typeof isEn === 'boolean'") ||
-    line.includes("typeof isEn !== 'boolean'")
+    line.includes("typeof isEn !== 'boolean'") ||
+    line.includes("const useEn = typeof forceEn === 'boolean'") ||
+    line.includes("date: getUiLang_() === 'en' ? dayKey")
   );
 
   // attendance-rules.js: only describeAttendanceRules(rulesIn, isEn) shared engine
@@ -558,20 +560,25 @@ check('5.1: maybeScheduleSilentVersionReload_ reloads once on mismatch and enfor
   const { ctx, ss } = buildScheduleContext({ reloadSpy: () => reloads++ });
 
   // Matching version -> no reload
-  assert.strictEqual(ctx.maybeScheduleSilentVersionReload_('3.15.0'), false);
+  const curVer = (scheduleJs.match(/const\s+CLIENT_APP_VERSION\s*=\s*'([\d.]+)'/) || [])[1] || '3.15.1';
+  assert.strictEqual(ctx.maybeScheduleSilentVersionReload_(curVer), false);
   assert.strictEqual(reloads, 0);
 
   // Empty version -> no reload
   assert.strictEqual(ctx.maybeScheduleSilentVersionReload_(''), false);
   assert.strictEqual(reloads, 0);
 
-  // New version when idle -> reloads once & sets sessionStorage guard
-  assert.strictEqual(ctx.maybeScheduleSilentVersionReload_('3.14.5'), true);
+  // Older version -> no downgrade reload (Step 15 compareSemver_)
+  assert.strictEqual(ctx.maybeScheduleSilentVersionReload_('3.14.5'), false);
+  assert.strictEqual(reloads, 0);
+
+  // Newer version when idle -> reloads once & sets sessionStorage guard
+  assert.strictEqual(ctx.maybeScheduleSilentVersionReload_('3.99.5'), true);
   assert.strictEqual(reloads, 1);
-  assert.strictEqual(ss.getItem('cc_ver_reloaded_3.14.5'), '1');
+  assert.strictEqual(ss.getItem('cc_ver_reloaded_3.99.5'), '1');
 
   // Repeat call for same version -> blocked by sessionStorage loop guard
-  assert.strictEqual(ctx.maybeScheduleSilentVersionReload_('3.14.5'), false);
+  assert.strictEqual(ctx.maybeScheduleSilentVersionReload_('3.99.5'), false);
   assert.strictEqual(reloads, 1);
 });
 
@@ -602,34 +609,34 @@ check('5.2: maybeScheduleSilentVersionReload_ defers on every busy signal & flus
   busyCases.forEach(([label, setBusy, clearBusy]) => {
     win._pendingReloadVersion = '';
     setBusy();
-    const res = ctx.maybeScheduleSilentVersionReload_('3.14.6');
+    const res = ctx.maybeScheduleSilentVersionReload_('3.99.6');
     assert.strictEqual(res, false, 'Expected deferral when ' + label);
     assert.strictEqual(reloads, 0, 'Must not reload when ' + label);
-    assert.strictEqual(win._pendingReloadVersion, '3.14.6', 'Must store _pendingReloadVersion when ' + label);
+    assert.strictEqual(win._pendingReloadVersion, '3.99.6', 'Must store _pendingReloadVersion when ' + label);
     clearBusy();
   });
 
   // Flush on closeAppModal
   els['app-modal'].classList.remove('hidden');
-  win._pendingReloadVersion = '3.14.7';
+  win._pendingReloadVersion = '3.99.7';
   ctx.closeAppModal(true);
   assert.strictEqual(reloads, 1, 'closeAppModal must flush pending reload');
 
   // Flush on closeConfirmModal
   els['confirm-modal'].classList.remove('hidden');
-  win._pendingReloadVersion = '3.14.8';
+  win._pendingReloadVersion = '3.99.8';
   ctx.closeConfirmModal(true);
   assert.strictEqual(reloads, 2, 'closeConfirmModal must flush pending reload');
 
   // Flush on closeCenterModal
   els['center-modal'].classList.remove('hidden');
-  win._pendingReloadVersion = '3.14.9';
+  win._pendingReloadVersion = '3.99.9';
   ctx.closeCenterModal(true);
   assert.strictEqual(reloads, 3, 'closeCenterModal must flush pending reload');
 
   // Flush on cancelStudentPin10sModal
   els['stu-p2-pin-box'].classList.remove('hidden');
-  win._pendingReloadVersion = '3.14.10';
+  win._pendingReloadVersion = '3.99.10';
   ctx.cancelStudentPin10sModal();
   assert.strictEqual(reloads, 4, 'cancelStudentPin10sModal must flush pending reload');
 });
@@ -694,26 +701,29 @@ check('6.1: ensureClassInStudentProfile_ preserves existing activeSessionId when
 // ---------------------------------------------------------------------------
 console.log('--- 7. Version Sync (3.15.0) ---');
 
-check('7.1: Exactly one code3.15.0.text and full version alignment across all artifacts', () => {
+check('7.1: Exactly one versioned code<X.Y.Z>.text and full version alignment across all artifacts', () => {
+  const curVer = (scheduleJs.match(/const\s+CLIENT_APP_VERSION\s*=\s*'([\d.]+)'/) || [])[1] || '3.15.1';
+  const escVer = curVer.replace(/\./g, '\\.');
   const codeFiles = fs.readdirSync(ROOT).filter(f => /^code\d+\.\d+\.\d+\.text$/.test(f));
-  assert.deepStrictEqual(codeFiles, ['code3.15.0.text'], 'Expected only code3.15.0.text, got ' + JSON.stringify(codeFiles));
-  const codeSrc = fs.readFileSync(path.join(ROOT, 'code3.15.0.text'), 'utf8');
-  assert.ok(/const\s+SYSTEM_VERSION\s*=\s*'3\.15\.0'/.test(codeSrc), 'SYSTEM_VERSION must be 3.15.0');
+  assert.deepStrictEqual(codeFiles, [`code${curVer}.text`], `Expected only code${curVer}.text, got ` + JSON.stringify(codeFiles));
+  const codeSrc = fs.readFileSync(path.join(ROOT, `code${curVer}.text`), 'utf8');
+  assert.ok(new RegExp(`const\\s+SYSTEM_VERSION\\s*=\\s*'${escVer}'`).test(codeSrc), `SYSTEM_VERSION must be ${curVer}`);
 
-  assert.ok(syncTxt.includes('(v3.15.0)'), 'sync.txt header must specify (v3.15.0)');
-  assert.ok(syncTxt.includes('code3.15.0.text'), 'sync.txt must reference code3.15.0.text');
+  assert.ok(syncTxt.includes(`(v${curVer})`), `sync.txt header must specify (v${curVer})`);
+  assert.ok(syncTxt.includes(`code${curVer}.text`), `sync.txt must reference code${curVer}.text`);
 
-  const cssVerMatches = indexHtml.match(/\?v=3\.15\.0/g) || [];
-  assert.strictEqual(cssVerMatches.length, 5, 'index.html must have 5 ?v=3.15.0 cache-busters');
-  assert.ok(!/\?v=3\.14\.\d+/.test(indexHtml), 'No stale ?v=3.14.x query strings allowed in index.html');
+  const cssVerMatches = indexHtml.match(new RegExp(`\\?v=${escVer}`, 'g')) || [];
+  assert.strictEqual(cssVerMatches.length, 5, `index.html must have 5 ?v=${curVer} cache-busters`);
+  const allVerQ = indexHtml.match(/\?v=([\d.]+)/g) || [];
+  assert.ok(allVerQ.every(q => q === `?v=${curVer}`), 'Every ?v= query string in index.html must match ' + curVer + ', got ' + JSON.stringify(allVerQ));
 
-  assert.ok(/const\s+CLIENT_APP_VERSION\s*=\s*'3\.15\.0'/.test(scheduleJs), 'CLIENT_APP_VERSION must be 3.15.0');
-  assert.ok(scheduleJs.includes('(v3.15.0)'), 'js/schedule-config.js header must be v3.15.0');
-  assert.ok(studentJs.includes('v3.15.0'), 'js/student.js header must be v3.15.0');
-  assert.ok(teacherJs.includes('v3.15.0') && teacherJs.includes("codeFile: 'code3.15.0.text'"), 'js/teacher.js must reference v3.15.0 and code3.15.0.text');
+  assert.ok(new RegExp(`const\\s+CLIENT_APP_VERSION\\s*=\\s*'${escVer}'`).test(scheduleJs), `CLIENT_APP_VERSION must be ${curVer}`);
+  assert.ok(scheduleJs.includes(`(v${curVer})`), `js/schedule-config.js header must be v${curVer}`);
+  assert.ok(studentJs.includes(`v${curVer}`), `js/student.js header must be v${curVer}`);
+  assert.ok(teacherJs.includes(`v${curVer}`), `js/teacher.js must reference v${curVer}`);
 
-  assert.ok(changelogMd.includes('v3.15.0'), 'changelog.md must document v3.15.0');
-  assert.ok(changelogMd.includes('?v=3.15.0'), 'changelog.md Quick Comparison must reference ?v=3.15.0');
+  assert.ok(changelogMd.includes(`v${curVer}`), `changelog.md must document v${curVer}`);
+  assert.ok(changelogMd.includes(`?v=${curVer}`), `changelog.md Quick Comparison must reference ?v=${curVer}`);
 });
 
 check('7.2: Sticky Group Maker & Random Spot Check only shuffle on explicit Shuffle click and persist across modal/tab reopens', () => {

@@ -1,9 +1,9 @@
 /**
  * ============================================================================
- * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.15.0)
+ * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.15.1)
  * ============================================================================
  */
-const CLIENT_APP_VERSION = '3.15.0';
+const CLIENT_APP_VERSION = '3.15.1';
 const DEFAULT_LECTURER_API = 'https://script.google.com/macros/s/AKfycbyzXVAiaDpcvV4e8upgie6-yM_p7GOgjF5RhP3wmii6Hnx4s5xQZaPweZiPtbBYpO8q/exec';
 const LEGACY_LECTURER_APIS = [
   'https://script.google.com/macros/s/AKfycbzZjnmd3XzGpdccZLPKzxRy84V9KTE8rdI3Y7oSFbZTfv_Fo9sfGbMDHmoG7_4itfmX/exec',
@@ -404,6 +404,11 @@ function doesClassMatchIdentifier(classObj, targetIdOrAlias) {
  */
 function ingestServerScheduleData(res) {
   if (!res) return;
+  const srvClock = Number(res.serverNowMs || res.serverTimeMs || 0);
+  if (Number.isFinite(srvClock) && srvClock > 0) {
+    ccsServerClockOffsetMs = srvClock - Date.now();
+    if (typeof window !== 'undefined' && window) window.ccsServerClockOffsetMs = ccsServerClockOffsetMs;
+  }
   if (typeof res.todayKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(res.todayKey)) {
     const lp = formatLocalDateKey_(new Date()).split('-').map(Number);
     const sp = res.todayKey.split('-').map(Number);
@@ -670,6 +675,8 @@ const I18N = {
     aria_student_id: "Mã số sinh viên",
     aria_tea_class: "Lớp học phần",
     aria_roster_search: "Tìm sinh viên",
+    aria_stu_pin10: "Mã PIN 4 số điểm danh Phiên 2",
+    aria_center_coords: "Tọa độ hoặc liên kết Google Maps tâm lớp học",
     stu_course_title: "Thông tin Sinh viên",
     stu_select_lecturer: "Giảng viên:",
     stu_select_class: "Lớp học phần:",
@@ -740,6 +747,21 @@ const I18N = {
     ERR_TIMEOUT: "[QUÁ THỜI GIAN] Máy chủ phản hồi quá lâu. Vui lòng thử lại.",
     ERR_PIN_ROUND1: "[CHỈ PHIÊN 2] Chế độ mã PIN 10 giây chỉ áp dụng cho Phiên 2.",
     ERR_AUTH_LOCKED: "[TẠM KHÓA] Nhập sai mã 6 số quá nhiều lần. Vui lòng thử lại sau {mins} phút.",
+    ERR_REVOKED_BY_TEACHER: "[ĐÃ HỦY ĐIỂM DANH] Giảng viên đã hủy điểm danh và khóa nộp lại trong phiên này.",
+    ERR_INVALID_INPUT: "[DỮ LIỆU KHÔNG HỢP LỆ] Dữ liệu gửi lên không hợp lệ. Vui lòng kiểm tra và thử lại.",
+    ERR_UNKNOWN: "[LỖI HỆ THỐNG] Đã xảy ra lỗi chưa xác định. Vui lòng thử lại.",
+    ERR_SERVER_EXCEPTION: "[LỖI MÁY CHỦ] Máy chủ gặp sự cố khi xử lý yêu cầu. Vui lòng thử lại sau giây lát.",
+    ERR_STUDENT_NOT_REGISTERED: "[CHƯA LIÊN KẾT THIẾT BỊ] Mã số sinh viên này chưa đăng ký thiết bị. Vui lòng liên kết thiết bị trước khi điểm danh.",
+    ERR_INVALID_RULES: "[QUY CHẾ KHÔNG HỢP LỆ] Thông số quy chế chuyên cần nằm ngoài phạm vi cho phép.",
+    ERR_CENTER_REQUIRED: "[CHƯA ĐẶT TÂM LỚP] Vui lòng đặt tâm phòng học cho lớp này trước khi mở phiên điểm danh.",
+    ERR_UNKNOWN_ACTION: "[LỆNH KHÔNG HỢP LỆ] Máy chủ không nhận diện được thao tác yêu cầu.",
+    ERR_SESSION_TODAY_EXISTS: "[ĐÃ CÓ PHIÊN HÔM NAY] Lớp này đã mở Phiên 1 trong hôm nay. Vui lòng dùng Gia hạn (+2p) hoặc Mở điểm danh Phiên 2.",
+    ERR_INVALID_SUBACTION: "[THAO TÁC KHÔNG HỢP LỆ] Lệnh điều khiển phiên không hợp lệ.",
+    ERR_RULES_STORAGE: "[ĐẦY BỘ NHỚ CẤU HÌNH] Không thể lưu quy chế chuyên cần do vượt hạn mức bộ nhớ máy chủ.",
+    ERR_EMPTY_BODY: "[THIẾU DỮ LIỆU] Yêu cầu gửi lên không có nội dung.",
+    ERR_NO_P1_SESSION: "[CHƯA CÓ PHIÊN 1] Lớp này chưa mở Phiên 1 trong hôm nay.",
+    ERR_NO_P2_SESSION: "[CHƯA CÓ PHIÊN 2] Lớp này chưa mở Phiên 2 trong hôm nay.",
+    ERR_PAYLOAD_TOO_LARGE: "[DỮ LIỆU QUÁ LỚN] Nội dung gửi lên vượt giới hạn cho phép.",
     DEVICE_RESET_OK: "[ĐÃ MỞ KHÓA] Đã đặt lại khóa thiết bị cho sinh viên {id}.",
     btn_open_external_browser: "Mở ngay bằng trình duyệt chính",
     btn_copy_browser_url: "Sao chép link mở Safari / Chrome",
@@ -821,10 +843,10 @@ const I18N = {
     stu_group_you: "Bạn",
     stu_group_header: "Nhóm thảo luận trên lớp: Nhóm {num}",
     stu_group_members_unit: "thành viên",
-    stu_att_ban_manual: "Đã xử lý cấm thi trên danh sách lớp (Điểm CC: {score}đ • Vắng quy đổi: {equiv} buổi)",
-    stu_att_ban_rule: "Điểm chuyên cần: {score}đ • Vắng quy đổi: {equiv}{limit} buổi (Vượt mức quy định)",
+    stu_att_ban_manual: "Đã xử lý cấm thi trên danh sách lớp (Điểm CC: {score}/{base}đ • Vắng quy đổi: {equiv} buổi)",
+    stu_att_ban_rule: "Điểm chuyên cần: {score}/{base}đ • Vắng quy đổi: {equiv}{limit} buổi (Vượt mức quy định)",
     stu_att_ban_badge: "CẤM THI",
-    stu_att_warn_text: "Điểm chuyên cần: {score}đ • Vắng quy đổi: {equiv}{limit} buổi — Cảnh báo sát mức cấm thi!",
+    stu_att_warn_text: "Điểm chuyên cần: {score}/{base}đ • Vắng quy đổi: {equiv}{limit} buổi — Cảnh báo sát mức cấm thi!",
     stu_att_warn_badge: "CẢNH BÁO",
     stu_att_late_deduct: "Đi trễ (-{deduct}đ)",
     stu_att_excused_deduct: "Có phép (-{deduct}đ, {ratio}x)",
@@ -855,6 +877,7 @@ const I18N = {
     stu_onboard_verifying: "Đang xác thực mã số sinh viên với máy chủ...",
     stu_onboard_net_err: "Không kết nối được tới máy chủ. Vui lòng kiểm tra mạng.",
     stu_onboard_linked_btn: "ĐÃ LIÊN KẾT THIẾT BỊ",
+    stu_onboard_custom_api_warn: "Liên kết này trỏ tới máy chủ riêng (không phải máy chủ mặc định). Bạn chỉ nên xác nhận nếu đây đúng là đường dẫn do Giảng viên của bạn cung cấp.",
     stu_pin_gps_banner_fmt: "Đã khóa tọa độ GPS{accPart} • Nhập 4 số trên bảng chiếu",
     stu_pin_no_paste: "Vui lòng bấm trực tiếp từng chữ số trên bảng chiếu (không dán mã).",
     stu_pin_locking_gps: "Đang khóa vị trí GPS trước khi nhập PIN...",
@@ -949,7 +972,8 @@ const I18N = {
     tea_ctrl_extending: "Đang cộng thêm 2 phút cho phiên điểm danh...",
     tea_ctrl_closing: "Đang đóng phiên điểm danh...",
     tea_ctrl_deleting: "Đang xóa phiên mở nhầm...",
-    tea_ctrl_legacy_cancel_warn: "Đã dừng phiên và xóa điểm danh tạm thời, nhưng Apps Script (Code.gs) trên Google Sheet của bạn đang ở bản Deploy cũ (v3.6.0) chưa có lệnh xóa dòng phiên. Vui lòng dán bản {codeFile} mới vào Apps Script -> Deploy -> Manage deployments -> Edit -> New version!",
+    tea_copy_err: "Không thể sao chép danh sách vào bộ nhớ tạm.",
+    tea_pair_custom_api_warn: "Liên kết ghép nối này trỏ tới máy chủ riêng (không phải máy chủ mặc định). Chỉ xác nhận nếu đây đúng là đường dẫn từ Master Sheet của bạn.",
     tea_ctrl_extended_btn: "ĐÃ +2 PHÚT",
     tea_ctrl_extended_msg: "Đã cộng thêm 2 phút cho phiên điểm danh.",
     tea_ctrl_r2_opened_msg: "Đã mở điểm danh Phiên 2 ({mode}).",
@@ -1109,6 +1133,8 @@ const I18N = {
     aria_student_id: "Student ID",
     aria_tea_class: "Course Section",
     aria_roster_search: "Search students",
+    aria_stu_pin10: "4-digit Round 2 attendance PIN",
+    aria_center_coords: "Classroom center coordinates or Google Maps link",
     stu_course_title: "Student Information",
     stu_select_lecturer: "Lecturer:",
     stu_select_class: "Course Section:",
@@ -1179,6 +1205,21 @@ const I18N = {
     ERR_TIMEOUT: "[TIMEOUT] The server took too long to respond. Please try again.",
     ERR_PIN_ROUND1: "[ROUND 2 ONLY] The 10-second PIN mode only applies to Round 2.",
     ERR_AUTH_LOCKED: "[TEMPORARILY LOCKED] Too many incorrect 6-digit codes. Please try again in {mins} minutes.",
+    ERR_REVOKED_BY_TEACHER: "[ATTENDANCE REVOKED] The lecturer revoked your attendance and locked re-submission for this session.",
+    ERR_INVALID_INPUT: "[INVALID INPUT] The submitted data is invalid. Please check and try again.",
+    ERR_UNKNOWN: "[SYSTEM ERROR] An unexpected error occurred. Please try again.",
+    ERR_SERVER_EXCEPTION: "[SERVER ERROR] The server encountered an error while processing your request. Please try again shortly.",
+    ERR_STUDENT_NOT_REGISTERED: "[NOT REGISTERED] This Student ID has no linked device yet. Please link your device before checking in.",
+    ERR_INVALID_RULES: "[INVALID POLICY] Attendance policy values are outside the allowed range.",
+    ERR_CENTER_REQUIRED: "[CENTER REQUIRED] Please set the classroom center before opening an attendance session.",
+    ERR_UNKNOWN_ACTION: "[UNKNOWN ACTION] The server did not recognize the requested action.",
+    ERR_SESSION_TODAY_EXISTS: "[SESSION ALREADY EXISTS] Round 1 was already opened for this class today. Please use Extend (+2m) or Open Round 2.",
+    ERR_INVALID_SUBACTION: "[INVALID COMMAND] The session control sub-action is invalid.",
+    ERR_RULES_STORAGE: "[STORAGE QUOTA FULL] Cannot save attendance policy because server property storage is full.",
+    ERR_EMPTY_BODY: "[EMPTY REQUEST] The request body is empty.",
+    ERR_NO_P1_SESSION: "[NO ROUND 1 SESSION] Round 1 has not been opened for this class today.",
+    ERR_NO_P2_SESSION: "[NO ROUND 2 SESSION] Round 2 has not been opened for this class today.",
+    ERR_PAYLOAD_TOO_LARGE: "[PAYLOAD TOO LARGE] The submitted request exceeds the allowed size limit.",
     DEVICE_RESET_OK: "[UNLOCKED] Device lock has been reset for Student ID {id}.",
     btn_open_external_browser: "Open in main browser",
     btn_copy_browser_url: "Copy link for Safari / Chrome",
@@ -1262,7 +1303,7 @@ const I18N = {
     stu_group_members_unit: "members",
     stu_att_ban_manual: "Marked ineligible for exam on official class sheet (Score: {score}/{base} • Equiv. absences: {equiv}x)",
     stu_att_ban_rule: "Score: {score}/{base} • Equivalent absences: {equiv}{limit} sessions (Exceeds permitted limit)",
-    stu_att_ban_badge: "EXAM BANNED (CẤM THI)",
+    stu_att_ban_badge: "EXAM BANNED",
     stu_att_warn_text: "Score: {score}/{base} • Equiv. absences: {equiv}{limit} sessions — Near exam ban threshold!",
     stu_att_warn_badge: "WARNING",
     stu_att_late_deduct: "Late (-{deduct}pt)",
@@ -1294,6 +1335,7 @@ const I18N = {
     stu_onboard_verifying: "Verifying Student ID with server...",
     stu_onboard_net_err: "Cannot connect to server. Please check your network.",
     stu_onboard_linked_btn: "DEVICE LINKED",
+    stu_onboard_custom_api_warn: "This link points to a custom server endpoint (different from the default server). Only confirm if this link was provided by your lecturer.",
     stu_pin_gps_banner_fmt: "GPS Locked{accPart} • Enter 4 digits on projector",
     stu_pin_no_paste: "Please type each digit directly from the projector (pasting is disabled).",
     stu_pin_locking_gps: "Locking live GPS before PIN entry...",
@@ -1388,7 +1430,8 @@ const I18N = {
     tea_ctrl_extending: "Adding +2 minutes to session...",
     tea_ctrl_closing: "Closing attendance session...",
     tea_ctrl_deleting: "Deleting mistaken session...",
-    tea_ctrl_legacy_cancel_warn: "Closed session & cleared marks, but your Google Sheet's Apps Script (Code.gs) is still on an older deployment (v3.6.0). Please paste the latest {codeFile} into Apps Script -> Deploy -> Manage deployments -> Edit -> New version to completely delete mistaken session rows.",
+    tea_copy_err: "Could not copy the list to clipboard.",
+    tea_pair_custom_api_warn: "This pairing link points to a custom server endpoint (different from the default server). Only confirm if this link is from your own Master Sheet.",
     tea_ctrl_extended_btn: "+2 MINS ADDED",
     tea_ctrl_extended_msg: "Extended attendance window by +2 minutes.",
     tea_ctrl_r2_opened_msg: "Opened Round 2 verification check-in ({mode}).",
@@ -1625,12 +1668,53 @@ function safeSetCookie(key, val, days = 365) {
 
 const CCS_IDB_NAME = 'CCS_Security_Vault_v1';
 const CCS_IDB_STORE = 'kv';
+const CCS_IDB_TIMEOUT_MS = 1500;
 let ccsVaultReadyPromise = null;
+
+function withIdbTimeout_(promise, ms, fallbackVal, onTimeout) {
+  let timer = null;
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      timer = null;
+      if (typeof onTimeout === 'function') {
+        try { onTimeout(); } catch (e) {}
+      }
+      resolve(fallbackVal);
+    }, ms);
+  });
+  return Promise.race([
+    Promise.resolve(promise).then(
+      (val) => { if (timer !== null) { clearTimeout(timer); timer = null; } return val; },
+      () => { if (timer !== null) { clearTimeout(timer); timer = null; } return fallbackVal; }
+    ),
+    timeoutPromise
+  ]);
+}
 
 function openCcsIdb_() {
   return new Promise((resolve) => {
+    let settled = false;
+    let timer = setTimeout(() => {
+      timer = null;
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, CCS_IDB_TIMEOUT_MS);
+    const finish = (db) => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (settled) {
+        if (db) { try { db.close(); } catch (e) {} }
+        return;
+      }
+      settled = true;
+      resolve(db);
+    };
     try {
-      if (typeof indexedDB === 'undefined' || !indexedDB) return resolve(null);
+      if (typeof indexedDB === 'undefined' || !indexedDB) return finish(null);
       const req = indexedDB.open(CCS_IDB_NAME, 1);
       req.onupgradeneeded = () => {
         try {
@@ -1640,50 +1724,81 @@ function openCcsIdb_() {
           }
         } catch (e) {}
       };
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onsuccess = () => finish(req.result || null);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch (e) {
-      resolve(null);
+      finish(null);
     }
   });
 }
 
 async function readCcsIdbVault_() {
   const db = await openCcsIdb_();
-  if (!db) return {};
-  return new Promise((resolve) => {
+  if (!db) return null;
+  let closed = false;
+  const closeDb = () => {
+    if (!closed) {
+      closed = true;
+      try { db.close(); } catch (e) {}
+    }
+  };
+  return withIdbTimeout_(new Promise((resolve) => {
+    let done = false;
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      closeDb();
+      resolve(val);
+    };
     try {
       const tx = db.transaction(CCS_IDB_STORE, 'readonly');
       const store = tx.objectStore(CCS_IDB_STORE);
       const out = {};
       const keys = ['cc_device_cred', 'cc_student_profiles', 'cc_active_inst'];
       let pending = keys.length;
+      tx.oncomplete = () => finish(out);
+      tx.onerror = () => finish(null);
+      tx.onabort = () => finish(null);
       keys.forEach((k) => {
         try {
           const r = store.get(k);
           r.onsuccess = () => {
             if (r.result !== undefined && r.result !== null) out[k] = r.result;
-            if (--pending === 0) resolve(out);
+            if (--pending === 0) finish(out);
           };
           r.onerror = () => {
-            if (--pending === 0) resolve(out);
+            if (--pending === 0) finish(out);
           };
         } catch (e) {
-          if (--pending === 0) resolve(out);
+          if (--pending === 0) finish(out);
         }
       });
     } catch (e) {
-      resolve({});
+      finish(null);
     }
-  });
+  }), CCS_IDB_TIMEOUT_MS, null, closeDb);
 }
 
 async function writeCcsIdbVault_(entriesObj) {
   if (!entriesObj || typeof entriesObj !== 'object') return false;
   const db = await openCcsIdb_();
   if (!db) return false;
-  return new Promise((resolve) => {
+  let closed = false;
+  const closeDb = () => {
+    if (!closed) {
+      closed = true;
+      try { db.close(); } catch (e) {}
+    }
+  };
+  return withIdbTimeout_(new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      closeDb();
+      resolve(ok);
+    };
     try {
       const tx = db.transaction(CCS_IDB_STORE, 'readwrite');
       const store = tx.objectStore(CCS_IDB_STORE);
@@ -1692,12 +1807,13 @@ async function writeCcsIdbVault_(entriesObj) {
           store.put(entriesObj[k], k);
         }
       });
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => finish(false);
+      tx.onabort = () => finish(false);
     } catch (e) {
-      resolve(false);
+      finish(false);
     }
-  });
+  }), CCS_IDB_TIMEOUT_MS, false, closeDb);
 }
 
 function buildCompactStudentProfileCookie_(instId, p) {
@@ -1749,9 +1865,14 @@ function restoreProfilesFromCompactCookie_() {
 
 function ensureDeviceVaultReady() {
   if (ccsVaultReadyPromise) return ccsVaultReadyPromise;
-  ccsVaultReadyPromise = (async () => {
+  let timedOut = false;
+  const currentPromise = withIdbTimeout_((async () => {
     try {
-      const idbData = await readCcsIdbVault_();
+      const idbData = await withIdbTimeout_(readCcsIdbVault_(), CCS_IDB_TIMEOUT_MS, null);
+      if (timedOut || !idbData || typeof idbData !== 'object') {
+        if (ccsVaultReadyPromise === currentPromise) ccsVaultReadyPromise = null;
+        return false;
+      }
       const idbCred = typeof idbData.cc_device_cred === 'string' ? idbData.cc_device_cred.trim() : '';
       const curLocalCred = safeGetLocal('cc_device_cred', '');
       const curCookieCred = safeGetCookie('cc_device_cred', '');
@@ -1763,13 +1884,18 @@ function ensureDeviceVaultReady() {
           safeSetCookie('cc_device_cred', idbCred, 365);
           window._ccsCredGeneratedFresh = false;
         }
-      } else {
+      } else if (!timedOut) {
         const activeCred = (curLocalCred && curLocalCred.length >= 20)
           ? curLocalCred
           : ((curCookieCred && curCookieCred.length >= 20) ? curCookieCred : getOrCreateDeviceCredential());
         safeSetLocal('cc_device_cred', activeCred);
         safeSetCookie('cc_device_cred', activeCred, 365);
-        await writeCcsIdbVault_({ cc_device_cred: activeCred });
+        await withIdbTimeout_(writeCcsIdbVault_({ cc_device_cred: activeCred }), CCS_IDB_TIMEOUT_MS, false);
+      }
+
+      if (timedOut) {
+        if (ccsVaultReadyPromise === currentPromise) ccsVaultReadyPromise = null;
+        return false;
       }
 
       // Cross-heal student profiles between localStorage, Cookie, and IndexedDB
@@ -1781,7 +1907,7 @@ function ensureDeviceVaultReady() {
             ? JSON.parse(idbData.cc_student_profiles)
             : idbData.cc_student_profiles;
           const idbKeys = parsedIdbProfiles && typeof parsedIdbProfiles === 'object' ? Object.keys(parsedIdbProfiles) : [];
-          if (idbKeys.length > 0) {
+          if (idbKeys.length > 0 && !timedOut) {
             const actInst = idbData.cc_active_inst && parsedIdbProfiles[idbData.cc_active_inst]
               ? idbData.cc_active_inst
               : idbKeys[0];
@@ -1794,19 +1920,27 @@ function ensureDeviceVaultReady() {
             }
           }
         } catch (e) {}
-      } else if (localInstIds.length > 0) {
+      } else if (localInstIds.length > 0 && !timedOut) {
         const actInst = safeGetLocal('cc_active_inst', localInstIds[0]) || localInstIds[0];
         const compact = buildCompactStudentProfileCookie_(actInst, localProfiles[actInst]);
         if (compact) safeSetCookie('cc_stu_min_profile', compact, 365);
-        await writeCcsIdbVault_({
+        await withIdbTimeout_(writeCcsIdbVault_({
+          cc_device_cred: getOrCreateDeviceCredential(),
           cc_student_profiles: JSON.stringify(localProfiles),
           cc_active_inst: actInst
-        });
+        }), CCS_IDB_TIMEOUT_MS, false);
       }
-    } catch (e) {}
+    } catch (e) {
+      if (ccsVaultReadyPromise === currentPromise) ccsVaultReadyPromise = null;
+      return false;
+    }
     return true;
-  })();
-  return ccsVaultReadyPromise;
+  })(), CCS_IDB_TIMEOUT_MS, false, () => {
+    timedOut = true;
+    if (ccsVaultReadyPromise === currentPromise) ccsVaultReadyPromise = null;
+  });
+  ccsVaultReadyPromise = currentPromise;
+  return currentPromise;
 }
 
 async function detectPrivateBrowsingMode() {
@@ -1821,27 +1955,6 @@ async function detectPrivateBrowsingMode() {
   } catch (e) {
     return { isPrivate: true, reason: 'LOCALSTORAGE_THROW' };
   }
-
-  // If this browser already has a saved student profile, it is a verified persistent browser
-  if (Object.keys(getStudentProfiles()).length > 0 && !window._ccsCredGeneratedFresh) {
-    return { isPrivate: false, reason: '' };
-  }
-
-  try {
-    if (typeof window.openDatabase === 'function') {
-      try {
-        window.openDatabase(null, null, null, null);
-      } catch (e) {
-        return { isPrivate: true, reason: 'SAFARI_OPENDB_PRIVATE' };
-      }
-    }
-    if (navigator.storage && typeof navigator.storage.estimate === 'function') {
-      const est = await navigator.storage.estimate();
-      if (est && typeof est.quota === 'number' && est.quota > 0 && est.quota < 120 * 1024 * 1024) {
-        return { isPrivate: true, reason: 'EPHEMERAL_RAM_QUOTA' };
-      }
-    }
-  } catch (e) {}
 
   return { isPrivate: false, reason: '' };
 }
@@ -1890,7 +2003,8 @@ function migrateStoredUrls() {
     const norm = normalizeApiUrl(tAuth.apiUrl);
     if (tAuth.apiUrl !== norm) {
       tAuth.apiUrl = norm;
-      safeSetLocal('cc_teacher_auth', JSON.stringify(tAuth));
+      if (tAuth.persistence === 'SESSION') safeSetSession('cc_teacher_auth', JSON.stringify(tAuth));
+      else safeSetLocal('cc_teacher_auth', JSON.stringify(tAuth));
     }
   }
 
@@ -1999,34 +2113,46 @@ function saveStudentProfile(instId, profileObj) {
 }
 
 function getTeacherAuth() {
-  try {
-    const localData = safeGetLocal('cc_teacher_auth', null);
-    if (localData) return JSON.parse(localData);
-    const sesData = safeGetSession('cc_teacher_auth', null);
-    if (sesData) {
+  const localData = safeGetLocal('cc_teacher_auth', null);
+  if (localData) {
+    try {
+      const parsedLocal = JSON.parse(localData);
+      if (parsedLocal && parsedLocal.token) return parsedLocal;
+    } catch (e) {
+      safeRemoveLocal('cc_teacher_auth');
+    }
+  }
+  const sesData = safeGetSession('cc_teacher_auth', null);
+  if (sesData) {
+    try {
       const parsed = JSON.parse(sesData);
-      if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
+      if (parsed && parsed.expiresAt && Date.now() > parsed.expiresAt) {
         safeRemoveSession('cc_teacher_auth');
         return null;
       }
-      return parsed;
+      if (parsed && parsed.token) return parsed;
+    } catch (e) {
+      safeRemoveSession('cc_teacher_auth');
     }
-  } catch (e) {}
+  }
   return null;
 }
 
 function saveTeacherAuth(apiUrl, token, persistence) {
+  const mode = persistence || 'LOCAL';
   const payloadObj = {
     apiUrl: normalizeApiUrl(apiUrl),
     token,
-    persistence: persistence || 'LOCAL',
-    expiresAt: persistence === 'SESSION' ? (Date.now() + 60 * 60 * 1000) : null
+    persistence: mode,
+    expiresAt: mode === 'SESSION' ? (Date.now() + 2 * 60 * 60 * 1000) : null
   };
   const payload = JSON.stringify(payloadObj);
-  if (persistence === 'LOCAL') {
+  if (mode === 'LOCAL') {
     safeSetLocal('cc_teacher_auth', payload);
+    safeRemoveSession('cc_teacher_auth');
   } else {
     safeSetSession('cc_teacher_auth', payload);
+    safeRemoveLocal('cc_teacher_auth');
   }
 }
 
@@ -2058,6 +2184,11 @@ function evaluateStudentAntiCheat() {
   };
 }
 
+let ccsServerClockOffsetMs = 0;
+if (typeof window !== 'undefined' && window) {
+  window.ccsServerClockOffsetMs = 0;
+}
+
 function analyzeGpsReadingTrail(readings) {
   const r = (Array.isArray(readings) ? readings : []).filter(
     x => x && isFinite(x.lat) && isFinite(x.lng) && isFinite(x.acc)
@@ -2065,7 +2196,6 @@ function analyzeGpsReadingTrail(readings) {
   if (r.length < 3) return '';
   const same = (k) => r.every(x => x[k] === r[0][k]);
   if (same('lat') && same('lng') && same('acc')) return 'FROZEN_GPS';
-  if (same('acc') && Number.isInteger(r[0].acc) && r[0].acc > 0 && r[0].acc % 5 === 0) return 'ROUND_ACCURACY';
   return '';
 }
 
@@ -2131,8 +2261,13 @@ function inspectGpsForSpoofing(pos, readings) {
     }
   } catch (e) {}
 
-  // Check timestamp freshness (flag if browser returned a stale coordinate > 3 mins old)
-  if (pos.timestamp && Math.abs(Date.now() - Number(pos.timestamp)) > 180000) {
+  // Check timestamp freshness against server-offset clock (flag if browser returned a stale coordinate > 3 mins old)
+  const srvOffset = (typeof window !== 'undefined' && window && Number.isFinite(window.ccsServerClockOffsetMs))
+    ? window.ccsServerClockOffsetMs
+    : (typeof ccsServerClockOffsetMs !== 'undefined' && Number.isFinite(ccsServerClockOffsetMs) ? ccsServerClockOffsetMs : 0);
+  const refNowMs = Date.now() + srvOffset;
+  const posTs = Number(pos.timestamp);
+  if (pos.timestamp && Math.min(Math.abs(Date.now() - posTs), Math.abs(refNowMs - posTs)) > 180000) {
     return { suspicious: true, hardBlock: false, reason: 'STALE_GPS_TIMESTAMP' };
   }
 
@@ -2188,12 +2323,48 @@ function isUiBusyForVersionReload_() {
   return false;
 }
 
+function compareSemver_(a, b) {
+  const ma = String(a || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)/i);
+  const mb = String(b || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)/i);
+  if (!ma || !mb) return 0;
+  for (let i = 1; i <= 3; i++) {
+    const na = parseInt(ma[i], 10);
+    const nb = parseInt(mb[i], 10);
+    if (na > nb) return 1;
+    if (na < nb) return -1;
+  }
+  return 0;
+}
+
+function hasReloadGuard_(guardKey) {
+  if (safeGetSession(guardKey, '') === '1') return true;
+  try {
+    if (typeof window !== 'undefined' && typeof window.name === 'string' && window.name.indexOf(guardKey + '=1') !== -1) {
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function markReloadGuard_(guardKey) {
+  safeSetSession(guardKey, '1');
+  if (safeGetSession(guardKey, '') === '1') return;
+  try {
+    if (typeof window !== 'undefined') {
+      const cur = typeof window.name === 'string' ? window.name : '';
+      if (cur.indexOf(guardKey + '=1') === -1) {
+        window.name = (cur ? cur + ';' : '') + guardKey + '=1';
+      }
+    }
+  } catch (e) {}
+}
+
 function maybeScheduleSilentVersionReload_(serverVersion) {
   const srvVer = String(serverVersion || (typeof window !== 'undefined' && window._pendingReloadVersion) || '').trim();
-  if (!srvVer || srvVer === CLIENT_APP_VERSION) return false;
+  if (!srvVer || compareSemver_(srvVer, CLIENT_APP_VERSION) <= 0) return false;
   if (typeof window === 'undefined' || !window.location || typeof window.location.reload !== 'function') return false;
   const guardKey = 'cc_ver_reloaded_' + srvVer;
-  if (safeGetSession(guardKey, '') === '1') {
+  if (hasReloadGuard_(guardKey)) {
     window._pendingReloadVersion = '';
     return false;
   }
@@ -2202,7 +2373,7 @@ function maybeScheduleSilentVersionReload_(serverVersion) {
     return false;
   }
   window._pendingReloadVersion = '';
-  safeSetSession(guardKey, '1');
+  markReloadGuard_(guardKey);
   window.location.reload();
   return true;
 }
@@ -2210,9 +2381,12 @@ function maybeScheduleSilentVersionReload_(serverVersion) {
 async function callBackend(apiUrl, payload, retries = 2) {
   const targetUrl = normalizeApiUrl(apiUrl);
   const action = payload && payload.action ? String(payload.action) : '';
+  const reqPayload = (payload && payload.teacherToken && (!payload.credential || !payload.deviceFp))
+    ? Object.assign({ credential: getOrCreateDeviceCredential(), deviceFp: getHardwareFingerprint() }, payload)
+    : payload;
   const netRetryOk = action !== 'TEACHER_AUTH' && (
     ['PING', 'TEACHER_GET_STATE', 'STUDENT_CHECKIN', 'CHECK_RECEIPT'].indexOf(action) !== -1 ||
-    Boolean(payload && payload.requestId)
+    Boolean(reqPayload && reqPayload.requestId)
   );
   const timeoutMs = getBackendTimeoutMs(action);
   let lastErr = { ok: false, code: 'ERR_NETWORK' };
@@ -2224,7 +2398,7 @@ async function callBackend(apiUrl, payload, retries = 2) {
       const response = await fetch(targetUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(reqPayload),
         redirect: 'follow',
         signal: controller ? controller.signal : undefined
       });
@@ -2238,6 +2412,11 @@ async function callBackend(apiUrl, payload, retries = 2) {
       if (!data || typeof data !== 'object') {
         lastErr = { ok: false, code: 'ERR_NETWORK', message: response.ok ? 'Invalid response' : 'HTTP ' + response.status };
       } else {
+        const srvClock = Number(data.serverNowMs || data.serverTimeMs || 0);
+        if (Number.isFinite(srvClock) && srvClock > 0) {
+          ccsServerClockOffsetMs = srvClock - Date.now();
+          if (typeof window !== 'undefined' && window) window.ccsServerClockOffsetMs = ccsServerClockOffsetMs;
+        }
         if (data.calendarEvents || data.classSchedules || data.classes) {
           ingestServerScheduleData(data);
         }
@@ -2259,7 +2438,8 @@ async function callBackend(apiUrl, payload, retries = 2) {
         ? { ok: false, code: 'ERR_TIMEOUT', message: err.message }
         : { ok: false, code: 'ERR_NETWORK', message: err && err.message };
     }
-    if (!netRetryOk || attempt === retries) return lastErr;
+    const noTimeoutRetry = timedOut && (action === 'PING' || action === 'TEACHER_GET_STATE');
+    if (!netRetryOk || noTimeoutRetry || attempt === retries) return lastErr;
     await new Promise(r => setTimeout(r, 900));
   }
   return lastErr;
@@ -2270,6 +2450,8 @@ let isConfirmModalBusy = false;
 
 function openAppModal(title, bodyText, confirmLabel, onConfirm, options = {}) {
   isAppModalBusy = false;
+  const modalStatusEl = document.getElementById('app-modal-inline-status');
+  if (modalStatusEl) modalStatusEl.classList.add('hidden');
   const cardEl = document.getElementById('app-modal-card');
   if (cardEl) {
     cardEl.classList.toggle('modal-wide', Boolean(options && options.wide));
@@ -3063,19 +3245,53 @@ function handleUrlDeepLinks() {
       const decoded = JSON.parse(atob(onboardB64.replace(/-/g, '+').replace(/_/g, '/')));
       if (decoded.api) {
         const normApi = normalizeApiUrl(decoded.api);
-        window.customOnboardApiUrl = normApi;
         const profiles = getStudentProfiles();
         const instIds = Object.keys(profiles);
+        const addBox = document.getElementById('box-add-course');
         if (instIds.length === 0) {
-          const addBox = document.getElementById('box-add-course');
           if (addBox) addBox.classList.remove('hidden');
+          const defaultNorm = normalizeApiUrl(DEFAULT_LECTURER_API);
+          if (normApi === defaultNorm) {
+            window.customOnboardApiUrl = normApi;
+            window.customOnboardNeedsConfirm = false;
+          } else {
+            window.customOnboardApiUrl = '';
+            window.pendingCustomOnboardApiUrl = normApi;
+            window.customOnboardNeedsConfirm = true;
+            const confirmModalEl = typeof document !== 'undefined' && document && typeof document.getElementById === 'function'
+              ? document.getElementById('confirm-modal')
+              : null;
+            if (confirmModalEl && typeof openConfirmModal === 'function') {
+              openConfirmModal(
+                t('modal_confirm_title'),
+                t('stu_onboard_custom_api_warn') + '\n' + normApi,
+                t('modal_confirm_btn_short'),
+                () => {
+                  window.customOnboardApiUrl = normApi;
+                  window.customOnboardNeedsConfirm = false;
+                },
+                {
+                  onMount: (_okBtn, cancelBtn) => {
+                    if (cancelBtn && typeof cancelBtn.addEventListener === 'function') {
+                      cancelBtn.addEventListener('click', () => {
+                        window.customOnboardNeedsConfirm = false;
+                        window.pendingCustomOnboardApiUrl = '';
+                      }, { once: true });
+                    }
+                  }
+                }
+              );
+            } else if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+              if (window.confirm(t('stu_onboard_custom_api_warn') + '\n' + normApi)) {
+                window.customOnboardApiUrl = normApi;
+                window.customOnboardNeedsConfirm = false;
+              }
+            }
+          }
         } else {
-          // Student already bound their MSSV on this device: keep MSSV input hidden and update API URL silently
-          instIds.forEach(k => {
-            profiles[k].apiUrl = normApi;
-          });
-          safeSetLocal('cc_student_profiles', JSON.stringify(profiles));
-          const addBox = document.getElementById('box-add-course');
+          // Existing student profile(s) on this device: never overwrite saved apiUrl from URL parameters
+          window.customOnboardApiUrl = '';
+          window.customOnboardNeedsConfirm = false;
           if (addBox) addBox.classList.add('hidden');
         }
       }
@@ -3085,10 +3301,33 @@ function handleUrlDeepLinks() {
       const decoded = JSON.parse(atob(pairB64.replace(/-/g, '+').replace(/_/g, '/')));
       if (decoded.api && decoded.tkey) {
         try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {}
+        const normApi = normalizeApiUrl(decoded.api);
+        const defaultNorm = typeof DEFAULT_LECTURER_API !== 'undefined' ? normalizeApiUrl(DEFAULT_LECTURER_API) : normApi;
+        const existingAuth = typeof getTeacherAuth === 'function' ? getTeacherAuth() : null;
+        const isTrustedApi = normApi === defaultNorm && (!existingAuth || normalizeApiUrl(existingAuth.apiUrl) === normApi);
         switchMode('TEACHER');
-        document.getElementById('inp-tea-api').value = normalizeApiUrl(decoded.api);
-        document.getElementById('inp-tea-token').value = decoded.tkey;
-        loginTeacher();
+        const applyPairLogin = () => {
+          document.getElementById('inp-tea-api').value = normApi;
+          document.getElementById('inp-tea-token').value = decoded.tkey;
+          loginTeacher();
+        };
+        if (isTrustedApi) {
+          applyPairLogin();
+        } else {
+          const confirmModalEl = typeof document !== 'undefined' && document && typeof document.getElementById === 'function'
+            ? document.getElementById('confirm-modal')
+            : null;
+          if (confirmModalEl && typeof openConfirmModal === 'function') {
+            openConfirmModal(
+              t('modal_confirm_title'),
+              t('tea_pair_custom_api_warn') + '\n' + normApi,
+              t('modal_confirm_btn_short'),
+              applyPairLogin
+            );
+          } else if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+            if (window.confirm(t('tea_pair_custom_api_warn') + '\n' + normApi)) applyPairLogin();
+          }
+        }
       }
     } catch (e) {}
   }
@@ -3109,7 +3348,8 @@ const INLINE_STATUS_IDS = [
   'tea-login-inline-status',
   'tea-session-inline-status',
   'tea-admin-inline-status',
-  'tea-rules-inline-status'
+  'tea-rules-inline-status',
+  'app-modal-inline-status'
 ];
 
 function showInlineStatus(targetId, msg, type = 'warn') {
@@ -3135,6 +3375,11 @@ function showInlineStatus(targetId, msg, type = 'warn') {
 const inlineStatusTimers_ = {};
 
 function showStatus(msg, type = 'warn', preferredTargetId = '') {
+  const appModalEl = document.getElementById('app-modal');
+  if (appModalEl && !appModalEl.classList.contains('hidden') && preferredTargetId !== 'center-modal-msg' && document.getElementById('app-modal-inline-status')) {
+    showInlineStatus('app-modal-inline-status', msg, type);
+    if (!preferredTargetId) return;
+  }
   if (preferredTargetId && document.getElementById(preferredTargetId)) {
     showInlineStatus(preferredTargetId, msg, type);
     return;

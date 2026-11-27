@@ -208,10 +208,11 @@ check('rotating deviceFp does not bypass the lockout', () => {
   for (let i = 0; i < 60; i++) last = verify(env, String(100000 + i), 'fp_' + i);
   assert.strictEqual(last.code, 'ERR_AUTH_LOCKED', 'got ' + last.code);
 });
-check('after global lockout the correct 6-digit code is refused', () => {
+check('after global lockout wrong codes stay locked while valid 6-digit code still works (H2)', () => {
   const env = authEnv();
-  for (let i = 0; i < 60; i++) verify(env, String(100000 + i), 'fp_' + i);
-  assert.strictEqual(verify(env, '123456', 'fresh_fp').ok, false);
+  for (let i = 0; i < 60; i++) verify(env, String(200000 + i), 'fp_' + i);
+  assert.strictEqual(verify(env, '999999', 'fresh_fp').code, 'ERR_AUTH_LOCKED');
+  assert.strictEqual(verify(env, '123456', 'fresh_fp').ok, true);
 });
 check('Master Key still works during global lockout', () => {
   const env = authEnv();
@@ -1562,11 +1563,16 @@ check('START_SESSION twice with the same requestId appends one row only', () => 
   assert.strictEqual(r.state, true, JSON.stringify(r));
   assert.strictEqual(sesLog(env).length, 1);
 });
-check('START_SESSION twice without requestId is not blocked by the guard', () => {
+check('START_SESSION twice same day on closed session returns ERR_SESSION_TODAY_EXISTS, while different classes without requestId are not deduped (Step 13)', () => {
   const env = ctrlEnv([]);
   vm.runInContext(`getLatestOpenSession = () => null;`, env.ctx);
   env.ctx.handleTeacherStartSession(env.ss, { classId: 'C1' });
-  env.ctx.handleTeacherStartSession(env.ss, { classId: 'C1' });
+  const r2 = env.ctx.handleTeacherStartSession(env.ss, { classId: 'C1' });
+  assert.strictEqual(r2.code, 'ERR_SESSION_TODAY_EXISTS');
+  assert.strictEqual(sesLog(env).length, 1);
+  env.sheets.Classes_Config.rows.push(['C2', 'Class 2', 'SEC2', 3, 15, 10.77, 106.70, 100, 'OPEN']);
+  env.ctx.invalidateSystemCache();
+  env.ctx.handleTeacherStartSession(env.ss, { classId: 'C2' });
   assert.strictEqual(sesLog(env).length, 2);
 });
 check('failed call (ERR_NO_SESSION) does not write the TEA_REQ_ cache key (retry stays possible)', () => {
@@ -1599,10 +1605,9 @@ check('SET_QR_MODE PIN_10S on a _P2-labelled session is accepted too', () => {
   const env = ctrlEnv([row]);
   assert.strictEqual(ctl(env, 'SET_QR_MODE', { qrMode: 'PIN_10S' }).state, true);
 });
-check('SET_QR_MODE ROTATING on Round 1 still allowed', () => {
+check('SET_QR_MODE ROTATING is rejected by STATIC/PIN_10S whitelist (Step 13)', () => {
   const env = ctrlEnv([sesRowP3('SES_C1_1', 'C1')]);
-  assert.strictEqual(ctl(env, 'SET_QR_MODE', { qrMode: 'ROTATING' }).state, true);
-  assert.strictEqual(env.sheets.Sessions_Log.writes.filter(w => w.c === 11).pop().v[0][0], 'ROTATING');
+  assert.strictEqual(ctl(env, 'SET_QR_MODE', { qrMode: 'ROTATING' }).code, 'ERR_INVALID_INPUT');
 });
 check('START_SESSION Round 1 with qrMode PIN_10S is stored as STATIC', () => {
   const env = ctrlEnv([]);
@@ -1618,9 +1623,11 @@ check('lockout response has numeric params.mins in 1..10', () => {
   for (let i = 0; i < 8; i++) last = verify(env, String(100000 + i), 'fp_same');
   assert.strictEqual(last.code, 'ERR_AUTH_LOCKED', JSON.stringify(last));
   assert.ok(last.params && Number.isInteger(last.params.mins) && last.params.mins >= 1 && last.params.mins <= 10, JSON.stringify(last.params));
-  const again = verify(env, '123456', 'fp_same');
+  const again = verify(env, '888888', 'fp_same');
   assert.strictEqual(again.code, 'ERR_AUTH_LOCKED');
   assert.ok(again.params && again.params.mins >= 1 && again.params.mins <= 10, JSON.stringify(again.params));
+  assert.strictEqual(verify(env, '123456', 'fp_same').code, 'ERR_AUTH_LOCKED');
+  assert.strictEqual(verify(env, '123456', 'fp_lecturer_other').ok, true);
 });
 check('global lockout response has params.mins', () => {
   const env = authEnv();
