@@ -1936,6 +1936,7 @@ function renderTeacherRoster() {
   const titleE = isFinalReadOnly ? escapeHtml(readOnlyTitle) : escapeHtml(t('tea_mark_e_title'));
   const titleDash = isFinalReadOnly ? escapeHtml(readOnlyTitle) : escapeHtml(t('tea_mark_dash_title'));
   const unlockTitle = escapeHtml(t('tea_unlock_title'));
+  const unlockUnboundTitle = escapeHtml(t('tea_unlock_unbound_title'));
   const unlockLbl = escapeHtml(t('tea_unlock_btn'));
 
   container.innerHTML = filtered.map(st => {
@@ -1991,6 +1992,12 @@ function renderTeacherRoster() {
     const disabledAttr = isFinalReadOnly ? 'disabled' : '';
     const readOnlyClass = isFinalReadOnly ? 'btn-mark-readonly' : (noOpenSession ? 'btn-mark-idle' : '');
 
+    const isDeviceUnbound = st.deviceBound === false;
+    const hasPendingUnlock = !isDeviceUnbound && Boolean(teacherState && teacherState.pendingDevices && teacherState.pendingDevices[st.studentId]);
+    const unlockBtnClass = isDeviceUnbound ? ' btn-unlock-disabled' : (hasPendingUnlock ? ' btn-unlock-alert' : '');
+    const unlockBtnDisabled = isDeviceUnbound ? 'disabled' : '';
+    const unlockBtnTitle = isDeviceUnbound ? unlockUnboundTitle : unlockTitle;
+
     return `
       <div class="roster-item ${suspectNote ? 'suspect-row' : ''}">
         <div class="roster-student-info ${p2Opened ? 'roster-info-clickable' : ''}" ${p2Opened ? `role="button" tabindex="0" aria-expanded="${expandedP2DetailStudentIds[st.studentId] ? 'true' : 'false'}" data-roster-sid="${safeSid}" onclick="toggleStudentRowP2Detail('${jsSid}')" onkeydown="handleRosterRowKeydown(event, '${jsSid}')"` : ''}>
@@ -2005,7 +2012,7 @@ function renderTeacherRoster() {
           <button type="button" class="btn btn-outline btn-sm ${rowSt === 'L' ? 'btn-mark-active-L' : ''} ${readOnlyClass} ${pulseL}" ${disabledAttr} title="${titleL}" onclick="teacherManualMark('${jsSid}','L','${targetRoundArg}')">L</button>
           <button type="button" class="btn btn-outline btn-sm ${rowSt === 'E' ? 'btn-mark-active-E' : ''} ${readOnlyClass} ${pulseE}" ${disabledAttr} title="${titleE}" onclick="teacherManualMark('${jsSid}','E','${targetRoundArg}')">E</button>
           <button type="button" class="btn btn-outline btn-sm ${rowSt === '-' && isFinalReadOnly ? 'btn-mark-active--' : ''} ${readOnlyClass} ${pulseDash}" ${disabledAttr} title="${titleDash}" onclick="teacherManualMark('${jsSid}','-','${targetRoundArg}')">-</button>
-          <button type="button" id="btn-unlock-${safeSid}" class="btn btn-outline btn-sm${(teacherState && teacherState.pendingDevices && teacherState.pendingDevices[st.studentId]) ? ' btn-unlock-alert' : ''}" title="${unlockTitle}" onclick="teacherResetStudentDevice('${jsSid}', this)">${unlockLbl}</button>
+          <button type="button" id="btn-unlock-${safeSid}" class="btn btn-outline btn-sm${unlockBtnClass}" ${unlockBtnDisabled} title="${unlockBtnTitle}" onclick="teacherResetStudentDevice('${jsSid}', this)">${unlockLbl}</button>
         </div>
       </div>
     `;
@@ -3606,6 +3613,7 @@ async function executeTeacherResetStudentDevice(studentId, btnEl = null) {
   if (!studentId) return;
   const targetBtn = btnEl || document.getElementById(`btn-unlock-${studentId}`);
   if (targetBtn) targetBtn.disabled = true;
+  let keepDisabled = false;
   try {
     if (!showRosterNames) {
       const searchInput = document.getElementById('inp-roster-search');
@@ -3618,6 +3626,7 @@ async function executeTeacherResetStudentDevice(studentId, btnEl = null) {
       studentId: studentId
     });
     if (res && res.ok) {
+      if (res.boundPending !== true) keepDisabled = true;
       if (targetBtn && typeof pulseButtonConfirm === 'function') {
         pulseButtonConfirm(targetBtn, t('tea_unlocked_btn'), 'success', 1100);
       }
@@ -3639,7 +3648,7 @@ async function executeTeacherResetStudentDevice(studentId, btnEl = null) {
       );
     }
   } finally {
-    if (targetBtn) targetBtn.disabled = false;
+    if (targetBtn && !keepDisabled) targetBtn.disabled = false;
   }
 }
 

@@ -877,6 +877,60 @@ check('Frontend Steps 7–16: H3/H4/?pair=/H9, Check-in button state (not stuck)
   assert.strictEqual(getEl('app-modal').classList.contains('hidden'), false);
   assert.strictEqual(getEl('app-modal-title').textContent, 'Confirmation');
   ctx.closeAppModal();
+
+  // 3-state Unlock button: unbound -> disabled + btn-unlock-disabled, bound -> enabled, pending -> btn-unlock-alert
+  vm.runInContext(`
+    showRosterNames = true;
+    selectedTeacherClassId = 'C1';
+    teacherState = {
+      selectedClassId: 'C1',
+      round2OpenedToday: false,
+      activeSession: null,
+      pendingDevices: { '2200003': { bindable: true, suspect: false }, '2200001': { bindable: false, suspect: false } },
+      roster: [
+        { studentId: '2200001', fullName: 'Unbound SV', status: '-', p1Status: '-', deviceBound: false },
+        { studentId: '2200002', fullName: 'Bound SV', status: '-', p1Status: '-', deviceBound: true },
+        { studentId: '2200003', fullName: 'Pending SV', status: '-', p1Status: '-', deviceBound: true }
+      ]
+    };
+    renderTeacherRoster();
+  `, ctx);
+  const rosterHtml = getEl('tea-roster-container').innerHTML;
+  assert.ok(/id="btn-unlock-2200001"[^>]*btn-unlock-disabled" disabled/.test(rosterHtml), 'Unbound student unlock button must be disabled with btn-unlock-disabled');
+  assert.ok(!/id="btn-unlock-2200001"[^>]*btn-unlock-alert/.test(rosterHtml), 'Unbound student must not show btn-unlock-alert');
+  assert.ok(/id="btn-unlock-2200002" class="btn btn-outline btn-sm"\s+title=/.test(rosterHtml), 'Bound student without pending switch must stay clickable');
+  assert.ok(/id="btn-unlock-2200003" class="btn btn-outline btn-sm btn-unlock-alert"\s+title=/.test(rosterHtml), 'Bound student with pending switch must show btn-unlock-alert');
+});
+
+// ---------------------------------------------------------------------------
+// 8. Backend deviceBound flag & DEV_BOUND_SET_V1 cache invalidation
+// ---------------------------------------------------------------------------
+check('Backend deviceBound reflects Device_Registry ACTIVE/REVOKED state & invalidates DEV_BOUND_SET_V1 cache cleanly', () => {
+  const rt = createGasRuntime({
+    rootDir: ROOT,
+    sheetOpts: {
+      classes: [{ id: 'C1', name: 'Class 1', regOpen: 'YES' }],
+      rosters: { C1: [{ id: '2200001', name: 'SV A' }, { id: '2200002', name: 'SV B' }] }
+    }
+  });
+  const st0 = rt.callDoPost({ action: 'TEACHER_GET_STATE', teacherToken: 'HARNESS_MASTER_KEY_2026', classId: 'C1' });
+  assert.strictEqual(st0.ok, true);
+  assert.strictEqual(st0.roster.find(r => r.studentId === '2200001').deviceBound, false);
+  assert.strictEqual(st0.roster.find(r => r.studentId === '2200002').deviceBound, false);
+  assert.ok(rt.cache.api.getScriptCache().get('DEV_BOUND_SET_V1') !== null, 'DEV_BOUND_SET_V1 must be populated');
+
+  // Bind 2200001 via STUDENT_ONBOARD -> cache invalidated -> deviceBound flips true
+  const reg = rt.callDoPost({ action: 'STUDENT_ONBOARD', studentId: '2200001', credential: 'CRED_2200001_VALID_16CH' });
+  assert.strictEqual(reg.ok, true);
+  const st1 = rt.callDoPost({ action: 'TEACHER_GET_STATE', teacherToken: 'HARNESS_MASTER_KEY_2026', classId: 'C1' });
+  assert.strictEqual(st1.roster.find(r => r.studentId === '2200001').deviceBound, true);
+  assert.strictEqual(st1.roster.find(r => r.studentId === '2200002').deviceBound, false);
+
+  // Teacher unlocks 2200001 (REVOKED) -> cache invalidated -> deviceBound flips false
+  const rst = rt.callDoPost({ action: 'TEACHER_RESET_DEVICE', teacherToken: 'HARNESS_MASTER_KEY_2026', studentId: '2200001', requestId: 'RST_1' });
+  assert.strictEqual(rst.ok, true);
+  const st2 = rt.callDoPost({ action: 'TEACHER_GET_STATE', teacherToken: 'HARNESS_MASTER_KEY_2026', classId: 'C1' });
+  assert.strictEqual(st2.roster.find(r => r.studentId === '2200001').deviceBound, false);
 });
 
 (async () => {

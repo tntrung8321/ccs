@@ -1083,6 +1083,7 @@ function handleStudentOnboard(ss, body) {
 
     devSheet.appendRow([sanitizeSheetCell_(studentId), sanitizeSheetCell_(canonicalName), credHash, nowIso, 'ACTIVE', 0, '']);
     cache.put('DEV_HASH_' + studentId, credHash, 21600);
+    invalidateBoundDeviceSetCache_();
 
     return jsonResponse({
       ok: true,
@@ -2150,6 +2151,7 @@ function handleTeacherGetState(ss, body) {
     }
     const rosterMap = getClassRosterMap(ss, selectedId, false);
     pendingDevices = getPendingDevicesFor_(Object.keys(rosterMap || {}));
+    const boundDeviceSet = getActiveBoundDeviceSet_(ss);
     const classStatsMap = getClassAttendanceStatsMap_(ss, selectedId, false);
     const todayDayKey = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
     const todayBundle = getTodayClassSessionsBundle_(ss, selectedId, todayDayKey);
@@ -2233,6 +2235,7 @@ function handleTeacherGetState(ss, body) {
         provisional: Boolean(provisionalSet[st.studentId]),
         suspectReasons: parseSuspectReasonCodes_(activeRec ? activeRec.source : ''),
         code: (activeRec && activeRec.source === 'ANCHOR_REVERTED') ? 'ANCHOR_OUTLIER_REVERTED' : undefined,
+        deviceBound: Boolean(boundDeviceSet[st.studentId]),
         attendanceStats: stStats
       };
     }).sort(compareStudentsVietnameseAZ_);
@@ -3436,7 +3439,7 @@ function handleTeacherRebuildReport(ss, body) {
  * ============================================================================
  */
 function buildBaseCacheKeysToClear_(extraKeys) {
-  return ['ALL_LATEST_SES_V373', 'ALL_LATEST_SES_V35', 'CLASSES_MAP_V373'].concat(Array.isArray(extraKeys) ? extraKeys : []);
+  return ['ALL_LATEST_SES_V373', 'ALL_LATEST_SES_V35', 'CLASSES_MAP_V373', 'DEV_BOUND_SET_V1'].concat(Array.isArray(extraKeys) ? extraKeys : []);
 }
 
 function invalidateSystemCache() {
@@ -4006,6 +4009,43 @@ function hasSuccessfulCheckIn_(ss, sessionId, studentId) {
   } catch (e) { return false; }
 }
 
+function invalidateBoundDeviceSetCache_() {
+  try { CacheService.getScriptCache().remove('DEV_BOUND_SET_V1'); } catch (e) {}
+}
+
+function getActiveBoundDeviceSet_(ss) {
+  const cache = CacheService.getScriptCache();
+  try {
+    const cached = cache.get('DEV_BOUND_SET_V1');
+    if (cached) {
+      const arr = JSON.parse(cached);
+      if (Array.isArray(arr)) {
+        const set = {};
+        arr.forEach(id => { set[id] = true; });
+        return set;
+      }
+    }
+  } catch (e) {}
+  const set = {};
+  const arr = [];
+  const devSheet = ss.getSheetByName(TAB_DEVICES);
+  if (devSheet && devSheet.getLastRow() >= 2) {
+    const data = devSheet.getRange(2, 1, devSheet.getLastRow() - 1, 5).getValues();
+    for (let i = 0; i < data.length; i++) {
+      const sid = normalizeId(data[i][0]);
+      if (sid && String(data[i][4] || '').trim().toUpperCase() === 'ACTIVE' && !set[sid]) {
+        set[sid] = true;
+        arr.push(sid);
+      }
+    }
+  }
+  try {
+    const json = JSON.stringify(arr);
+    if (json.length < 95000) cache.put('DEV_BOUND_SET_V1', json, 600);
+  } catch (e) {}
+  return set;
+}
+
 function getPendingDevicesFor_(studentIds) {
   const out = {};
   try {
@@ -4082,12 +4122,14 @@ function verifyStudentCredential(ss, studentId, clientCred, precomputedHash, can
     const nameToSave = sanitizeSheetCell_(canonicalName || String(existingRowData[1] || studentId));
     devSheet.getRange(existingStudentRow, 2, 1, 4).setValues([[nameToSave, credHash, formatIsoNow(), 'ACTIVE']]);
     cache.put('DEV_HASH_' + studentId, credHash, 21600);
+    invalidateBoundDeviceSetCache_();
     return { ok: true };
   }
 
   // Student was not yet in Device_Registry -> auto-bind immediately on check-in
   devSheet.appendRow([sanitizeSheetCell_(studentId), sanitizeSheetCell_(canonicalName || studentId), credHash, formatIsoNow(), 'ACTIVE', 0, '']);
   cache.put('DEV_HASH_' + studentId, credHash, 21600);
+  invalidateBoundDeviceSetCache_();
   return { ok: true };
 }
 
@@ -4129,6 +4171,7 @@ function resetStudentCredentialInternal(studentId, actor, opts) {
       }
       devSheet.getRange(i + 2, 5, 1, 3).setValues([['REVOKED', resets, formatIsoNow()]]);
       cache.remove('DEV_HASH_' + studentId);
+      invalidateBoundDeviceSetCache_();
       logAudit(ss, actor, 'RESET_DEVICE_LOCK', studentId, 'Reset count: ' + resets + (reason ? '; REVOKED (' + reason + ')' : ''));
       const out = { ok: true, code: 'DEVICE_RESET_OK', studentId: studentId };
       if (bindPending) { out.boundPending = false; out.reason = reason; }

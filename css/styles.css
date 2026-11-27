@@ -3018,3 +3018,8 @@ select.unselected-warning {
   color: #fff;
   font-weight: 700;
 }
+
+.roster-actions .btn-unlock-disabled:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
