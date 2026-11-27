@@ -866,7 +866,7 @@ function renderStudentAttendanceSummary(instId, classId) {
   }
 
   const scoreMetaRowHtml = `
-    <div class="att-history-row" style="font-weight:700;">
+    <div class="att-history-row att-history-row-summary">
       <span class="att-history-time">${escapeHtml(t('stu_att_score_label'))}: ${scoreVal} / 10</span>
       <span class="att-history-status">${escapeHtml(t('stu_att_equiv_label'))}: ${equivVal}${showAbsLimit ? ' / ' + banAbsVal : ''}</span>
     </div>

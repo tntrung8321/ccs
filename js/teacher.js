@@ -642,11 +642,11 @@ function promptOpenSessionConfirm() {
     const safeCid = escapeHtml(classId);
     const safeShort = escapeHtml(todayShort);
     const makeUpBodyHtml = `
-      <div style="margin-bottom:10px; color:var(--warn-text); font-weight:600; line-height:1.45;">
+      <div class="makeup-warn-lead">
         ${escapeHtml(t('tea_makeup_warn_text', { date: safeShort, classId: safeCid }))}
       </div>
-      <label class="checkbox-row" for="chk-modal-makeup-session" style="margin:0; padding:9px 10px; background:var(--warn-bg); border:1px solid var(--warn-border); border-radius:7px; font-size:0.81rem; font-weight:700; color:#92400e; cursor:pointer; align-items:flex-start;">
-        <input type="checkbox" id="chk-modal-makeup-session" style="margin-top:2px;" />
+      <label class="checkbox-row makeup-chk-box" for="chk-modal-makeup-session">
+        <input type="checkbox" id="chk-modal-makeup-session" />
         <span>${escapeHtml(t('tea_makeup_chk_label', { classId: safeCid, date: safeShort }))}</span>
       </label>
     `;
@@ -1173,6 +1173,7 @@ function openCenterModal(opts) {
     centerModalReturnFocusEl = document.activeElement;
   }
   modal.classList.remove('hidden');
+  if (typeof syncModalBackgroundInert_ === 'function') syncModalBackgroundInert_();
   const centerCardEl = modal.querySelector('.modal-card');
   if (centerCardEl && typeof centerCardEl.focus === 'function') centerCardEl.focus();
   loadLeafletLazy().then(L => initCenterMap(L)).catch(() => {
@@ -1220,6 +1221,7 @@ function closeCenterModal(force = false) {
   if (st && st.busy && !force) return;
   const modal = document.getElementById('center-modal');
   if (modal) modal.classList.add('hidden');
+  if (typeof syncModalBackgroundInert_ === 'function') syncModalBackgroundInert_();
   centerModalState = null;
   if (st && st.map) { try { st.map.remove(); } catch (e) {} }
   if (typeof restoreModalFocus_ === 'function' && typeof centerModalReturnFocusEl !== 'undefined') {
@@ -1766,7 +1768,7 @@ function renderTeacherRoster() {
 
   if (!selectedTeacherClassId) {
     if (suspectBanner) suspectBanner.classList.add('hidden');
-    container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${escapeHtml(t('tea_roster_select_class'))}</div>`;
+    container.innerHTML = `<div class="empty-state-msg">${escapeHtml(t('tea_roster_select_class'))}</div>`;
     return;
   }
 
@@ -1804,7 +1806,7 @@ function renderTeacherRoster() {
 
   if (!showRosterNames && !query) {
     if (suspectBanner) suspectBanner.classList.add('hidden');
-    container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${escapeHtml(t('tea_roster_hidden_msg'))}</div>`;
+    container.innerHTML = `<div class="empty-state-msg">${escapeHtml(t('tea_roster_hidden_msg'))}</div>`;
     return;
   }
 
@@ -1826,7 +1828,7 @@ function renderTeacherRoster() {
   });
 
   if (filtered.length === 0) {
-    container.innerHTML = `<div style="padding:16px; text-align:center; color:var(--muted);">${escapeHtml(t('tea_roster_no_match'))}</div>`;
+    container.innerHTML = `<div class="empty-state-msg">${escapeHtml(t('tea_roster_no_match'))}</div>`;
     return;
   }
 
@@ -1964,8 +1966,8 @@ function renderTeacherRoster() {
       <div class="roster-item ${suspectNote ? 'suspect-row' : ''}">
         <div class="roster-student-info ${p2Opened ? 'roster-info-clickable' : ''}" ${p2Opened ? `onclick="toggleStudentRowP2Detail('${jsSid}')"` : ''}>
           <strong title="MSSV: ${safeSid}">${escapeHtml(st.fullName)}${escapeHtml(maskedTail)}</strong>
-          ${cleanTime ? `<span style="font-size:0.75rem; color:var(--muted); font-family:var(--font-mono);">${escapeHtml(cleanTime)}</span>` : ''}
-          ${badgeText ? `<span style="font-size:0.74rem; color:#0f766e; font-weight:600; font-family:var(--font-mono);">${escapeHtml(badgeText)}</span>` : ''}
+          ${cleanTime ? `<span class="roster-meta-time">${escapeHtml(cleanTime)}</span>` : ''}
+          ${badgeText ? `<span class="roster-meta-badge">${escapeHtml(badgeText)}</span>` : ''}
           ${inlineP2DetailHtml}
           ${suspectNote ? `<span class="suspect-tag">[${escapeHtml(suspectTagLbl)}] ${escapeHtml(suspectNote)}</span>` : ''}
         </div>
@@ -2145,6 +2147,28 @@ function resetRandomSpotCheck() {
   triggerRandomSpotCheck('RESET');
 }
 
+async function revokeCurrentSpotStudent() {
+  const classKey = selectedTeacherClassId || 'DEFAULT';
+  const saved = loadClassSpotState_(classKey);
+  if (!saved || !saved.currentId) return;
+  const list = (teacherState && teacherState.roster) || [];
+  const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
+  const st = list.find(s => String(s.studentId) === String(saved.currentId));
+  const displayName = st ? formatProjectorDisplayName(st, list) : saved.currentId;
+  const revBtn = document.getElementById('btn-spot-revoke');
+  if (revBtn) {
+    revBtn.disabled = true;
+    revBtn.textContent = stripRemainingEmojis(t('tea_spot_revoke_busy'));
+  }
+  try {
+    await teacherManualMark(saved.currentId, '-', p2Opened ? 'P2' : 'P1');
+    closeAppModal(true);
+    showStatus(t('tea_spot_revoked_msg', { name: displayName }), 'warn');
+  } finally {
+    if (revBtn) revBtn.disabled = false;
+  }
+}
+
 function triggerRandomSpotCheck(actionMode = 'VIEW') {
   const list = (teacherState && teacherState.roster) || [];
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
@@ -2169,7 +2193,6 @@ function triggerRandomSpotCheck(actionMode = 'VIEW') {
   let queueIds = saved.queueIds.filter(id => Boolean(presentMap[id]));
   let cursor = saved.cursor;
 
-  // Append any newly checked-in students in shuffled order into the remaining tail
   const missingIds = presentIds.filter(id => queueIds.indexOf(id) === -1);
   if (missingIds.length > 0) {
     queueIds = queueIds.concat(shuffleIdsFisherYates_(missingIds));
@@ -2188,7 +2211,6 @@ function triggerRandomSpotCheck(actionMode = 'VIEW') {
       cursor = nextIdx;
     }
   } else {
-    // VIEW mode (toolbar button click or tab reopen): stay on the exact current student
     const existingIdx = saved.currentId ? queueIds.indexOf(saved.currentId) : -1;
     if (existingIdx !== -1) {
       cursor = existingIdx;
@@ -2219,20 +2241,17 @@ function triggerRandomSpotCheck(actionMode = 'VIEW') {
   const displayTime = p2Opened ? (pick.p2Time || pick.p1Time || pick.time || 'N/A') : (pick.time || 'N/A');
 
   const htmlBody = `
-    <div style="text-align:center; padding:8px 4px;">
-      <div style="display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-        <span style="font-size:0.76rem; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:0.04em;">
-          ${escapeHtml(t('tea_spot_called_hdr', { called: calledCount, total: totalPresent }))}
-        </span>
-        <button type="button" id="btn-spot-reset" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:0.74rem;" onclick="resetRandomSpotCheck()">
-          ${escapeHtml(t('tea_spot_reset_btn'))}
+    <div class="spot-call-card">
+      <div class="spot-call-top">
+        <span class="spot-call-counter">${escapeHtml(t('tea_spot_called_hdr', { called: calledCount, total: totalPresent }))}</span>
+        <span class="status-pill st-${escapeHtml(effectiveStatus)}">${escapeHtml(effectiveStatus)}</span>
+      </div>
+      <div class="spot-call-name">${escapeHtml(displayName)}</div>
+      <div class="spot-call-meta">${escapeHtml(t('tea_spot_meta', { status: effectiveStatus, time: displayTime }))}</div>
+      <div class="spot-call-revoke-row">
+        <button type="button" id="btn-spot-revoke" class="btn btn-outline-danger btn-sm" onclick="revokeCurrentSpotStudent()">
+          ${escapeHtml(t('tea_spot_revoke_btn'))}
         </button>
-      </div>
-      <div style="font-size:1.35rem; font-weight:800; color:var(--primary); line-height:1.3; margin-bottom:6px;">
-        ${escapeHtml(displayName)}
-      </div>
-      <div style="font-size:0.8rem; color:var(--text-secondary); font-family:var(--font-mono);">
-        ${escapeHtml(t('tea_spot_meta', { status: effectiveStatus, time: displayTime }))}
       </div>
     </div>
   `;
@@ -2240,24 +2259,23 @@ function triggerRandomSpotCheck(actionMode = 'VIEW') {
   openAppModal(
     t('tea_spot_modal_title'),
     '',
-    t('tea_spot_revoke_btn'),
-    async () => {
-      await teacherManualMark(pick.studentId, '-', p2Opened ? 'P2' : 'P1');
-      showStatus(t('tea_spot_revoked_msg', { name: displayName }), 'warn');
+    t('tea_spot_next_btn'),
+    () => {
+      triggerRandomSpotCheck('NEXT');
     },
     {
       htmlBody: htmlBody,
-      confirmClass: 'btn btn-danger',
-      busyLabel: t('tea_spot_revoke_busy'),
-      extraLabel: t('tea_spot_next_btn'),
-      extraClass: 'btn btn-primary',
-      keepOpenOnConfirm: false,
+      confirmClass: 'btn btn-primary',
+      instantConfirm: true,
+      keepOpenOnConfirm: true,
+      extraLabel: t('tea_spot_reset_btn'),
+      extraClass: 'btn btn-outline',
       keepOpenOnExtra: true,
       onExtra: () => {
+        resetRandomSpotCheck();
         if (typeof pulseButtonConfirm === 'function') {
-          pulseButtonConfirm('app-modal-extra', '', 'neutral', 380);
+          pulseButtonConfirm('app-modal-extra', '', 'neutral', 320);
         }
-        triggerRandomSpotCheck('NEXT');
       }
     }
   );
@@ -2468,11 +2486,13 @@ function renderTeacherCourseProgressStrip(activeCfg, ses) {
       <div class="course-progress-title">
         <span>${escapeHtml(t('tea_progress_title'))} <strong>${completedCount} / ${totalSessions}</strong> ${escapeHtml(t('tea_progress_unit'))}</span>
         <div class="course-progress-bar-track">
-          <div class="course-progress-bar-fill" style="width:${pct}%;"></div>
+          <div class="course-progress-bar-fill"></div>
         </div>
       </div>
     </div>
   `;
+  const fillEl = stripEl.querySelector && stripEl.querySelector('.course-progress-bar-fill');
+  if (fillEl && fillEl.style) fillEl.style.width = pct + '%';
   stripEl.classList.remove('hidden');
 }
 
@@ -2511,9 +2531,9 @@ function openAttendanceHistoryManagerModal(initialDayKey) {
 
   const htmlBody = `
     <div id="hist-calendar-box" class="hist-calendar-card"></div>
-    <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:10px;">
-      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-        <input type="text" id="inp-hist-search" aria-label="${escapeHtml(t('aria_roster_search'))}" oninput="renderHistoryModalList()" placeholder="${escapeHtml(t('tea_hist_search_placeholder'))}" style="margin-bottom:0; padding:7px 10px; flex:1; min-width:180px;" />
+    <div class="hist-controls-stack">
+      <div class="hist-search-row">
+        <input type="text" id="inp-hist-search" class="hist-search-input" aria-label="${escapeHtml(t('aria_roster_search'))}" oninput="renderHistoryModalList()" placeholder="${escapeHtml(t('tea_hist_search_placeholder'))}" />
       </div>
       <div id="hist-selected-day-summary" class="hist-day-summary-bar"></div>
     </div>
@@ -2733,7 +2753,7 @@ function renderHistoryModalList() {
   const days = collectClassSessionDaysFromRoster();
   if (days.length === 0) {
     if (summaryBar) summaryBar.innerHTML = '';
-    container.innerHTML = `<div style="padding:12px 0; color:var(--muted); font-size:0.82rem; text-align:center;">${escapeHtml(t('tea_hist_empty'))}</div>`;
+    container.innerHTML = `<div class="empty-state-msg empty-state-compact">${escapeHtml(t('tea_hist_empty'))}</div>`;
     return;
   }
 
@@ -2743,10 +2763,10 @@ function renderHistoryModalList() {
       if (dObj) {
         summaryBar.innerHTML = `
           <span><strong>${escapeHtml(dObj.date)}</strong></span>
-          <span>${escapeHtml(t('stu_att_p'))} (P): <strong style="color:var(--success-text);">${dObj.P}</strong></span>
-          <span>${escapeHtml(t('stu_att_l'))} (L): <strong style="color:var(--warn-text);">${dObj.L}</strong></span>
-          <span>${escapeHtml(t('stu_att_e'))} (E): <strong style="color:#c2410c;">${dObj.E}</strong></span>
-          <span>${escapeHtml(t('stu_att_a'))} (-): <strong style="color:var(--err-text);">${dObj.A}</strong></span>
+          <span>${escapeHtml(t('stu_att_p'))} (P): <strong class="stat-val-p">${dObj.P}</strong></span>
+          <span>${escapeHtml(t('stu_att_l'))} (L): <strong class="stat-val-l">${dObj.L}</strong></span>
+          <span>${escapeHtml(t('stu_att_e'))} (E): <strong class="stat-val-e">${dObj.E}</strong></span>
+          <span>${escapeHtml(t('stu_att_a'))} (-): <strong class="stat-val-a">${dObj.A}</strong></span>
         `;
         summaryBar.classList.remove('hidden');
       } else {
@@ -2794,7 +2814,7 @@ function renderHistoryModalList() {
   }
 
   if (items.length === 0) {
-    container.innerHTML = `<div style="padding:12px 0; color:var(--muted); font-size:0.82rem; text-align:center;">${escapeHtml(t('tea_hist_no_match'))}</div>`;
+    container.innerHTML = `<div class="empty-state-msg empty-state-compact">${escapeHtml(t('tea_hist_no_match'))}</div>`;
     return;
   }
 
@@ -2824,12 +2844,12 @@ function renderHistoryModalList() {
     return `
       <div class="past-ses-row" id="past-row-${rowDomId}">
         <div class="past-ses-row-main">
-          <div>
+          <div class="past-ses-info">
             <strong>${escapeHtml(item.fullName)}</strong>
-            <span style="font-size:0.75rem; color:var(--muted); margin-left:6px; font-family:var(--font-mono);">${escapeHtml(item.date)}</span>
-            <span id="past-pill-${rowDomId}" class="status-pill st-${curSt}" style="margin-left:6px;">${escapeHtml(curSt)}</span>
+            <span class="past-ses-date">${escapeHtml(item.date)}</span>
+            <span id="past-pill-${rowDomId}" class="status-pill st-${curSt}">${escapeHtml(curSt)}</span>
           </div>
-          <div style="display:flex; gap:4px;">
+          <div class="past-ses-actions">
             <button type="button" class="btn btn-outline btn-sm ${curSt === 'P' ? 'btn-mark-active-P' : ''} ${hPulseP}" onclick="promptPastSessionConfirm('${safeSid}','${safeName}','${safeDayKey}','${safeDate}','${safeSesId}','${curSt}','P')">P</button>
             <button type="button" class="btn btn-outline btn-sm ${curSt === 'L' ? 'btn-mark-active-L' : ''} ${hPulseL}" onclick="promptPastSessionConfirm('${safeSid}','${safeName}','${safeDayKey}','${safeDate}','${safeSesId}','${curSt}','L')">L</button>
             <button type="button" class="btn btn-outline btn-sm ${curSt === 'E' ? 'btn-mark-active-E' : ''} ${hPulseE}" onclick="promptPastSessionConfirm('${safeSid}','${safeName}','${safeDayKey}','${safeDate}','${safeSesId}','${curSt}','E')">E</button>
@@ -2985,8 +3005,8 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
   if (currentDraftGroups.length === 0) {
     return `
       <div class="group-maker-toolbar">
-        <div style="font-size:0.8rem; font-weight:600; color:var(--text-secondary);">${escapeHtml(t('tea_grp_idle_hint', { count: pool.length }))}</div>
-        <div style="display:flex; gap:4px; flex-wrap:wrap;">${sizeOptionsHtml}${clearGroupsBtnHtml}</div>
+        <div class="group-maker-note">${escapeHtml(t('tea_grp_idle_hint', { count: pool.length }))}</div>
+        <div class="group-maker-actions">${sizeOptionsHtml}${clearGroupsBtnHtml}</div>
       </div>
     `;
   }
@@ -3014,8 +3034,8 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
 
   return `
     <div class="group-maker-toolbar">
-      <div style="${usingFullRoster ? 'font-size:0.8rem; font-weight:700; color:var(--warn-text); background:var(--warn-bg); border:1px solid var(--warn-border); border-radius:6px; padding:6px 8px;' : 'font-size:0.78rem; font-weight:600; color:var(--text-secondary);'}">${escapeHtml(poolNote)}</div>
-      <div style="display:flex; gap:4px; flex-wrap:wrap;">${sizeOptionsHtml}${clearGroupsBtnHtml}</div>
+      <div class="${usingFullRoster ? 'group-maker-note-warn' : 'group-maker-note'}">${escapeHtml(poolNote)}</div>
+      <div class="group-maker-actions">${sizeOptionsHtml}${clearGroupsBtnHtml}</div>
     </div>
     <div class="group-maker-grid">${groupsGridHtml}</div>
   `;
@@ -3651,7 +3671,9 @@ function renderTeacherRulesPanel(activeCfg) {
     buildRulesForm_(saved);
   }
   const sum = document.getElementById('tea-rules-summary');
-  if (sum) sum.textContent = t('tea_rules_summary_prefix') + ruleSummaryName_(saved);
+  if (sum) {
+    sum.innerHTML = `<span class="rules-summary-label">${escapeHtml(t('tea_rules_summary_prefix'))}</span><span class="rules-summary-pill">${escapeHtml(ruleSummaryName_(saved))}</span>`;
+  }
 }
 
 function buildRulesForm_(saved) {

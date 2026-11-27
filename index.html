@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#1e3a8a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -17,7 +17,7 @@
 <body>
 
   <!-- PROFESSIONAL MONOLINE TECHNICAL SVG SPRITE -->
-  <svg xmlns="http://www.w3.org/2000/svg" style="display:none;">
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
     <symbol id="ic-shield" viewBox="0 0 24 24">
       <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
       <path d="m9 12 2 2 4-4"></path>
@@ -48,18 +48,18 @@
   </svg>
 
   <!-- TOP NAVIGATION BAR -->
-  <header class="topbar no-print">
+  <header id="app-topbar" class="topbar no-print">
     <div class="brand">
-      <span class="brand-mark">
-        <svg class="icon"><use href="#ic-shield"></use></svg>
+      <span class="brand-mark" aria-hidden="true">
+        <svg class="icon" aria-hidden="true"><use href="#ic-shield"></use></svg>
       </span>
-      <span>ClassCheck</span>
+      <span class="brand-title">ClassCheck</span>
     </div>
-    <div class="top-actions">
+    <nav class="top-actions" aria-label="Mode">
       <button type="button" id="btn-mode-student" class="pill-btn active" onclick="switchMode('STUDENT')" data-i18n="nav_student">Sinh viên</button>
       <button type="button" id="btn-mode-teacher" class="pill-btn" onclick="switchMode('TEACHER')" data-i18n="nav_teacher">Giảng viên</button>
-      <button type="button" id="btn-lang" class="pill-btn" onclick="toggleLanguage()">VI / EN</button>
-    </div>
+      <button type="button" id="btn-lang" class="pill-btn pill-btn-lang" onclick="toggleLanguage()">VI / EN</button>
+    </nav>
   </header>
 
   <main id="main-container" class="container">
@@ -67,8 +67,8 @@
     <!-- COMPACT MOBILE WALKTHROUGH IF OPENED IN ZALO/MESSENGER OR APPLE iOS CODE SCANNER -->
     <div id="ios-install-banner" class="compact-webview-guard hidden">
       <div class="compact-guard-header">
-        <span class="compact-guard-icon">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+        <span class="compact-guard-icon" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"></path></svg>
         </span>
         <div id="t-ios-guard" class="compact-guard-title" data-i18n="ios_guard_zalo_title">Mở bằng Chrome/Safari, không dùng trình duyệt trong Zalo / Messenger / Google Lens</div>
       </div>
@@ -103,14 +103,14 @@
       <!-- 1A. STUDENT IDENTITY & AUTO-SCHEDULE CLASS SELECTOR -->
       <div class="card">
         <div class="card-header">
-          <div class="card-title">
-            <svg class="icon"><use href="#ic-user"></use></svg>
+          <h2 class="card-title">
+            <svg class="icon" aria-hidden="true"><use href="#ic-user"></use></svg>
             <span data-i18n="stu_course_title">Thông tin Sinh viên</span>
-          </div>
+          </h2>
         </div>
 
         <div id="student-has-courses" class="hidden">
-          <div class="student-id-pill" style="margin-bottom:10px;">
+          <div class="student-id-pill stu-id-pill-spaced">
             <span id="stu-bound-info" data-i18n="nav_student">Sinh viên</span>
           </div>
 
@@ -118,26 +118,26 @@
           <select id="sel-student-inst" aria-label="Giảng viên" data-i18n-aria="aria_student_inst" class="hidden" onchange="onStudentInstChange(false)"></select>
 
           <label for="sel-student-class" data-i18n="stu_select_class">Lớp học phần:</label>
-          <select id="sel-student-class" style="margin-bottom:0;"></select>
+          <select id="sel-student-class" class="select-flush"></select>
 
           <div id="stu-schedule-hint" class="schedule-hint-bar hidden"></div>
         </div>
 
         <div id="student-no-courses" class="hidden">
-          <p class="subtext" data-i18n="stu_no_course_desc" style="margin-bottom:6px;">
+          <p class="subtext subtext-tight" data-i18n="stu_no_course_desc">
             Nhập mã số sinh viên để liên kết lớp học (chỉ cần thực hiện 1 lần đầu học kỳ).
           </p>
         </div>
 
         <!-- ULTRA-COMPACT 2-LINE BROWSER WALKTHROUGH REMINDER (VISIBLE ON STUDENT CARD) -->
-        <div id="onboard-compact-rules" class="onboard-compact-rules" style="margin-top:8px; margin-bottom:2px;">
+        <div id="onboard-compact-rules" class="onboard-compact-rules">
           <div class="onboard-compact-rules-title" data-i18n="stu_onboard_rule_title">Lưu ý tránh bị khóa máy:</div>
           <div data-i18n="stu_onboard_rule_1">• Không mở từ Zalo hoặc Trình quét mã của iPhone.</div>
           <div data-i18n="stu_onboard_rule_2">• Chỉ dùng cố định 1 trình duyệt (Safari hoặc Chrome).</div>
         </div>
 
         <!-- ONBOARDING / LINK NEW COURSE SUB-PANEL (SHOWN ONLY BEFORE FIRST STUDENT ID BINDING) -->
-        <div id="box-add-course" class="hidden" style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border-subtle);">
+        <div id="box-add-course" class="onboard-box hidden">
           <label id="lbl-student-id" for="inp-student-id" data-i18n="stu_id_label">Mã số sinh viên:</label>
           <input type="text" id="inp-student-id" aria-label="Mã số sinh viên" data-i18n-aria="aria_student_id" data-i18n-placeholder="stu_id_placeholder" placeholder="Nhập mã số sinh viên..." autocomplete="off" />
 
@@ -151,10 +151,10 @@
       <!-- 1B. PRE-CHECK GPS PANEL & 1-TAP ATTENDANCE CARD -->
       <div class="card" id="card-daily-checkin">
         <div class="card-header">
-          <div class="card-title">
-            <svg class="icon"><use href="#ic-crosshair"></use></svg>
+          <h2 class="card-title">
+            <svg class="icon" aria-hidden="true"><use href="#ic-crosshair"></use></svg>
             <span data-i18n="stu_checkin_title">Điểm danh Lớp học</span>
-          </div>
+          </h2>
         </div>
 
         <!-- UTILITARIAN ACADEMIC STUDENT ATTENDANCE SUMMARY + EXPANDABLE SHEET HISTORY BOX -->
@@ -166,7 +166,7 @@
               <span class="att-stat-item"><span class="att-dot dot-e"></span><span data-i18n="stu_att_e">Có phép</span>: <strong>0</strong></span>
               <span class="att-stat-item"><span class="att-dot dot-a"></span><span data-i18n="stu_att_a">Vắng</span>: <strong>0</strong></span>
             </div>
-            <svg class="att-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            <svg class="att-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
           </div>
           <div id="stu-att-warning-banner" class="stu-att-warning-banner hidden"></div>
           <div id="stu-att-history-drawer" class="stu-att-history-drawer hidden"></div>
@@ -183,7 +183,7 @@
               <span id="gps-readout" data-i18n="stu_gps_readout_idle">Chưa kiểm tra GPS</span>
             </div>
             <button type="button" id="btn-check-gps" class="btn btn-outline btn-sm" onclick="handleStudentPreCheckGps()">
-              <svg class="icon icon-sm"><use href="#ic-crosshair"></use></svg>
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-crosshair"></use></svg>
               <span data-i18n="stu_btn_check_gps">Kiểm tra GPS</span>
             </button>
           </div>
@@ -207,7 +207,7 @@
         </div>
 
         <button type="button" id="btn-start-checkin" class="btn btn-checkin-hero" onclick="handleOneTapGpsCheckIn()">
-          <svg class="icon icon-lg"><use href="#ic-check"></use></svg>
+          <svg class="icon icon-lg" aria-hidden="true"><use href="#ic-check"></use></svg>
           <span id="btn-start-checkin-label" data-i18n="stu_one_tap_checkin_btn">ĐIỂM DANH NGAY</span>
         </button>
 
@@ -243,10 +243,10 @@
       <!-- 2A. LECTURER LOGIN CARD -->
       <div id="card-teacher-login" class="card">
         <div class="card-header">
-          <div class="card-title">
-            <svg class="icon"><use href="#ic-lock"></use></svg>
+          <h2 class="card-title">
+            <svg class="icon" aria-hidden="true"><use href="#ic-lock"></use></svg>
             <span data-i18n="tea_login_title">Đăng nhập Giảng viên</span>
-          </div>
+          </h2>
         </div>
         <p class="subtext" data-i18n="tea_login_desc">
           Nhập mã đăng nhập (6 số từ menu 4) hoặc khóa chính (Master Key).
@@ -258,15 +258,15 @@
         <button type="button" id="btn-tea-login" class="btn btn-primary" onclick="loginTeacher()" data-i18n="tea_login_btn">Đăng nhập Giảng viên</button>
         <div id="tea-login-inline-status" class="inline-feedback hidden" role="status" aria-live="polite"></div>
 
-        <div style="margin-top:10px; display:flex; justify-content:flex-end; align-items:center;">
-          <a href="javascript:void(0)" style="font-size:0.76rem; color:var(--muted); text-decoration:none;" onclick="toggleTeacherApiBox()" data-i18n="tea_config_url_link">
+        <div class="link-row-end">
+          <a href="javascript:void(0)" class="subtle-link" onclick="toggleTeacherApiBox()" data-i18n="tea_config_url_link">
             Cấu hình đường dẫn kết nối
           </a>
         </div>
 
-        <div id="box-tea-api-advanced" class="hidden" style="margin-top:10px; padding:10px; background:var(--surface); border-radius:8px; border:1px solid var(--border);">
+        <div id="box-tea-api-advanced" class="adv-config-box hidden">
           <label for="inp-tea-api" data-i18n="tea_api_url_label">Đường dẫn máy chủ (Ô B4 trên Google Sheet):</label>
-          <input type="text" id="inp-tea-api" aria-label="API URL" placeholder="https://script.google.com/macros/s/.../exec" style="margin-bottom:6px;" />
+          <input type="text" id="inp-tea-api" class="input-compact-gap" aria-label="API URL" placeholder="https://script.google.com/macros/s/.../exec" />
           <button type="button" class="btn btn-outline btn-sm" onclick="resetToDefaultLecturerApi()" data-i18n="tea_reset_url_btn">Khôi phục đường dẫn mặc định</button>
         </div>
       </div>
@@ -277,16 +277,16 @@
         <!-- PANEL 1: CLASS SELECTOR & ISOLATED SESSION CONTROL -->
         <div class="card">
           <div class="card-header">
-            <div class="card-title">
-              <svg class="icon"><use href="#ic-crosshair"></use></svg>
+            <h2 class="card-title">
+              <svg class="icon" aria-hidden="true"><use href="#ic-crosshair"></use></svg>
               <span data-i18n="tea_panel1_title">1. Điều khiển Phiên điểm danh</span>
-            </div>
+            </h2>
             <span id="tea-session-badge" class="badge-err" data-i18n="tea_session_closed_default">PHIÊN ĐANG ĐÓNG</span>
           </div>
 
           <!-- REAL-TIME CLASS SELECTION & OVERVIEW BOX -->
           <div class="teacher-class-overview">
-            <select id="sel-tea-class" aria-label="Lớp học phần" data-i18n-aria="aria_tea_class" onchange="onTeacherClassChange()" style="margin-bottom:0;"></select>
+            <select id="sel-tea-class" class="select-flush" aria-label="Lớp học phần" data-i18n-aria="aria_tea_class" onchange="onTeacherClassChange()"></select>
             <div id="tea-schedule-hint" class="schedule-hint-bar"></div>
             <div id="tea-course-progress-strip" class="course-progress-strip hidden"></div>
           </div>
@@ -298,7 +298,7 @@
 
               <div class="counter-badge">
                 <span id="tea-live-count" data-i18n="tea_live_count_default">0 / 0 Có mặt</span>
-                <div style="font-size:0.78rem; font-weight:500; color:var(--muted); margin-top:2px;" id="tea-live-breakdown">
+                <div class="live-breakdown-sub" id="tea-live-breakdown">
                   P: 0 | L: 0 | A: 0 | E: 0
                 </div>
               </div>
@@ -306,14 +306,14 @@
               <!-- ISOLATED OPEN/CLOSE SESSION BLOCK -->
               <div id="teacher-session-control-box" class="session-control-isolated no-print">
                 <button type="button" id="btn-tea-open-trigger" class="btn btn-accent" onclick="promptOpenSessionConfirm()">
-                  <svg class="icon"><use href="#ic-check"></use></svg>
+                  <svg class="icon" aria-hidden="true"><use href="#ic-check"></use></svg>
                   <span data-i18n="tea_open_trigger_btn">Mở phiên điểm danh</span>
                 </button>
 
                 <!-- Contextual Round 2 Launch Strip (Shown in place of Open P1 button after P1 closes) -->
                 <div id="tea-p2-launch-strip" class="p2-outside-launch-bar hidden">
                   <button type="button" id="btn-tea-open-round2" class="btn btn-accent btn-open-p2-main" onclick="promptOpenRound2Confirm()">
-                    <svg class="icon"><use href="#ic-check"></use></svg>
+                    <svg class="icon" aria-hidden="true"><use href="#ic-check"></use></svg>
                     <span id="lbl-tea-open-round2" data-i18n="tea_open_p2_btn">Mở điểm danh Phiên 2 (Đột xuất)</span>
                   </button>
                   <div class="p2-inline-opts">
@@ -357,29 +357,29 @@
                   </div>
                 </div>
 
-                <div id="slot-center-btn-main" class="no-print" style="text-align:right;"></div>
+                <div id="slot-center-btn-main" class="slot-end no-print"></div>
 
                 <!-- SUBTLE TEXT LINK UNDER OPEN SESSION BUTTON (MATCHING STUDENT ADVANCED SETTINGS STYLE) -->
-                <div style="margin-top:6px; text-align:right;" class="no-print">
-                  <a href="javascript:void(0)" id="btn-toggle-adv-gps" style="font-size:0.75rem; color:var(--muted); text-decoration:none;" onclick="toggleTeacherAdvGpsBox()" data-i18n="tea_adv_gps_link">
+                <div class="link-row-end link-row-tight no-print">
+                  <a href="javascript:void(0)" id="btn-toggle-adv-gps" class="subtle-link" onclick="toggleTeacherAdvGpsBox()" data-i18n="tea_adv_gps_link">
                     Chế độ định vị GPS dự phòng
                   </a>
                 </div>
 
-                <div id="box-adv-gps-mode" class="hidden no-print" style="margin-top:6px; padding:8px 10px; background:var(--surface); border:1px solid var(--border); border-radius:6px; text-align:left; width:100%;">
-                  <label class="checkbox-row" for="chk-use-student-avg3" style="margin:0; font-size:0.78rem; font-weight:600; color:var(--text);">
+                <div id="box-adv-gps-mode" class="adv-gps-box hidden no-print">
+                  <label class="checkbox-row adv-gps-chk" for="chk-use-student-avg3">
                     <input type="checkbox" id="chk-use-student-avg3" onchange="onAdvStudentGpsToggle()" />
                     <span data-i18n="tea_adv_gps_label">Bật chế độ định vị GPS dự phòng (Khi thiết bị giảng viên không có GPS)</span>
                   </label>
-                  <div id="tea-gps-anchor-hint" data-i18n="tea_adv_gps_hint_default" style="font-size:0.72rem; color:var(--muted); margin-top:4px; line-height:1.35;">
+                  <div id="tea-gps-anchor-hint" class="adv-gps-hint" data-i18n="tea_adv_gps_hint_default">
                     Mặc định: Đánh giá khoảng cách theo vị trí của Giảng viên (Tự động chuyển sang chế độ dự phòng nếu thiết bị Giảng viên không có định vị GPS).
                   </div>
-                  <div id="slot-center-btn-adv">
-                    <button type="button" id="btn-open-center-modal" class="btn btn-outline btn-sm" style="margin-top:6px;" onclick="openCenterModalForSelectedClass()" data-i18n="tea_set_center_btn">Đặt tâm lớp</button>
+                  <div id="slot-center-btn-adv" class="slot-adv-btn">
+                    <button type="button" id="btn-open-center-modal" class="btn btn-outline btn-sm" onclick="openCenterModalForSelectedClass()" data-i18n="tea_set_center_btn">Đặt tâm lớp</button>
                   </div>
                 </div>
 
-                <div class="btn-row" style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border-subtle); flex-wrap:wrap;">
+                <div class="btn-row session-sub-actions">
                   <button type="button" id="btn-tea-extend" class="btn btn-outline btn-sm" onclick="teacherControlSession('EXTEND_2M')" data-i18n="tea_extend_btn">+2 Phút</button>
                   <button type="button" class="btn btn-outline-danger btn-sm" id="btn-tea-cancel-mistaken" onclick="promptCancelMistakenSession()" data-i18n="tea_cancel_mistaken_btn" data-i18n-title="tea_cancel_mistaken_title" title="Xóa bỏ phiên vừa mở nhầm hôm nay (Không tính vào lịch sử)">Hủy phiên nhầm</button>
                   <button type="button" id="btn-tea-close" class="btn btn-danger btn-sm" onclick="promptCloseSessionConfirm()" data-i18n="tea_close_btn">Đóng phiên</button>
@@ -395,42 +395,42 @@
         <!-- PANEL 2: LIVE ROSTER, QUICK FILTERS & ANTI-CHEAT -->
         <div class="card no-print">
           <div class="card-header">
-            <div class="card-title">
-              <svg class="icon"><use href="#ic-user"></use></svg>
+            <h2 class="card-title">
+              <svg class="icon" aria-hidden="true"><use href="#ic-user"></use></svg>
               <span data-i18n="tea_panel2_title">2. Danh sách Sinh viên</span>
-            </div>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            </h2>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-names" onclick="toggleRosterVisibility()">
+              <span id="lbl-toggle-names" data-i18n="tea_hide_names">Ẩn tên</span>
+            </button>
+          </div>
+
+          <div id="tea-suspect-banner" class="alert alert-warn suspect-alert-compact hidden"></div>
+
+          <div class="roster-toolbar">
+            <div class="roster-action-strip">
               <button type="button" class="btn btn-primary btn-sm" onclick="triggerRandomSpotCheck()">
                 <span data-i18n="tea_spot_check_btn">Gọi ngẫu nhiên</span>
-              </button>
-              <button type="button" class="btn btn-outline btn-sm" id="btn-copy-present-list" onclick="copyPresentStudentsList()">
-                <span data-i18n="tea_copy_present_btn">Sao chép DS</span>
               </button>
               <button type="button" class="btn btn-outline btn-sm" onclick="openGroupMakerModal()">
                 <span data-i18n="tea_group_maker_btn">Chia nhóm</span>
               </button>
-              <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-names" onclick="toggleRosterVisibility()">
-                <span id="lbl-toggle-names" data-i18n="tea_hide_names">Ẩn tên</span>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-copy-present-list" onclick="copyPresentStudentsList()">
+                <span data-i18n="tea_copy_present_btn">Sao chép DS</span>
               </button>
+              <button type="button" id="btn-open-history-modal" class="btn btn-outline btn-sm filter-tab-history" onclick="openAttendanceHistoryManagerModal()" data-i18n="tea_history_btn">Lịch sử</button>
             </div>
-          </div>
-
-          <div id="tea-suspect-banner" class="alert alert-warn hidden" style="font-size:0.82rem;"></div>
-
-          <div class="roster-toolbar">
             <div class="roster-filter-bar">
               <button type="button" id="tab-filter-all" class="filter-tab active" data-roster-filter="ALL" onclick="setRosterFilter('ALL')" data-i18n="tea_tab_all_default">Tất cả (0)</button>
               <button type="button" id="tab-filter-present" class="filter-tab" data-roster-filter="PRESENT" onclick="setRosterFilter('PRESENT')" data-i18n="tea_tab_present_default">Có mặt (0)</button>
               <button type="button" id="tab-filter-absent" class="filter-tab" data-roster-filter="ABSENT" onclick="setRosterFilter('ABSENT')" data-i18n="tea_tab_absent_default">Vắng (0)</button>
               <button type="button" id="tab-filter-suspect" class="filter-tab" data-roster-filter="SUSPECT" onclick="setRosterFilter('SUSPECT')" data-i18n="tea_tab_suspect_default">Nghi vấn (0)</button>
-              <button type="button" id="btn-open-history-modal" class="filter-tab filter-tab-history" onclick="openAttendanceHistoryManagerModal()" data-i18n="tea_history_btn">Lịch sử</button>
               <div id="tea-round-segmented" class="round-segmented hidden">
                 <button type="button" id="seg-round-p1" class="seg-btn" data-round-view="P1" onclick="setTeacherRosterRoundView('P1')" data-i18n="tea_round_p1">Phiên 1</button>
                 <button type="button" id="seg-round-p2" class="seg-btn" data-round-view="P2" onclick="setTeacherRosterRoundView('P2')" data-i18n="tea_round_p2">Phiên 2</button>
                 <button type="button" id="seg-round-final" class="seg-btn active" data-round-view="FINAL" onclick="setTeacherRosterRoundView('FINAL')" data-i18n="tea_round_final">Kết quả cuối</button>
               </div>
             </div>
-            <input type="text" id="inp-roster-search" aria-label="Tìm sinh viên" data-i18n-aria="aria_roster_search" data-i18n-placeholder="tea_search_placeholder" placeholder="Tìm họ tên hoặc mã số sinh viên (Nhấn Enter để đánh dấu Có mặt)..." oninput="renderTeacherRoster()" onkeydown="handleRosterSearchKeydown(event)" style="margin-bottom:0;" />
+            <input type="text" id="inp-roster-search" class="select-flush" aria-label="Tìm sinh viên" data-i18n-aria="aria_roster_search" data-i18n-placeholder="tea_search_placeholder" placeholder="Tìm họ tên hoặc mã số sinh viên (Nhấn Enter để đánh dấu Có mặt)..." oninput="renderTeacherRoster()" onkeydown="handleRosterSearchKeydown(event)" />
           </div>
 
           <div id="tea-roster-container" class="roster-list"></div>
@@ -439,13 +439,13 @@
         <!-- PANEL 3: ADMIN TOOLS -->
         <div class="card no-print">
           <div class="card-header">
-            <div class="card-title">
-              <svg class="icon"><use href="#ic-database"></use></svg>
+            <h2 class="card-title">
+              <svg class="icon" aria-hidden="true"><use href="#ic-database"></use></svg>
               <span data-i18n="tea_panel4_title">3. Quản trị và Đồng bộ dữ liệu</span>
-            </div>
+            </h2>
           </div>
 
-          <div class="btn-row">
+          <div class="btn-row btn-row-flush-top">
             <button type="button" id="btn-reg-gate-toggle" class="btn btn-outline btn-sm" onclick="teacherToggleRegGate()" data-i18n="tea_reg_gate_default">
               ĐK thiết bị: MỞ
             </button>
@@ -475,7 +475,7 @@
   <!-- IN-PAGE APPLICATION MODAL -->
   <div id="app-modal" class="modal-backdrop hidden no-print" onclick="if(event.target===this)closeAppModal()">
     <div id="app-modal-card" class="modal-card" role="dialog" aria-modal="true" aria-labelledby="app-modal-title" tabindex="-1">
-      <div id="app-modal-title" class="modal-title" data-i18n="modal_confirm_title">Xác nhận</div>
+      <h2 id="app-modal-title" class="modal-title" data-i18n="modal_confirm_title">Xác nhận</h2>
       <div id="app-modal-body" class="modal-body"></div>
       <div class="btn-row">
         <button type="button" id="app-modal-cancel" class="btn btn-outline" onclick="closeAppModal()" data-i18n="btn_cancel_scan">Đóng</button>
@@ -488,13 +488,13 @@
   <!-- CLASS CENTER PICKER (LEAFLET + OPENSTREETMAP, LOADED ON DEMAND) -->
   <div id="center-modal" class="modal-backdrop hidden no-print" onclick="if(event.target===this)closeCenterModal()">
     <div class="modal-card modal-wide center-modal-card" role="dialog" aria-modal="true" aria-labelledby="center-modal-title" tabindex="-1">
-      <div id="center-modal-title" class="modal-title" data-i18n="tea_set_center_btn">Đặt tâm lớp</div>
+      <h2 id="center-modal-title" class="modal-title" data-i18n="tea_set_center_btn">Đặt tâm lớp</h2>
       <div class="modal-body">
         <div id="center-map" class="center-map"></div>
         <div class="center-info">
           <span id="center-modal-coords">--</span>
           <span id="center-modal-dist" class="hidden"></span>
-          <label id="center-modal-tz" class="hidden" style="margin:0; display:flex; align-items:center; gap:4px;"><input type="checkbox" id="chk-center-tz" /><span id="lbl-center-tz"></span></label>
+          <label id="center-modal-tz" class="center-tz-label hidden"><input type="checkbox" id="chk-center-tz" /><span id="lbl-center-tz"></span></label>
         </div>
         <input type="text" id="inp-center-coords" autocomplete="off" oninput="onCenterCoordsInput(this.value, false)" onchange="onCenterCoordsInput(this.value, true)" />
         <div id="center-modal-msg" class="alert alert-warn hidden" role="status"></div>
@@ -510,7 +510,7 @@
   <!-- CENTERED FLOATING CONFIRMATION POPUP (STACKS ABOVE ALL VIEWS & MODALS) -->
   <div id="confirm-modal" class="modal-backdrop modal-backdrop-confirm hidden no-print" onclick="if(event.target===this)closeConfirmModal()">
     <div class="modal-card modal-card-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-modal-title" tabindex="-1">
-      <div id="confirm-modal-title" class="modal-title" data-i18n="modal_confirm_title">Xác nhận</div>
+      <h2 id="confirm-modal-title" class="modal-title" data-i18n="modal_confirm_title">Xác nhận</h2>
       <div id="confirm-modal-body" class="modal-body"></div>
       <div class="btn-row">
         <button type="button" id="confirm-modal-cancel" class="btn btn-outline" onclick="closeConfirmModal()" data-i18n="tea_cancel_open_btn">Hủy</button>

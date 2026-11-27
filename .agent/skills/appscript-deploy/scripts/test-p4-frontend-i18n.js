@@ -798,17 +798,19 @@ check('7.2: Sticky Group Maker & Random Spot Check only shuffle on explicit Shuf
   t1.ctx.changeGroupMakerSize(2);
   assert.ok(t1.els['app-modal-body'].innerHTML.includes('nhấn Chia lại'), 'Pending size note uses Chia lại wording without resplitting');
 
-  // Open Random Spot Check -> immediately draws 1/4 without asking confirmation, no group badge, has Reset button
+  // Open Random Spot Check -> immediately draws 1/4 without asking confirmation; Reset sits in #app-modal-extra & Next sits in #app-modal-confirm
   t1.ctx.closeAppModal(true);
   t1.ctx.triggerRandomSpotCheck();
   assert.strictEqual(t1.els['app-modal-confirm'].classList.contains('hidden'), false, 'Draws student immediately on 1st open');
+  assert.strictEqual(t1.els['app-modal-extra'].textContent, 'Reset', 'Reset placed in bottom navigation bar (#app-modal-extra)');
+  assert.strictEqual(t1.els['app-modal-confirm'].textContent, 'Gọi tiếp', 'Gọi tiếp placed in primary right slot (#app-modal-confirm)');
   const firstSpotSnap = t1.els['app-modal-body'].innerHTML;
   assert.ok(firstSpotSnap.includes('1 / 4'), 'Starts at 1 / 4');
-  assert.ok(firstSpotSnap.includes('resetRandomSpotCheck()'), 'Includes Reset button');
+  assert.ok(firstSpotSnap.includes('revokeCurrentSpotStudent()'), 'Secondary Revoke action inside spot-call-card');
   assert.ok(!firstSpotSnap.includes('Nhóm'), 'Does not couple Spot Check to group number');
 
-  // Advance to 2 / 4 via Gọi tiếp (#app-modal-extra)
-  t1.els['app-modal-extra'].onclick();
+  // Advance to 2 / 4 via Gọi tiếp (#app-modal-confirm)
+  t1.els['app-modal-confirm'].onclick();
   const secondSpotSnap = t1.els['app-modal-body'].innerHTML;
   assert.ok(secondSpotSnap.includes('2 / 4'), 'Advances to 2 / 4 on Gọi tiếp');
   assert.notStrictEqual(secondSpotSnap, firstSpotSnap);
@@ -818,9 +820,22 @@ check('7.2: Sticky Group Maker & Random Spot Check only shuffle on explicit Shuf
   t2.ctx.triggerRandomSpotCheck();
   assert.strictEqual(t2.els['app-modal-body'].innerHTML, secondSpotSnap, 'Reopening Spot Check in new tab stays on 2 / 4');
 
-  // Clicking Reset starts fresh from 1 / 4 with a newly shuffled queue
-  t2.ctx.resetRandomSpotCheck();
-  assert.ok(t2.els['app-modal-body'].innerHTML.includes('1 / 4'), 'resetRandomSpotCheck resets counter back to 1 / 4');
+  // Clicking Reset (#app-modal-extra) starts fresh from 1 / 4 with a newly shuffled queue
+  t2.els['app-modal-extra'].onclick();
+  assert.ok(t2.els['app-modal-body'].innerHTML.includes('1 / 4'), 'Reset button resets counter back to 1 / 4');
+
+  // Verify boundary whitespace preservation on all 10 I18N prefix/suffix keys (in both VI and EN)
+  assert.strictEqual(t2.ctx.t('tea_rules_summary_prefix') + t2.ctx.t('tea_rules_custom'), 'Quy chế chuyên cần: Tùy chỉnh');
+  vm.runInContext("currentLang = 'en'", t2.ctx);
+  assert.strictEqual(t2.ctx.t('tea_rules_summary_prefix') + t2.ctx.t('tea_rules_custom'), 'Attendance policy: Custom');
+  assert.strictEqual('IT101' + t2.ctx.t('stu_opt_session_open_tag'), 'IT101 [SESSION OPEN]');
+  assert.strictEqual('IT101' + t2.ctx.t('tea_opt_open_tag'), 'IT101 [OPEN]');
+  assert.ok(t2.ctx.t('tea_unlock_suspect_line').startsWith('\n'));
+
+  // Verify zero inline style="..." attributes remain in index.html, js/student.js, and js/teacher.js
+  assert.strictEqual((indexHtml.match(/\sstyle="/g) || []).length, 0, 'Zero inline style attributes in index.html');
+  assert.strictEqual((studentJs.match(/\sstyle="/g) || []).length, 0, 'Zero inline style attributes in js/student.js');
+  assert.strictEqual((teacherJs.match(/\sstyle="/g) || []).length, 0, 'Zero inline style attributes in js/teacher.js');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);

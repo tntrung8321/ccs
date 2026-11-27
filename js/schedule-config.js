@@ -1548,6 +1548,7 @@ function getUiLang_() {
 
 function t(key, params = {}) {
   const lang = getUiLang_();
+  const hasDictEntry = Boolean((I18N[lang] && I18N[lang][key] !== undefined) || (I18N.vi && I18N.vi[key] !== undefined));
   let tpl = (I18N[lang] && I18N[lang][key] !== undefined)
     ? I18N[lang][key]
     : (I18N.vi && I18N.vi[key] !== undefined ? I18N.vi[key] : String(key || ''));
@@ -1555,6 +1556,9 @@ function t(key, params = {}) {
     Object.keys(params).forEach(k => {
       tpl = tpl.replace(new RegExp('\\{' + k + '\\}', 'g'), params[k] === undefined || params[k] === null ? '' : String(params[k]));
     });
+  }
+  if (hasDictEntry) {
+    return String(tpl).replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '');
   }
   return typeof stripRemainingEmojis === 'function' ? stripRemainingEmojis(tpl) : tpl;
 }
@@ -2324,14 +2328,16 @@ function openAppModal(title, bodyText, confirmLabel, onConfirm, options = {}) {
       if (cancelBtn) cancelBtn.disabled = true;
       if (extraBtn) extraBtn.disabled = true;
       if (navigator.vibrate) { try { navigator.vibrate(20); } catch (e) {} }
-      confirmBtn.textContent = stripRemainingEmojis(
-        (options && options.busyLabel) || t('modal_confirmed_busy')
-      );
+      if (!(options && options.instantConfirm)) {
+        confirmBtn.textContent = stripRemainingEmojis(
+          (options && options.busyLabel) || t('modal_confirmed_busy')
+        );
+      }
       try {
         if (typeof onConfirm === 'function') await onConfirm();
         if (!(options && options.keepOpenOnConfirm)) {
           closeAppModal(true);
-        } else {
+        } else if (!(options && options.instantConfirm)) {
           confirmBtn.textContent = baseConfirmLabel;
         }
       } finally {
@@ -2348,12 +2354,22 @@ function openAppModal(title, bodyText, confirmLabel, onConfirm, options = {}) {
     appModalReturnFocusEl = document.activeElement;
   }
   if (modalEl) modalEl.classList.remove('hidden');
+  syncModalBackgroundInert_();
   if (wasHidden && cardEl && typeof cardEl.focus === 'function') cardEl.focus();
 }
 
 let appModalReturnFocusEl = null;
 let confirmModalReturnFocusEl = null;
 let centerModalReturnFocusEl = null;
+
+function syncModalBackgroundInert_() {
+  if (typeof document === 'undefined' || !document) return;
+  const anyOpen = Boolean(getTopmostOpenModal_());
+  const mainEl = typeof document.getElementById === 'function' ? document.getElementById('main-container') : null;
+  const topbarEl = typeof document.getElementById === 'function' ? document.getElementById('app-topbar') : null;
+  if (mainEl) mainEl.inert = anyOpen;
+  if (topbarEl) topbarEl.inert = anyOpen;
+}
 
 function restoreModalFocus_(el) {
   if (el && el.isConnected && typeof el.focus === 'function') {
@@ -2389,6 +2405,7 @@ function getModalFocusableElements_(modalEl) {
 function closeAppModal(force = false) {
   if (isAppModalBusy && !force) return;
   document.getElementById('app-modal').classList.add('hidden');
+  syncModalBackgroundInert_();
   restoreModalFocus_(appModalReturnFocusEl);
   appModalReturnFocusEl = null;
   const cardEl = document.getElementById('app-modal-card');
@@ -2456,6 +2473,7 @@ function openConfirmModal(title, bodyText, confirmLabel, onConfirm, options = {}
 
   confirmModalReturnFocusEl = document.activeElement;
   modalEl.classList.remove('hidden');
+  syncModalBackgroundInert_();
   const confirmCardEl = modalEl.querySelector('.modal-card');
   if (confirmCardEl && typeof confirmCardEl.focus === 'function') confirmCardEl.focus();
   if (options && typeof options.onMount === 'function') {
@@ -2467,6 +2485,7 @@ function closeConfirmModal(force = false) {
   if (isConfirmModalBusy && !force) return;
   const modalEl = document.getElementById('confirm-modal');
   if (modalEl) modalEl.classList.add('hidden');
+  syncModalBackgroundInert_();
   restoreModalFocus_(confirmModalReturnFocusEl);
   confirmModalReturnFocusEl = null;
   const cancelBtn = document.getElementById('confirm-modal-cancel');
