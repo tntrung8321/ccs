@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.15.1)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.15.2)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.15.1';
+const SYSTEM_VERSION = '3.15.2';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -3909,7 +3909,10 @@ function readDeviceRebound_(cache, studentId, credHash) {
 
 function markDeviceSeen_(cache, studentId) {
   try {
-    if (!cache.get('DEV_SEEN_' + studentId)) cache.put('DEV_SEEN_' + studentId, '1', 1800);
+    if (!cache.get('DEV_SEEN_' + studentId)) {
+      cache.put('DEV_SEEN_' + studentId, '1', 1800);
+      invalidateBoundDeviceSetCache_();
+    }
   } catch (e) {}
 }
 
@@ -3961,6 +3964,7 @@ function planDevicePending_(cache, p) {
       if (after === before) return;
       cache.put('DEV_PEND_' + p.studentId, after, 1800);
       e.hashes.forEach(h => { cache.put('PEND_H_' + h, p.studentId, 1800); });
+      invalidateBoundDeviceSetCache_();
     }
   };
 }
@@ -4030,10 +4034,15 @@ function getActiveBoundDeviceSet_(ss) {
   const arr = [];
   const devSheet = ss.getSheetByName(TAB_DEVICES);
   if (devSheet && devSheet.getLastRow() >= 2) {
-    const data = devSheet.getRange(2, 1, devSheet.getLastRow() - 1, 5).getValues();
+    const nowMs = Date.now();
+    const data = devSheet.getRange(2, 1, devSheet.getLastRow() - 1, 7).getValues();
     for (let i = 0; i < data.length; i++) {
       const sid = normalizeId(data[i][0]);
-      if (sid && String(data[i][4] || '').trim().toUpperCase() === 'ACTIVE' && !set[sid]) {
+      if (!sid || set[sid]) continue;
+      const status = String(data[i][4] || '').trim().toUpperCase();
+      const revokedMs = status === 'REVOKED' ? parseSheetTimeMs(data[i][6]) : 0;
+      const isExpiredRevoked = status === 'REVOKED' && (!(revokedMs > 0) || (nowMs - revokedMs) > REVOKED_REBIND_WINDOW_MS_);
+      if (status === 'ACTIVE' || isExpiredRevoked) {
         set[sid] = true;
         arr.push(sid);
       }

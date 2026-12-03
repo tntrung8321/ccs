@@ -926,11 +926,49 @@ check('Backend deviceBound reflects Device_Registry ACTIVE/REVOKED state & inval
   assert.strictEqual(st1.roster.find(r => r.studentId === '2200001').deviceBound, true);
   assert.strictEqual(st1.roster.find(r => r.studentId === '2200002').deviceBound, false);
 
-  // Teacher unlocks 2200001 (REVOKED) -> cache invalidated -> deviceBound flips false
+  // Teacher unlocks 2200001 (REVOKED, fresh 15-min window) -> cache invalidated -> deviceBound flips false
   const rst = rt.callDoPost({ action: 'TEACHER_RESET_DEVICE', teacherToken: 'HARNESS_MASTER_KEY_2026', studentId: '2200001', requestId: 'RST_1' });
   assert.strictEqual(rst.ok, true);
   const st2 = rt.callDoPost({ action: 'TEACHER_GET_STATE', teacherToken: 'HARNESS_MASTER_KEY_2026', classId: 'C1' });
   assert.strictEqual(st2.roster.find(r => r.studentId === '2200001').deviceBound, false);
+
+  // Advance 10 min (still within 15-min window -> deviceBound=false, refreshes DEV_BOUND_SET_V1 cache for 10 more min)
+  rt.clock.advance(10 * 60 * 1000);
+  const st2b = rt.callDoPost({ action: 'TEACHER_GET_STATE', teacherToken: 'HARNESS_MASTER_KEY_2026', classId: 'C1' });
+  assert.strictEqual(st2b.roster.find(r => r.studentId === '2200001').deviceBound, false);
+
+  // Advance 6 more min (16 min total > 15-min REVOKED_REBIND_WINDOW_MS_) while DEV_BOUND_SET_V1 is STILL cached:
+  // Student check-in mismatch must invalidate DEV_BOUND_SET_V1 so deviceBound flips true & pendingDevices appears
+  rt.clock.advance(6 * 60 * 1000);
+  const openRes = rt.callDoPost({ action: 'TEACHER_START_SESSION', teacherToken: 'HARNESS_MASTER_KEY_2026', classId: 'C1', lat: 10.822, lng: 106.687, radiusMeters: 100, presentMins: 5, lateMins: 60 });
+  assert.strictEqual(openRes.ok, true);
+  const ciFail = rt.callDoPost({
+    action: 'STUDENT_CHECKIN',
+    classId: 'C1',
+    studentId: '2200001',
+    credential: 'CRED_2200001_NEW_PHONE_99',
+    qrToken: openRes.activeSession.qrToken,
+    lat: openRes.activeSession.roomLat,
+    lng: openRes.activeSession.roomLng,
+    accuracy: 15
+  });
+  assert.strictEqual(ciFail.ok, false);
+  assert.strictEqual(ciFail.code, 'ERR_CREDENTIAL_MISMATCH');
+  const st3 = rt.callDoPost({ action: 'TEACHER_GET_STATE', teacherToken: 'HARNESS_MASTER_KEY_2026', classId: 'C1' });
+  assert.strictEqual(st3.roster.find(r => r.studentId === '2200001').deviceBound, true, 'Expired REVOKED must report deviceBound=true so lecturer can unlock again');
+  assert.ok(st3.pendingDevices && st3.pendingDevices['2200001'], 'Pending device mismatch must surface for expired REVOKED student');
+
+  // Lecturer clicks Unlock again -> binds pending device immediately and sets ACTIVE
+  const rst2 = rt.callDoPost({ action: 'TEACHER_RESET_DEVICE', teacherToken: 'HARNESS_MASTER_KEY_2026', studentId: '2200001', requestId: 'RST_2' });
+  assert.strictEqual(rst2.ok, true);
+  assert.strictEqual(rst2.boundPending, true);
+  const st4 = rt.callDoPost({ action: 'TEACHER_GET_STATE', teacherToken: 'HARNESS_MASTER_KEY_2026', classId: 'C1' });
+  assert.strictEqual(st4.roster.find(r => r.studentId === '2200001').deviceBound, true);
+
+  // Exam Ban (.att-ban-solid) CSS contrast guard: history rows have white background so text must NOT be forced white
+  const cssSrc = fs.readFileSync(path.join(ROOT, 'css', 'styles.css'), 'utf8');
+  assert.ok(!/\.att-ban-solid\s+\.att-history-time[\s\S]{0,120}color:\s*#fff/i.test(cssSrc), '.att-ban-solid must not force white text onto white .att-history-row cards');
+  assert.ok(/\.att-ban-solid\s+\.stu-att-chips\s+\.att-dot\.dot-a/.test(cssSrc), '.att-ban-solid .dot-a must remain distinguishable on red background');
 });
 
 (async () => {

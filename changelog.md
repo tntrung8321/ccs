@@ -2,6 +2,17 @@
 
 ## ENGLISH VERSION
 
+### Version `v3.15.2` — *Expired `REVOKED` Device Unlock Deadlock & Exam-Ban History Contrast Fix*
+* **Student Exam-Ban & Warning UI Contrast (`css/styles.css`)**:
+  * **Fixed Invisible History Rows in `.att-ban-solid`**: Removed the `.att-ban-solid .att-history-time / .att-history-status { color: #ffffff }` override that rendered white text onto white `#ffffff` `.att-history-row` cards, keeping dark WCAG AA text inside history cards while retaining `#ffffff` only for `.att-history-empty`.
+  * **High-Contrast Status Dots & Summary Row**: Added a crisp white ring (`box-shadow: 0 0 0 1.5px`) and `#7f1d1d` fill on `.att-ban-solid .stu-att-chips .att-dot.dot-a` so the Absent dot never blends into the `#dc2626` background, harmonized `.att-history-row-summary` colors across `OK` / `.att-warn-light` / `.att-ban-solid`, and prevented orphaned `/ 10` score wrapping on narrow viewports.
+* **Device Lock & Unlock Reliability (`code3.15.2.text`)**:
+  * **Resolved Expired `REVOKED` Unlock Deadlock**: Updated `getActiveBoundDeviceSet_` to read `Last_Reset_At` (col 7 of `Device_Registry`) and report `deviceBound = true` for `REVOKED` rows whose 15-minute re-bind window (`REVOKED_REBIND_WINDOW_MS_`) has expired, while keeping freshly unlocked (`<= 15m`) and never-registered students at `deviceBound = false`. Previously, once a `REVOKED` unlock expired without a re-bind, students were rejected with `ERR_CREDENTIAL_MISMATCH` while lecturers saw a disabled Unlock button.
+  * **Instant Cache Invalidation on Device Mismatch**: Called `invalidateBoundDeviceSetCache_()` inside `planDevicePending_.commit` and `markDeviceSeen_` so any cached `DEV_BOUND_SET_V1` immediately refreshes when an expired-`REVOKED` student hits `DEVICE_MISMATCH`, surfacing `.btn-unlock-alert` on the next lecturer poll.
+  * **Regression Tests (`test-v3151-audit.js`)**: Added end-to-end assertions covering fresh `REVOKED` (`deviceBound: false`), expired `REVOKED` + cached `DEV_BOUND_SET_V1` invalidation on `STUDENT_CHECKIN` mismatch (`deviceBound: true` + `pendingDevices`), and instant pending-device binding on `TEACHER_RESET_DEVICE`.
+* **Version Bump (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.15.2.text`)**:
+  * Synchronized version to `3.15.2` (`?v=3.15.2`, `SYSTEM_VERSION = '3.15.2'`, `CLIENT_APP_VERSION = '3.15.2'`) and renamed `code3.15.1.text` -> `code3.15.2.text`.
+
 ### Version `v3.15.1` — *Zero-Trust Full-Codebase Audit Remediation (C1, H1–H9, Medium Hardening & Shared GAS Test Harness)*
 * **Critical Scale & Concurrency Fixes (`code3.15.1.text`)**:
   * **`[C1]` Sub-95KB Class Attendance Stats Cache**: Stripped per-day `history` out of shared `CLASS_ATT_STATS_V36_<classId>` into versioned per-student `CLASS_ATT_HIST_<classId>_<studentId>` entries (`CLASS_ATT_VER_<classId>`), added a strict `<= 95,000` UTF-8 byte guard with one-time `STATS_CACHE_OVERFLOW` audit logging, and isolated `cache.put` inside `updateStudentClassAttendanceStatsCacheInPlace_` so cache write errors never revert computed stats to a `10.0 / OK` fallback.
@@ -679,6 +690,17 @@
 
 ## PHIÊN BẢN TIẾNG VIỆT
 
+### Version `v3.15.2` — *Sửa Lỗi Deadlock Nút Mở Khóa Thiết Bị `REVOKED` & Lỗi Hiển Thị Chữ Trắng Giao Diện Cấm Thi*
+* **Giao diện Cảnh báo & Cấm thi Sinh viên (`css/styles.css`)**:
+  * **Sửa lỗi Mất chữ Lịch sử Điểm danh ở `.att-ban-solid`**: Gỡ quy tắc ép `color: #ffffff` lên `.att-history-time` và `.att-history-status` (vốn nằm trên nền thẻ trắng `#ffffff` của `.att-history-row` khiến chữ tàng hình), giữ độ tương phản chuẩn WCAG AA cho từng dòng lịch sử và chỉ giữ chữ trắng cho `.att-history-empty`.
+  * **Tăng tương phản Chấm trạng thái & Dòng tóm tắt**: Bổ sung viền trắng `1.5px` cho các chấm trạng thái trên nền đỏ `.att-ban-solid` (đổi `.dot-a` sang đỏ sậm `#7f1d1d` để không chìm vào nền `#dc2626`), đồng bộ màu nền `.att-history-row-summary` theo từng mức `OK` / `.att-warn-light` / `.att-ban-solid`, và chống gãy dòng lẻ `/ 10` trên màn hình hẹp.
+* **Sửa lỗi Mở khóa Thiết bị (`code3.15.2.text`)**:
+  * **Gỡ Deadlock `REVOKED` Quá Hạn**: Cập nhật `getActiveBoundDeviceSet_` đọc thêm cột `Last_Reset_At` (cột 7 của `Device_Registry`) và trả về `deviceBound = true` cho các dòng `REVOKED` đã quá cửa sổ tự liên kết lại 15 phút (`REVOKED_REBIND_WINDOW_MS_`), đồng thời vẫn giữ `deviceBound = false` cho sinh viên vừa được mở khóa (`<= 15 phút`) hoặc chưa từng gắn thiết bị. Trước đây, khi cửa sổ 15 phút hết hạn, sinh viên bị chặn `ERR_CREDENTIAL_MISMATCH` nhưng nút Mở khóa trên giao diện giảng viên lại bị vô hiệu hóa (`disabled`).
+  * **Xóa Cache `DEV_BOUND_SET_V1` Tức Thì Khi Lệch Thiết Bị**: Gọi `invalidateBoundDeviceSetCache_()` trong `planDevicePending_.commit` và `markDeviceSeen_` để cache `DEV_BOUND_SET_V1` làm mới ngay khi sinh viên `REVOKED` quá hạn gặp `DEVICE_MISMATCH`, giúp nút Mở khóa nổi đỏ `.btn-unlock-alert` ngay ở nhịp tải tiếp theo.
+  * **Kiểm thử Hồi quy (`test-v3151-audit.js`)**: Bổ sung kịch bản kiểm thử tự động cho toàn bộ luồng `REVOKED` mới (`deviceBound: false`), `REVOKED` quá hạn + xóa cache `DEV_BOUND_SET_V1` khi `STUDENT_CHECKIN` bị lệch thiết bị (`deviceBound: true` + `pendingDevices`), và liên kết ngay thiết bị chờ khi gọi `TEACHER_RESET_DEVICE`.
+* **Nâng phiên bản (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.15.2.text`)**:
+  * Đồng bộ phiên bản `3.15.2` (`?v=3.15.2`, `SYSTEM_VERSION = '3.15.2'`, `CLIENT_APP_VERSION = '3.15.2'`) và đổi tên `code3.15.1.text` -> `code3.15.2.text`.
+
 ### Version `v3.15.1` — *Khắc Phục Toàn Diện Hậu Kiểm Toán Zero-Trust (C1, H1–H9, Gia Cố Medium & Bộ Harness Kiểm Thử GAS Dùng Chung)*
 * **Xử lý Triệt để Giới hạn Chịu tải & Đồng thời (`code3.15.1.text`)**:
   * **`[C1]` Tách Cache Thống kê Lớp dưới ngưỡng 95KB**: Tách mảng `history` khỏi `CLASS_ATT_STATS_V36_<classId>` sang từng khóa `CLASS_ATT_HIST_<classId>_<studentId>` đồng bộ theo phiên bản `CLASS_ATT_VER_<classId>`, kiểm tra dung lượng UTF-8 `<= 95.000` byte trước khi ghi (ghi `Audit_Log` một lần nếu tràn), và bọc riêng `cache.put` trong `updateStudentClassAttendanceStatsCacheInPlace_` để luôn trả kết quả `st` thực tế thay vì rơi về `fallback` `10.0 / OK`.
@@ -1337,11 +1359,11 @@
 ### Version `v2.1.0` — *Phiên Bản Nền Tảng Gốc (`ClassCheck QR`)*
 * **Nền tảng Điểm danh QR & Khóa thiết bị**: Điểm danh bằng QR tĩnh/xoay vòng 15 giây kết hợp kiểm tra bán kính GPS, khóa cứng `1 Trình duyệt = 1 MSSV` bằng mã băm SHA-256 (`Device_Registry`) và bảng điều khiển tự động `Setup_&_Dashboard`.
 
-## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.15.1`)
+## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.15.2`)
 
-| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.15.1` |
+| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.15.2` |
 | :--- | :--- | :--- |
-| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular Vanilla JS (`index.html`, `css/styles.css`, `js/attendance-rules.js`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.15.1` + `presets.json`) on `tntrung8321.github.io/ccs/` (Zero bundler, 457 symmetric `t()` I18N keys)** |
+| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular Vanilla JS (`index.html`, `css/styles.css`, `js/attendance-rules.js`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.15.2` + `presets.json`) on `tntrung8321.github.io/ccs/` (Zero bundler, 457 symmetric `t()` I18N keys)** |
 | **UI & Iconography / Giao diện** | Decorative emojis / Giao diện dùng emoji | **Desktop 2-Column Split-View (`>= 960px`), 100% Centered Floating Confirmation Popups (`#confirm-modal`), Zero UI Emojis, 5-Second Undo Bar (Immediate on Manual Marks), 6-Second Auto-Dismiss Success Notices, `role="dialog"` Focus-Trap & Topmost `Esc` Stack, Official Attendance Score & `CẤM THI`** |
 | **Daily Check-In / Điểm danh** | Camera QR Scan / Quét QR bắt buộc | **Round 1 (`1-Tap GPS`) + Round 2 Spot-Check (`1-Tap GPS` or `10s Rotating PIN` with `+600ms` Lead, `PIN_GRACE_MS = 2500`, `reqArrivalMs`, Mid-Bucket `-2..-6` Priority & Instant `0ms` 1-Tap Switch) + In-Place `L -> P` Upgrade** |
 | **Room Center / Tâm phòng học** | Static coordinates / Tọa độ phòng cố định | **Map / GPS / Coordinate Centre Picker + O(1) `ScriptProperties` `VERIFIED_PLACES_V1_<classId>` & `SES_VP_TRK_` Incremental Promotion + DUAL Anchor (`NEW_PLACE_PENDING`/`DUAL_PENDING`, x/3) + Fallback Cluster (`STUDENT_AVG_3`, `200m`)** |
@@ -1354,4 +1376,4 @@
 | **Roster & Backup / Sổ sách** | Manual copy-paste / Nhập xuất thủ công | **1-Col (`P1` only) or 3-Col (`P1 / P2 / Chốt`) Sheet Breakdown + `.XLSX` Past-History Sync + Two-Way Sync (`SYNC2W` Run Gate `[-45m,+180m]`, `_Sync_Base`, `TEACHER_MANUAL > P > E > L`, `RED_SKIP` Priority, `SYNC_SKIP_DAY` Rescue, Undo) + Leading-Zero `@` ID Parity + Full-Backup Semester Reset (`Start New Semester`)** |
 | **Weekly Report / Báo cáo tuần** | None / Không có | **Optional email attendance report (`6. Weekly Report`, off by default, fail-closed `assertReportAdmin_`, DST-safe 7-day window) with class-rule warnings** |
 | **Attendance Rules / Quy chế chuyên cần** | Fixed IUH formula / Công thức IUH cố định | **Per-class rules (`CLASS_RULES_V1`) with presets (`presets.json`), preview, JSON import/export, `OFF` mode, IEEE-754 `round2` & strict `ATTENDANCE_RULE_RANGES` validation (`ERR_INVALID_RULES`); Sync reads marks by configured custom symbols/colors incl. `CUSTOM` & Present bg** |
-| **Client Cache & Verification / Bộ nhớ & Kiểm thử** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.15.1` + Semver-Guarded Silent `CLIENT_APP_VERSION` Auto-Reload) + Sub-95KB Split Stats Cache + Dynamic `cc_cached_schedules` (`CLASS_SCHEDULE = []`) + 23 Automated Test Suites (Shared Contended-Lock/100KB-Cache GAS Harness, 5,000-Trial Fuzzers, Chrome CDP 5-Viewport Audit, 10,800-Row Digital Twin + Red-Team)** |
+| **Client Cache & Verification / Bộ nhớ & Kiểm thử** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.15.2` + Semver-Guarded Silent `CLIENT_APP_VERSION` Auto-Reload) + Sub-95KB Split Stats Cache + Dynamic `cc_cached_schedules` (`CLASS_SCHEDULE = []`) + 23 Automated Test Suites (Shared Contended-Lock/100KB-Cache GAS Harness, 5,000-Trial Fuzzers, Chrome CDP 5-Viewport Audit, 10,800-Row Digital Twin + Red-Team)** |
