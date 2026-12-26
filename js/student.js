@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * STUDENT CONTROLLER (js/student.js — v3.15.2)
+ * STUDENT CONTROLLER (js/student.js — v3.16.0)
  *  - Course & Lecturer Selector with Real-Time Period / Calendar Auto-Select
  *  - Official Attendance Score (Base 10.0), Same-Day Session Merging, Near-Limit Warning & Exam Ban (CẤM THI)
  *  - Live Classroom Group Assignment Card (#stu-group-card)
@@ -102,9 +102,14 @@ window.addEventListener('pageshow', () => {
 });
 
 window.addEventListener('DOMContentLoaded', () => {
-  getOrCreateDeviceCredential();
   if (typeof ensureDeviceVaultReady === 'function') {
-    ensureDeviceVaultReady();
+    ensureDeviceVaultReady().then(() => {
+      if (Object.keys(getStudentProfiles()).length > 0 && typeof requestPersistentStudentStorage_ === 'function') {
+        requestPersistentStudentStorage_();
+      }
+    }).catch(() => { getOrCreateDeviceCredential(); });
+  } else {
+    getOrCreateDeviceCredential();
   }
   migrateStoredUrls();
 
@@ -165,6 +170,10 @@ function stopStudentLiveSessionPolling() {
   if (pinBox && !pinBox.classList.contains('hidden')) {
     cancelStudentPin10sModal();
   }
+  if (typeof window !== 'undefined') {
+    window.lockedRound2GpsPos = null;
+    window.lockedRound2TrailReadings = null;
+  }
 }
 
 let pingInFlight = false;
@@ -176,6 +185,53 @@ let studentLastPollMs = 0;
 let studentHasManuallySelectedClass = false;
 let studentExplicitClassId = '';
 let lastAutoFocusedOpenSessionId = '';
+let studentAuthMismatchStreak = 0;
+let stuMakeupPreloadScheduled = false;
+let stuLivePublicClasses = [];
+let stuTodayMakeupReceipts = [];
+let stuPendingMakeupReceipts = [];
+let stuMakeupCheckInActive = false;
+let stuMakeupHostClassId = '';
+let stuMakeupTargetDate = '';
+let stuMakeupFallbackDates = [];
+
+function isIosSafariNonStandalone_() {
+  try {
+    const ua = String(navigator.userAgent || '');
+    const isIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints || 0) > 1);
+    if (!isIos) return false;
+    const isStandalone = Boolean(window.navigator.standalone) || Boolean(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    const isWebView = /Zalo|FBAN|FBAV|Line|Instagram|MicroMessenger|CriOS|FxiOS|EdgiOS/i.test(ua);
+    return !isStandalone && !isWebView;
+  } catch (e) {
+    return false;
+  }
+}
+
+function dismissIosHomeScreenTip() {
+  safeSetLocal('cc_ios_homescreen_tip_dismissed', '1');
+  const el = document.getElementById('stu-ios-homescreen-tip');
+  if (el) el.classList.add('hidden');
+}
+
+function renderStudentSessionResilienceBanners_(activeProfile) {
+  const warnEl = document.getElementById('stu-session-warn-banner');
+  if (warnEl) {
+    if (activeProfile && activeProfile.studentId && studentAuthMismatchStreak >= 2) {
+      warnEl.textContent = t('stu_session_warn_mismatch');
+      warnEl.classList.remove('hidden');
+    } else {
+      warnEl.classList.add('hidden');
+      warnEl.textContent = '';
+    }
+  }
+  const tipEl = document.getElementById('stu-ios-homescreen-tip');
+  if (tipEl) {
+    const dismissed = safeGetLocal('cc_ios_homescreen_tip_dismissed', '') === '1';
+    const showTip = Boolean(activeProfile && activeProfile.studentId && !dismissed && isIosSafariNonStandalone_());
+    tipEl.classList.toggle('hidden', !showTip);
+  }
+}
 
 /**
  * Fetches live Google Calendar & Period Schedule metadata from Backend in background
@@ -201,10 +257,12 @@ async function syncStudentLiveScheduleFromServer() {
 
     const pingPayload = { action: 'PING' };
     const pingSid = (activeProfile && activeProfile.studentId) || (stuPendingUnlock ? stuPendingUnlock.studentId : '');
+    const pingCred = safeGetLocal('cc_device_cred', '') || safeGetCookie('cc_device_cred', '');
     if (pingSid) {
       pingPayload.studentId = pingSid;
-      const pingCred = safeGetLocal('cc_device_cred', '') || safeGetCookie('cc_device_cred', '');
       if (pingCred && pingCred.length >= 20) pingPayload.credential = pingCred;
+    } else if (pingCred && pingCred.length >= 20 && !window._ccsCredGeneratedFresh) {
+      pingPayload.credential = pingCred;
     }
     const pingRes = await callBackend(apiUrl, pingPayload, 1);
     if (seq !== pingSeq || epoch !== studentModeEpoch || (typeof currentMode !== 'undefined' && currentMode !== 'STUDENT')) return;
@@ -218,6 +276,13 @@ async function syncStudentLiveScheduleFromServer() {
     if (isSubmitting) return;
 
     studentAnySessionOpen = Array.isArray(pingRes.classes) ? pingRes.classes.some(c => c && c.sessionOpenNow) : true;
+    stuLivePublicClasses = Array.isArray(pingRes.classes) ? pingRes.classes.slice() : [];
+    if (pingRes.studentAuth === true && Array.isArray(pingRes.todayMakeupReceipts)) {
+      stuTodayMakeupReceipts = pingRes.todayMakeupReceipts.slice();
+    }
+    if (pingRes.studentAuth === true && Array.isArray(pingRes.pendingMakeupReceipts)) {
+      stuPendingMakeupReceipts = pingRes.pendingMakeupReceipts.slice();
+    }
     if (stuPendingUnlock && !stuPendingUnlock.submitting) {
       const pend = stuPendingUnlock;
       const pendCls = (Array.isArray(pingRes.classes) ? pingRes.classes : []).find(c => c && c.classId === pend.classId);
@@ -232,10 +297,70 @@ async function syncStudentLiveScheduleFromServer() {
     ingestServerScheduleData(pingRes);
     notifyAnchorRevertedIfAny(pingRes);
     const latestProfiles = getStudentProfiles();
-    const latestInstIds = Object.keys(latestProfiles);
+    let latestInstIds = Object.keys(latestProfiles);
+    if (latestInstIds.length === 0 && pingRes.studentAuth === true && pingRes.recoveredStudent && pingRes.recoveredStudent.studentId) {
+      const recInstId = pingRes.installationId || DEFAULT_INST_ID;
+      const serverClassMapRec = {};
+      (Array.isArray(pingRes.classes) ? pingRes.classes : []).forEach(sc => {
+        if (sc && sc.classId) serverClassMapRec[sc.classId] = sc;
+      });
+      const recStatsMap = (pingRes.studentStats && typeof pingRes.studentStats === 'object') ? pingRes.studentStats : {};
+      const recEnrolled = (Array.isArray(pingRes.enrolledClassIds) ? pingRes.enrolledClassIds : []).map(cid => {
+        const sc = serverClassMapRec[cid];
+        return sc ? {
+          classId: sc.classId,
+          className: sc.className || sc.classId,
+          scheduleInfo: sc.scheduleInfo || null,
+          sessionOpenNow: Boolean(sc.sessionOpenNow),
+          activeRound: Number(sc.activeRound || 1),
+          activeSessionId: String(sc.activeSessionId || ''),
+          activeQrMode: String(sc.activeQrMode || 'STATIC'),
+          round2OpenedToday: Boolean(sc.round2OpenedToday),
+          activeGroupSplit: sc.activeGroupSplit || null,
+          attendanceStats: recStatsMap[cid] || null
+        } : { classId: cid, className: cid, attendanceStats: recStatsMap[cid] || null };
+      });
+      saveStudentProfile(recInstId, {
+        installationId: recInstId,
+        lecturerName: pingRes.lecturerName || DEFAULT_LECTURER_NAME,
+        apiUrl: apiUrl,
+        studentId: pingRes.recoveredStudent.studentId,
+        fullName: pingRes.recoveredStudent.fullName || pingRes.recoveredStudent.studentId,
+        enrolledClasses: recEnrolled
+      });
+      studentAuthMismatchStreak = 0;
+      if (recEnrolled.length > 0) {
+        safeSetLocal('cc_last_known_own_classes', JSON.stringify(recEnrolled.map(c => c.classId)));
+      }
+      renderStudentCourseSelectors();
+      syncStudentViewportScrollLock();
+      latestInstIds = Object.keys(getStudentProfiles());
+    }
+    const refreshedProfiles = getStudentProfiles();
     let latestActiveInst = safeGetLocal('cc_active_inst', latestInstIds[0] || '');
-    if (!latestProfiles[latestActiveInst]) latestActiveInst = latestInstIds[0] || '';
-    const latestActiveProfile = latestActiveInst ? latestProfiles[latestActiveInst] : null;
+    if (!refreshedProfiles[latestActiveInst]) latestActiveInst = latestInstIds[0] || '';
+    const latestActiveProfile = latestActiveInst ? refreshedProfiles[latestActiveInst] : null;
+    if (latestActiveProfile && latestActiveProfile.studentId) {
+      if (pingRes.studentAuth === true) {
+        studentAuthMismatchStreak = 0;
+        if (Array.isArray(pingRes.enrolledClassIds) && pingRes.enrolledClassIds.length > 0) {
+          safeSetLocal('cc_last_known_own_classes', JSON.stringify(pingRes.enrolledClassIds));
+        }
+      } else {
+        studentAuthMismatchStreak++;
+      }
+    } else {
+      studentAuthMismatchStreak = 0;
+    }
+    renderStudentSessionResilienceBanners_(latestActiveProfile);
+    if (!stuMakeupPreloadScheduled && !stuMakeupState.loaded && !stuMakeupState.loading) {
+      stuMakeupPreloadScheduled = true;
+      setTimeout(() => {
+        if (currentMode === 'STUDENT' && !stuMakeupState.loaded && !stuMakeupState.loading) {
+          loadStudentMakeupSchedule(false);
+        }
+      }, 1200);
+    }
     let enrolledChanged = false;
     // Merge any updated class metadata and dynamically sync enrolledClassIds when authenticated
     if (latestActiveProfile && Array.isArray(pingRes.classes)) {
@@ -297,9 +422,11 @@ async function syncStudentLiveScheduleFromServer() {
       if (isPinBoxOpen) {
         const selClassEl = document.getElementById('sel-student-class');
         const curClassId = selClassEl ? selClassEl.value : '';
-        const activeCls = (latestActiveProfile && Array.isArray(latestActiveProfile.enrolledClasses))
-          ? latestActiveProfile.enrolledClasses.find(c => c && c.classId === curClassId)
-          : null;
+        const activeCls = stuMakeupCheckInActive
+          ? getActiveMakeupHostClassObj_()
+          : ((latestActiveProfile && Array.isArray(latestActiveProfile.enrolledClasses))
+              ? latestActiveProfile.enrolledClasses.find(c => c && c.classId === curClassId)
+              : null);
         if (activeCls && activeCls.sessionOpenNow && Number(activeCls.activeRound || 1) === 2) {
           if (String(activeCls.activeQrMode || 'STATIC').toUpperCase() !== 'PIN_10S') {
             const savedGps = window.lockedRound2GpsPos;
@@ -312,6 +439,7 @@ async function syncStudentLiveScheduleFromServer() {
         }
         cancelStudentPin10sModal();
       }
+      renderStudentMakeupCheckInPanel_();
       const selFocusEl = document.getElementById('sel-student-class');
       if (enrolledChanged || !selFocusEl || document.activeElement !== selFocusEl) onStudentInstChange(true);
     }
@@ -407,6 +535,7 @@ function renderStudentCourseSelectors() {
 
   const hasExistingSel = Boolean(document.getElementById('sel-student-class') && document.getElementById('sel-student-class').value);
   onStudentInstChange(hasExistingSel);
+  renderStudentSessionResilienceBanners_(profiles[activeInst]);
 }
 
 function onStudentInstChange(preserveManualSelection = false) {
@@ -749,6 +878,9 @@ function updateStoredStudentClassStats(instId, classId, statsObj) {
 
 function toggleStudentAttendanceHistory() {
   stuAttHistoryExpanded = !stuAttHistoryExpanded;
+  if (stuAttHistoryExpanded && !stuMakeupState.loaded && !stuMakeupState.loading) {
+    loadStudentMakeupSchedule(false);
+  }
   const selClassEl = document.getElementById('sel-student-class');
   renderStudentAttendanceSummary('', selClassEl ? selClassEl.value : '');
 }
@@ -902,19 +1034,61 @@ function renderStudentAttendanceSummary(instId, classId) {
     </div>
   `;
 
+  const historyDayKeysSet = new Set(historyList.map(item => normalizeSessionDayKey(item.dayKey || item.date)).filter(Boolean));
+  const pendingMakeupsForClass = Array.isArray(stuPendingMakeupReceipts)
+    ? stuPendingMakeupReceipts.filter(r =>
+        r &&
+        r.homeClassId === targetClassId &&
+        r.state === 'PENDING_FUTURE' &&
+        r.homeDate &&
+        !historyDayKeysSet.has(normalizeSessionDayKey(r.homeDate))
+      )
+    : [];
+
+  const pendingBannerHtml = pendingMakeupsForClass.length > 0
+    ? `<div id="stu-att-pending-makeup-banner" class="stu-att-pending-makeup-banner">${escapeHtml(t('stu_makeup_pending_banner', {
+        dates: pendingMakeupsForClass.map(r => formatDisplayDateFromKey(r.homeDate)).join(', ')
+      }))}</div>`
+    : '';
+
+  const pendingRowsHtml = pendingMakeupsForClass.map(r => {
+    const dispD = formatDisplayDateFromKey(r.homeDate);
+    const lessonPart = r.lessonCode ? ` · ${escapeHtml(r.lessonCode)}` : '';
+    const badgeTxt = t('stu_makeup_pending_row_badge', { status: r.finalStatus || 'P', hostClassId: r.hostClassId || '' });
+    return `
+      <div class="att-history-row-wrap att-history-row-pending-makeup">
+        <div class="att-history-row">
+          <span class="att-history-time">${escapeHtml(dispD)}${lessonPart}</span>
+          <span class="att-history-status"><span class="att-dot dot-pending-makeup"></span><span>${escapeHtml(badgeTxt)}</span></span>
+        </div>
+      </div>
+    `;
+  }).join('');
+
   const historyRowsHtml = historyList.length > 0
     ? historyList.map(item => {
         const timePart = item.time ? ` • ${escapeHtml(item.time)}` : '';
+        const itemDayKey = normalizeSessionDayKey(item.dayKey || item.date);
+        const isAbsentRow = item.status === '-' || item.status === 'A';
+        const schedMatch = (isAbsentRow && targetClassId && itemDayKey)
+          ? findCachedMakeupItemByClassDate_(targetClassId, itemDayKey)
+          : null;
+        const makeupLinkHtml = (schedMatch && schedMatch.lessonCode)
+          ? `<div class="att-history-makeup-row"><span class="att-history-lesson">${escapeHtml((schedMatch.lessonTitle || schedMatch.lessonCode).split('•')[0].trim())}</span><button type="button" class="btn-link-inline" onclick="event.stopPropagation();openMakeupForLesson('${escapeHtml(schedMatch.lessonCode)}')">${escapeHtml(t('stu_makeup_view_btn'))}</button></div>`
+          : '';
         return `
-          <div class="att-history-row">
-            <span class="att-history-time">${escapeHtml(item.date)}${timePart}</span>
-            <span class="att-history-status">${formatStatusRowBadge(item.status)}</span>
+          <div class="att-history-row-wrap">
+            <div class="att-history-row">
+              <span class="att-history-time">${escapeHtml(item.date)}${timePart}</span>
+              <span class="att-history-status">${formatStatusRowBadge(item.status)}</span>
+            </div>
+            ${makeupLinkHtml}
           </div>
         `;
       }).join('')
-    : `<div class="att-history-empty">${escapeHtml(t('stu_att_empty_history'))}</div>`;
+    : (pendingRowsHtml ? '' : `<div class="att-history-empty">${escapeHtml(t('stu_att_empty_history'))}</div>`);
 
-  const historyHtml = scoreMetaRowHtml + historyRowsHtml;
+  const historyHtml = scoreMetaRowHtml + pendingRowsHtml + historyRowsHtml;
 
   bar.classList.toggle('expanded', stuAttHistoryExpanded);
   bar.setAttribute('aria-expanded', stuAttHistoryExpanded ? 'true' : 'false');
@@ -929,6 +1103,7 @@ function renderStudentAttendanceSummary(instId, classId) {
       <svg class="att-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
     </div>
     ${warningBannerHtml}
+    ${pendingBannerHtml}
     <div id="stu-att-history-drawer" class="stu-att-history-drawer ${stuAttHistoryExpanded ? '' : 'hidden'}">
       ${historyHtml}
     </div>
@@ -1215,6 +1390,11 @@ async function submitStudentOnboarding() {
   document.getElementById('box-add-course').classList.add('hidden');
   renderStudentCourseSelectors();
   syncStudentViewportScrollLock();
+  if (typeof renderStudentMakeupScheduleUI === 'function') renderStudentMakeupScheduleUI();
+  if (typeof renderStudentMakeupCheckInPanel_ === 'function') renderStudentMakeupCheckInPanel_();
+  if (typeof loadStudentMakeupSchedule === 'function' && stuMakeupState && !stuMakeupState.loading) {
+    loadStudentMakeupSchedule(false);
+  }
   showStatus(formatServerMessage('ONBOARD_CONFIRMED', {
     name: res.fullName,
     id: res.studentId,
@@ -1422,7 +1602,18 @@ async function handleOneTapGpsCheckIn() {
   const profile = profiles[instId] || stuTempProfile;
   const selClassEl = document.getElementById('sel-student-class');
   const classId = resolveEffectiveStudentClassId_(profile, instId, stuForcedClassId || '');
-  const clsObj = getSelectedStudentEnrolledClassObj(classId);
+  const makeupHost = stuMakeupCheckInActive ? getActiveMakeupHostClassObj_() : null;
+  const clsObj = makeupHost || getSelectedStudentEnrolledClassObj(classId);
+
+  if (makeupHost && profile) {
+    const preview = resolveClientMakeupCreditPreview_(classId, makeupHost);
+    if ((!preview || !preview.homeDate) && !stuMakeupTargetDate) {
+      showStatus(t('stu_makeup_need_target_date'), 'warn', 'checkin-inline-status');
+      const selTarget = document.getElementById('sel-makeup-target-date');
+      if (selTarget && typeof selTarget.focus === 'function') selTarget.focus();
+      return;
+    }
+  }
 
   if (
     clsObj &&
@@ -1620,11 +1811,13 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
     }
 
     const requestId = 'REQ_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    const activeMakeupHost = stuMakeupCheckInActive ? getActiveMakeupHostClassObj_() : null;
+    const isMakeupSubmit = Boolean(activeMakeupHost && activeMakeupHost.classId && activeMakeupHost.classId !== classId);
     const payload = {
       action: 'STUDENT_CHECKIN',
       studentId: profile.studentId,
-      classId: classId,
-      manualClassSelected: Boolean(classId && studentExplicitClassId === classId),
+      classId: isMakeupSubmit ? activeMakeupHost.classId : classId,
+      manualClassSelected: Boolean(!isMakeupSubmit && classId && studentExplicitClassId === classId),
       credential: getOrCreateDeviceCredential(),
       deviceFp: getHardwareFingerprint(),
       ua: getClientUaShort(),
@@ -1643,33 +1836,59 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
         pinTypedDurationMs: (pinTimingMeta && typeof pinTimingMeta.pinTypedDurationMs === 'number') ? pinTimingMeta.pinTypedDurationMs : 0
       }
     };
+    if (isMakeupSubmit) {
+      payload.makeupMode = true;
+      payload.homeClassId = classId;
+      payload.hostClassId = activeMakeupHost.classId;
+      if (stuMakeupTargetDate) payload.targetHomeDate = stuMakeupTargetDate;
+    }
 
     const res = await callBackend(profile.apiUrl, payload, isPin10Attempt ? 0 : 2);
 
     if (res && res.ok && res.receipt) {
       const r = res.receipt;
-      const recordedClassId = r.classId || classId;
+      const isMakeupRes = Boolean(r.makeupMode);
+      const recordedClassId = isMakeupRes ? (r.homeClassId || classId) : (r.classId || classId);
       const isLate = r.status === 'L';
       const pinBox = document.getElementById('stu-p2-pin-box');
       if (pinBox) pinBox.classList.add('hidden');
       if (btn) btn.classList.remove('hidden');
       window.lockedRound2GpsPos = null;
-      ensureClassInStudentProfile_(instId, recordedClassId, r.className || '');
-      if (r.attendanceStats) {
-        updateStoredStudentClassStats(instId, recordedClassId, r.attendanceStats);
+      if (isMakeupRes) {
+        upsertLocalTodayMakeupReceipt_(r);
+        if (r.attendanceStats) {
+          updateStoredStudentClassStats(instId, recordedClassId, r.attendanceStats);
+        }
+        renderStudentAttendanceSummary(instId, recordedClassId);
+        renderStudentMakeupCheckInPanel_();
+        showStatus(formatServerMessage(res.code, res.params || {
+          hostClassId: r.hostClassId,
+          homeClassId: recordedClassId,
+          homeDate: formatDisplayDateFromKey(r.homeDate || ''),
+          status: r.status,
+          time: r.time,
+          dist: r.distanceMeters
+        }), isLate ? 'warn' : 'success', 'checkin-inline-status');
+        isSubmitting = false;
+        syncStudentCheckInButtonState(recordedClassId, true);
+      } else {
+        ensureClassInStudentProfile_(instId, recordedClassId, r.className || '');
+        if (r.attendanceStats) {
+          updateStoredStudentClassStats(instId, recordedClassId, r.attendanceStats);
+        }
+        saveTodayStudentReceipt(recordedClassId, r);
+        renderStudentAttendanceSummary(instId, recordedClassId);
+        showStatus(formatServerMessage(res.code, {
+          status: r.status,
+          time: r.time,
+          dist: r.distanceMeters
+        }), isLate ? 'warn' : 'success', 'checkin-inline-status');
+        if ((stuPendingUnlock && stuPendingUnlock.studentId === profile.studentId) || profile === stuTempProfile) {
+          await finishUnlockedCheckIn(profile, instId);
+        }
+        isSubmitting = false;
+        renderTodayStudentReceipt(recordedClassId, true);
       }
-      saveTodayStudentReceipt(recordedClassId, r);
-      renderStudentAttendanceSummary(instId, recordedClassId);
-      showStatus(formatServerMessage(res.code, {
-        status: r.status,
-        time: r.time,
-        dist: r.distanceMeters
-      }), isLate ? 'warn' : 'success', 'checkin-inline-status');
-      if ((stuPendingUnlock && stuPendingUnlock.studentId === profile.studentId) || profile === stuTempProfile) {
-        await finishUnlockedCheckIn(profile, instId);
-      }
-      isSubmitting = false;
-      renderTodayStudentReceipt(recordedClassId, true);
     } else if (res && (res.code === 'ERR_NETWORK' || res.code === 'ERR_TIMEOUT')) {
       const curClsObj = getSelectedStudentEnrolledClassObj(classId);
       const checkRec = await callBackend(profile.apiUrl, {
@@ -1737,7 +1956,16 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
       if (errCode === 'ERR_PIN_REQUIRED' || errCode === 'PIN_EXPIRED' || errCode === 'PIN_WRONG' || errCode === 'PIN_LOCKED') {
         // Keep GPS locked, ensure class & session metadata exist in profile + dropdown, keep 4-digit PIN pad open
         const pinClassId = (res && res.classId) ? res.classId : classId;
-        if (pinClassId) {
+        if (res && res.makeupMode) {
+          const hCid = res.hostClassId || pinClassId;
+          const pubHit = stuLivePublicClasses.find(c => c && c.classId === hCid);
+          if (pubHit) {
+            pubHit.sessionOpenNow = true;
+            pubHit.activeRound = Number(res.round || 2);
+            pubHit.activeSessionId = String(res.sessionId || pubHit.activeSessionId || '');
+            pubHit.activeQrMode = String(res.qrMode || 'PIN_10S');
+          }
+        } else if (pinClassId) {
           ensureClassInStudentProfile_(instId, pinClassId, res ? res.className : '', {
             sessionOpenNow: true,
             activeRound: Number((res && res.round) || 2),
@@ -1758,6 +1986,16 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
           errCode === 'PIN_EXPIRED' ? 'warn' : 'err',
           'checkin-inline-status'
         );
+        return;
+      }
+      if (errCode === 'ERR_MAKEUP_DATE_REQUIRED') {
+        stuMakeupFallbackDates = Array.isArray(res && res.absentDates) ? res.absentDates.slice() : [];
+        renderStudentMakeupCheckInPanel_(true);
+        showStatus(formatServerMessage(errCode, res ? res.params : {}, res ? res.message : ''), 'warn', 'checkin-inline-status');
+        resetCheckInButtonImmediate();
+        syncStudentCheckInButtonState(classId, false);
+        const selTarget = document.getElementById('sel-makeup-target-date');
+        if (selTarget && typeof selTarget.focus === 'function') selTarget.focus();
         return;
       }
       const pinBox = document.getElementById('stu-p2-pin-box');
@@ -1861,6 +2099,38 @@ function syncStudentCheckInButtonState(classId, animatePulse = false) {
   if (checkInCooldownTimer) {
     clearInterval(checkInCooldownTimer);
     checkInCooldownTimer = null;
+  }
+
+  const makeupHost = stuMakeupCheckInActive ? getActiveMakeupHostClassObj_() : null;
+  if (makeupHost) {
+    const mkpRec = findLocalTodayMakeupReceipt_(makeupHost.classId);
+    const isHostR2Open = Number(makeupHost.activeRound || 1) === 2;
+    const doneHostR2 = Boolean(mkpRec && mkpRec.p2Status === 'P');
+    const doneHostR1 = Boolean(mkpRec && (mkpRec.p1Status === 'P' || mkpRec.p1Status === 'L' || mkpRec.status === 'P' || mkpRec.status === 'L'));
+    const svgHtml = '<svg class="icon icon-lg"><use href="#ic-check"></use></svg>';
+    if (isHostR2Open && !doneHostR2) {
+      btn.disabled = false;
+      btn.classList.remove('btn-pulse-success', 'btn-pulse-warn', 'btn-pulse-danger', 'btn-pulse-neutral', 'btn-checkin-done-P', 'btn-checkin-done-L');
+      btn.classList.add('btn-checkin-round2');
+      btn.innerHTML = `${svgHtml}<span id="btn-start-checkin-label">${escapeHtml(t('stu_makeup_checkin_r2_btn', { hostClassId: makeupHost.classId }))}</span>`;
+      return;
+    }
+    if ((isHostR2Open && doneHostR2) || (!isHostR2Open && doneHostR1)) {
+      btn.disabled = true;
+      btn.classList.remove('btn-pulse-success', 'btn-pulse-warn', 'btn-pulse-danger', 'btn-pulse-neutral', 'btn-checkin-round2', 'btn-checkin-done-L');
+      btn.classList.add('btn-checkin-done-P');
+      if (animatePulse) {
+        void btn.offsetWidth;
+        btn.classList.add('btn-pulse-success');
+      }
+      btn.innerHTML = `${svgHtml}<span id="btn-start-checkin-label">${escapeHtml(t('stu_makeup_done_btn', { hostClassId: makeupHost.classId }))}</span>`;
+      return;
+    }
+    btn.disabled = false;
+    btn.classList.remove('btn-pulse-success', 'btn-pulse-warn', 'btn-pulse-danger', 'btn-pulse-neutral', 'btn-checkin-done-P', 'btn-checkin-done-L');
+    btn.classList.add('btn-checkin-round2');
+    btn.innerHTML = `${svgHtml}<span id="btn-start-checkin-label">${escapeHtml(t('stu_makeup_checkin_btn', { hostClassId: makeupHost.classId }))}</span>`;
+    return;
   }
 
   const todayKey = getTodayDateKey();
@@ -2015,4 +2285,770 @@ function renderTodayStudentReceipt(classId, animatePulse = false) {
     }
   }
   syncStudentCheckInButtonState(classId, animatePulse);
+}
+
+/**
+ * ============================================================================
+ * CLASS ROOM & MAKE-UP SCHEDULE VIEWER (v3.16.0 — Phase 1 Read-Only)
+ * ============================================================================
+ */
+const CACHED_MAKEUP_SCHEDULE_KEY = 'cc_cached_makeup_schedule';
+let stuMakeupState = {
+  loaded: false,
+  loading: false,
+  error: false,
+  fetchedAtMs: 0,
+  activeTab: 'FIND',
+  selectedLessonCode: '',
+  data: null
+};
+
+function loadCachedMakeupSchedule_() {
+  try {
+    const raw = safeGetLocal(CACHED_MAKEUP_SCHEDULE_KEY, '');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function getEffectiveMakeupScheduleData_() {
+  if (stuMakeupState.data && Array.isArray(stuMakeupState.data.items)) {
+    return stuMakeupState.data;
+  }
+  const cached = loadCachedMakeupSchedule_();
+  if (cached) {
+    stuMakeupState.data = cached;
+    return cached;
+  }
+  return null;
+}
+
+function findCachedMakeupItemByClassDate_(classId, dayKey) {
+  const data = getEffectiveMakeupScheduleData_();
+  if (!data || !Array.isArray(data.items) || !classId || !dayKey) return null;
+  return data.items.find(it => it && it.classId === classId && it.date === dayKey) || null;
+}
+
+function getWeekdayShortLabel_(dayKey) {
+  const m = String(dayKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (isNaN(dt.getTime())) return '';
+  switch (dt.getDay()) {
+    case 0: return t('stu_wd_0');
+    case 1: return t('stu_wd_1');
+    case 2: return t('stu_wd_2');
+    case 3: return t('stu_wd_3');
+    case 4: return t('stu_wd_4');
+    case 5: return t('stu_wd_5');
+    case 6: return t('stu_wd_6');
+    default: return '';
+  }
+}
+
+function formatMakeupSlotDisplay_(slotStr) {
+  const s = String(slotStr || '').trim();
+  if (!s) return '';
+  const meta = (typeof PERIOD_SLOTS_MAP !== 'undefined' && PERIOD_SLOTS_MAP[s]) ? PERIOD_SLOTS_MAP[s] : null;
+  const base = t('stu_makeup_slot_label', { slot: s });
+  return meta ? `${base} (${meta.startTime} - ${meta.endTime})` : base;
+}
+
+function getWeekMondayKey_(dayKey) {
+  const m = String(dayKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (isNaN(dt.getTime())) return '';
+  const diff = (dt.getDay() + 6) % 7;
+  dt.setDate(dt.getDate() - diff);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function addDaysToKey_(dayKey, deltaDays) {
+  const m = String(dayKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (isNaN(dt.getTime())) return '';
+  dt.setDate(dt.getDate() + deltaDays);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function getActiveStudentMakeupContext_() {
+  const profiles = getStudentProfiles();
+  const instIds = Object.keys(profiles);
+  const activeInst = safeGetLocal('cc_active_inst', instIds[0] || '');
+  const profile = profiles[activeInst] || null;
+  const selClassEl = document.getElementById('sel-student-class');
+  const selectedClassId = selClassEl && selClassEl.value ? selClassEl.value : (activeInst ? safeGetLocal('cc_last_class_' + activeInst, '') : '');
+  const enrolledClassIds = (profile && Array.isArray(profile.enrolledClasses))
+    ? profile.enrolledClasses.map(c => c && c.classId).filter(Boolean)
+    : [];
+  const apiUrl = (profile && profile.apiUrl) ? normalizeApiUrl(profile.apiUrl) : normalizeApiUrl(DEFAULT_LECTURER_API);
+  return { activeInst, profile, selectedClassId, enrolledClassIds, apiUrl };
+}
+
+function onStudentMakeupDetailsToggle(detailsEl) {
+  if (!detailsEl || !detailsEl.open) return;
+  const now = Date.now();
+  if (!stuMakeupState.loaded || (now - stuMakeupState.fetchedAtMs > 120000)) {
+    loadStudentMakeupSchedule(false);
+  } else {
+    renderStudentMakeupScheduleUI();
+  }
+}
+
+async function loadStudentMakeupSchedule(forceRefresh = false) {
+  if (stuMakeupState.loading) return;
+  if (typeof ensureDeviceVaultReady === 'function') {
+    try { await ensureDeviceVaultReady(); } catch (e) {}
+  }
+  const ctx = getActiveStudentMakeupContext_();
+  if (!ctx.apiUrl) return;
+
+  stuMakeupState.loading = true;
+  stuMakeupState.error = false;
+  renderStudentMakeupScheduleUI();
+
+  const btnRef = document.getElementById('btn-makeup-refresh');
+  if (btnRef) btnRef.disabled = true;
+
+  try {
+    const payload = {
+      action: 'GET_MAKEUP_SCHEDULE',
+      forceRefresh: Boolean(forceRefresh)
+    };
+    if (ctx.profile && ctx.profile.studentId) {
+      payload.studentId = ctx.profile.studentId;
+      payload.credential = getOrCreateDeviceCredential();
+    }
+    const res = await callBackend(ctx.apiUrl, payload, 1);
+    if (res && res.ok && Array.isArray(res.items)) {
+      stuMakeupState.data = {
+        todayKey: res.todayKey || getTodayDateKey(),
+        roomUpdatedAt: res.roomUpdatedAt || '',
+        hasExternalRoomSource: Boolean(res.hasExternalRoomSource),
+        roomSourceError: Boolean(res.roomSourceError),
+        cachedAtMs: Date.now(),
+        classes: Array.isArray(res.classes) ? res.classes : [],
+        items: res.items,
+        enrolledClassIds: Array.isArray(res.enrolledClassIds) ? res.enrolledClassIds : [],
+        studentAbsentDates: (res.studentAbsentDates && typeof res.studentAbsentDates === 'object') ? res.studentAbsentDates : {}
+      };
+      stuMakeupState.loaded = true;
+      stuMakeupState.fetchedAtMs = Date.now();
+      stuMakeupState.error = false;
+      safeSetLocal(CACHED_MAKEUP_SCHEDULE_KEY, JSON.stringify({
+        todayKey: stuMakeupState.data.todayKey,
+        roomUpdatedAt: stuMakeupState.data.roomUpdatedAt,
+        hasExternalRoomSource: stuMakeupState.data.hasExternalRoomSource,
+        roomSourceError: stuMakeupState.data.roomSourceError,
+        cachedAtMs: stuMakeupState.data.cachedAtMs,
+        classes: stuMakeupState.data.classes,
+        items: stuMakeupState.data.items
+      }));
+      const selClassEl = document.getElementById('sel-student-class');
+      renderStudentAttendanceSummary('', selClassEl ? selClassEl.value : '');
+    } else {
+      stuMakeupState.error = true;
+    }
+  } catch (e) {
+    stuMakeupState.error = true;
+  } finally {
+    stuMakeupState.loading = false;
+    if (btnRef) btnRef.disabled = false;
+    renderStudentMakeupScheduleUI();
+  }
+}
+
+function onMakeupGuestOwnClassChange(val) {
+  safeSetLocal('cc_makeup_guest_class', String(val || '').trim());
+  renderStudentMakeupScheduleUI();
+}
+
+function switchMakeupScheduleTab(tabId) {
+  const next = tabId === 'ALL' ? 'ALL' : 'FIND';
+  stuMakeupState.activeTab = next;
+  const tabFind = document.getElementById('tab-makeup-find');
+  const tabAll = document.getElementById('tab-makeup-all');
+  const panelFind = document.getElementById('panel-makeup-find');
+  const panelAll = document.getElementById('panel-makeup-all');
+
+  if (tabFind) {
+    tabFind.setAttribute('aria-selected', next === 'FIND' ? 'true' : 'false');
+    tabFind.setAttribute('tabindex', next === 'FIND' ? '0' : '-1');
+  }
+  if (tabAll) {
+    tabAll.setAttribute('aria-selected', next === 'ALL' ? 'true' : 'false');
+    tabAll.setAttribute('tabindex', next === 'ALL' ? '0' : '-1');
+  }
+  if (panelFind) panelFind.hidden = (next !== 'FIND');
+  if (panelAll) panelAll.hidden = (next !== 'ALL');
+  renderStudentMakeupScheduleUI();
+}
+
+function onMakeupTablistKeydown(event) {
+  if (!event) return;
+  const key = event.key;
+  if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== 'Home' && key !== 'End') return;
+  event.preventDefault();
+  const nextTab = (key === 'Home' || (key === 'ArrowLeft' && stuMakeupState.activeTab === 'ALL') || (key === 'ArrowRight' && stuMakeupState.activeTab === 'ALL'))
+    ? 'FIND'
+    : 'ALL';
+  switchMakeupScheduleTab(nextTab);
+  const el = document.getElementById(nextTab === 'FIND' ? 'tab-makeup-find' : 'tab-makeup-all');
+  if (el && typeof el.focus === 'function') el.focus();
+}
+
+function onMakeupLessonFilterChange() {
+  const sel = document.getElementById('sel-makeup-lesson');
+  stuMakeupState.selectedLessonCode = sel ? sel.value : '';
+  renderStudentMakeupScheduleUI();
+}
+
+function openMakeupForLesson(lessonCode) {
+  const code = String(lessonCode || '').trim();
+  if (code) stuMakeupState.selectedLessonCode = code;
+  const details = document.getElementById('stu-makeup-details');
+  if (details) details.open = true;
+  switchMakeupScheduleTab('FIND');
+  if (!stuMakeupState.loaded && !stuMakeupState.loading) {
+    loadStudentMakeupSchedule(false);
+  }
+  const card = document.getElementById('card-makeup-schedule');
+  if (card && typeof card.scrollIntoView === 'function') {
+    try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+  }
+}
+
+function buildMakeupRoomPillHtml_(item) {
+  if (!item) return '';
+  const st = String(item.status || 'OK').toUpperCase();
+  if (st === 'OFF') {
+    return `<span class="makeup-room-pill pill-off">${escapeHtml(t('stu_makeup_status_off'))}</span>`;
+  }
+  if (st === 'PENDING_ROOM') {
+    return `<span class="makeup-room-pill pill-pending">${escapeHtml(t('stu_makeup_status_pending'))}</span>`;
+  }
+  if (st === 'ONLINE') {
+    return `<span class="makeup-room-pill pill-online">${escapeHtml(t('stu_makeup_status_online'))}</span>`;
+  }
+  const room = String(item.room || '').trim();
+  if (!room || room === '—' || room === '-') {
+    return `<span class="makeup-room-pill pill-pending">${escapeHtml(t('stu_makeup_room_tba'))}</span>`;
+  }
+  if (item.roomChanged) {
+    return `<span class="makeup-room-pill pill-changed">${escapeHtml(t('stu_makeup_status_changed', { room }))}</span>`;
+  }
+  return `<span class="makeup-room-pill pill-ok">${escapeHtml(t('stu_makeup_room_label', { room }))}</span>`;
+}
+
+function buildMakeupItemCardHtml_(item, todayKey, ownClassIds, highlightMakeupOption) {
+  const isOwn = ownClassIds.indexOf(item.classId) >= 0;
+  const isOff = item.status === 'OFF';
+  const wd = getWeekdayShortLabel_(item.date);
+  const dispDate = formatDisplayDateFromKey(item.date);
+  const slotDisp = formatMakeupSlotDisplay_(item.slot);
+  const timeTag = item.date === todayKey
+    ? `<span class="makeup-tag tag-today">${escapeHtml(t('stu_makeup_badge_today'))}</span>`
+    : (item.date > todayKey
+        ? `<span class="makeup-tag tag-upcoming">${escapeHtml(t('stu_makeup_badge_upcoming'))}</span>`
+        : `<span class="makeup-tag tag-past">${escapeHtml(t('stu_makeup_badge_past'))}</span>`);
+
+  let roleTag = '';
+  if (isOwn) {
+    roleTag = `<span class="makeup-tag tag-own">${escapeHtml(t('stu_makeup_badge_own'))}</span>`;
+  } else if (highlightMakeupOption && !isOff && item.date >= todayKey) {
+    roleTag = `<span class="makeup-tag tag-can">${escapeHtml(t('stu_makeup_badge_can_makeup'))}</span>`;
+  }
+
+  const titleText = item.lessonTitle || item.lessonCode || t('stu_makeup_no_lesson_tag');
+  const noteHtml = item.note ? `<div class="makeup-item-note">${escapeHtml(item.note)}</div>` : '';
+  const extraCls = [
+    'makeup-item-card',
+    isOff ? 'is-off' : '',
+    (!isOwn && highlightMakeupOption && !isOff && item.date >= todayKey) ? 'is-makeup-choice' : '',
+    isOwn ? 'is-own-class' : '',
+    (!isOff && item.date < todayKey) ? 'is-past' : ''
+  ].filter(Boolean).join(' ');
+
+  return `
+    <div class="${extraCls}">
+      <div class="makeup-item-top">
+        <div class="makeup-item-date-wrap">
+          <span class="makeup-item-date">${escapeHtml(wd ? (wd + ', ' + dispDate) : dispDate)}</span>
+          ${slotDisp ? `<span class="makeup-item-slot">${escapeHtml(slotDisp)}</span>` : ''}
+        </div>
+        <div class="makeup-item-badges">${buildMakeupRoomPillHtml_(item)}</div>
+      </div>
+      <div class="makeup-item-mid">
+        <span class="makeup-item-class">${escapeHtml(item.classId)}</span>
+        <span class="makeup-item-tags">${roleTag}${timeTag}</span>
+      </div>
+      <div class="makeup-item-lesson">${escapeHtml(titleText)}</div>
+      ${noteHtml}
+    </div>
+  `;
+}
+
+function collectStudentAbsentDatesMap_(data, ctx) {
+  const out = {};
+  if (data && data.studentAbsentDates && typeof data.studentAbsentDates === 'object') {
+    Object.keys(data.studentAbsentDates).forEach(cid => {
+      out[cid] = (data.studentAbsentDates[cid] || []).slice();
+    });
+  }
+  if (ctx.profile && Array.isArray(ctx.profile.enrolledClasses)) {
+    ctx.profile.enrolledClasses.forEach(c => {
+      if (!c || !c.classId) return;
+      const st = getMergedStudentClassStats(ctx.profile.studentId, c.classId, c.attendanceStats || null);
+      const hist = st && Array.isArray(st.history) ? st.history : [];
+      hist.forEach(h => {
+        if (!h || (h.status !== '-' && h.status !== 'A')) return;
+        const dk = normalizeSessionDayKey(h.dayKey || h.date);
+        if (!dk) return;
+        if (!out[c.classId]) out[c.classId] = [];
+        if (out[c.classId].indexOf(dk) === -1) out[c.classId].push(dk);
+      });
+    });
+  }
+  return out;
+}
+
+function renderStudentMakeupScheduleUI() {
+  const updatedEl = document.getElementById('stu-makeup-updated');
+  const noticeEl = document.getElementById('stu-makeup-notice');
+  const guestOwnWrap = document.getElementById('stu-makeup-guest-own-wrap');
+  const selGuestOwn = document.getElementById('sel-makeup-own-class');
+  const absentBox = document.getElementById('stu-makeup-absent-box');
+  const selLesson = document.getElementById('sel-makeup-lesson');
+  const matchesEl = document.getElementById('stu-makeup-matches');
+  const selRange = document.getElementById('sel-makeup-range');
+  const selClass = document.getElementById('sel-makeup-class');
+  const allListEl = document.getElementById('stu-makeup-all-list');
+  if (!matchesEl || !allListEl) return;
+
+  const data = getEffectiveMakeupScheduleData_();
+  if (stuMakeupState.loading && !data) {
+    if (noticeEl) { noticeEl.classList.add('hidden'); noticeEl.textContent = ''; }
+    matchesEl.innerHTML = `<div class="makeup-empty">${escapeHtml(t('stu_makeup_loading'))}</div>`;
+    allListEl.innerHTML = `<div class="makeup-empty">${escapeHtml(t('stu_makeup_loading'))}</div>`;
+    return;
+  }
+  if (!data || !Array.isArray(data.items) || data.items.length === 0) {
+    const msg = stuMakeupState.error ? t('stu_makeup_err') : t('stu_makeup_empty');
+    if (updatedEl) updatedEl.textContent = '';
+    if (noticeEl) { noticeEl.classList.add('hidden'); noticeEl.textContent = ''; }
+    if (guestOwnWrap) guestOwnWrap.classList.add('hidden');
+    if (absentBox) { absentBox.classList.add('hidden'); absentBox.innerHTML = ''; }
+    if (selLesson) selLesson.innerHTML = `<option value="">${escapeHtml(t('stu_makeup_lesson_opt_empty'))}</option>`;
+    matchesEl.innerHTML = `<div class="makeup-empty">${escapeHtml(msg)}</div>`;
+    allListEl.innerHTML = `<div class="makeup-empty">${escapeHtml(msg)}</div>`;
+    return;
+  }
+
+  if (noticeEl) {
+    if (stuMakeupState.error) {
+      noticeEl.textContent = t('stu_makeup_offline_cached');
+      noticeEl.classList.remove('hidden');
+    } else if (data.roomSourceError) {
+      noticeEl.textContent = t('stu_makeup_room_src_err');
+      noticeEl.classList.remove('hidden');
+    } else {
+      noticeEl.classList.add('hidden');
+      noticeEl.textContent = '';
+    }
+  }
+
+  const todayKey = data.todayKey || getTodayDateKey();
+  if (updatedEl) {
+    if (data.roomUpdatedAt) {
+      const dt = new Date(data.roomUpdatedAt);
+      const timeStr = isNaN(dt.getTime())
+        ? String(data.roomUpdatedAt).slice(0, 16)
+        : `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')} ${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      updatedEl.textContent = t('stu_makeup_updated_at', { time: timeStr });
+    } else {
+      updatedEl.textContent = '';
+    }
+  }
+
+  const ctx = getActiveStudentMakeupContext_();
+  const authedOwnClassIds = Array.from(new Set(
+    (ctx.enrolledClassIds || []).concat(Array.isArray(data.enrolledClassIds) ? data.enrolledClassIds : [])
+  ));
+  const allScheduleClassIds = Array.from(new Set(data.items.map(it => it && it.classId).filter(Boolean))).sort();
+  let ownClassIds = authedOwnClassIds.slice();
+  if (ownClassIds.length === 0) {
+    const guestChoice = String(safeGetLocal('cc_makeup_guest_class', '') || '').trim();
+    if (guestChoice && allScheduleClassIds.indexOf(guestChoice) >= 0) {
+      ownClassIds = [guestChoice];
+    } else {
+      try {
+        const lastKnown = JSON.parse(safeGetLocal('cc_last_known_own_classes', '[]') || '[]');
+        if (Array.isArray(lastKnown)) {
+          ownClassIds = lastKnown.filter(cid => allScheduleClassIds.indexOf(cid) >= 0);
+        }
+      } catch (e) {}
+    }
+    if (guestOwnWrap && selGuestOwn) {
+      const curGuest = ownClassIds[0] || '';
+      selGuestOwn.innerHTML = [`<option value="">${escapeHtml(t('stu_makeup_guest_own_none'))}</option>`]
+        .concat(allScheduleClassIds.map(cid => `<option value="${escapeHtml(cid)}" ${cid === curGuest ? 'selected' : ''}>${escapeHtml(cid)}</option>`))
+        .join('');
+      selGuestOwn.value = curGuest;
+      guestOwnWrap.classList.toggle('hidden', allScheduleClassIds.length === 0);
+    }
+  } else if (guestOwnWrap) {
+    guestOwnWrap.classList.add('hidden');
+  }
+  const ownCourseGroups = Array.from(new Set(
+    data.items.filter(it => ownClassIds.indexOf(it.classId) >= 0 && it.courseGroup).map(it => it.courseGroup)
+  ));
+  const scopedItems = ownCourseGroups.length > 0
+    ? data.items.filter(it => !it.courseGroup || ownCourseGroups.indexOf(it.courseGroup) >= 0)
+    : data.items;
+
+  // 1. Personalized absent lessons chips
+  const absentMap = collectStudentAbsentDatesMap_(data, ctx);
+  const absentChips = [];
+  Object.keys(absentMap).forEach(cid => {
+    (absentMap[cid] || []).forEach(dk => {
+      const match = data.items.find(it => it.classId === cid && it.date === dk && it.lessonCode);
+      if (match) {
+        absentChips.push({ classId: cid, date: dk, lessonCode: match.lessonCode, lessonTitle: match.lessonTitle || match.lessonCode });
+      }
+    });
+  });
+  absentChips.sort((a, b) => b.date.localeCompare(a.date));
+
+  if (absentBox) {
+    if (absentChips.length > 0) {
+      absentBox.innerHTML = `
+        <div class="makeup-absent-title">${escapeHtml(t('stu_makeup_absent_label'))}</div>
+        <div class="makeup-absent-chips">
+          ${absentChips.map(ch => {
+            const active = stuMakeupState.selectedLessonCode === ch.lessonCode ? ' active' : '';
+            const shortTitle = ch.lessonTitle.split('•')[0].trim();
+            return `<button type="button" class="makeup-absent-chip${active}" onclick="openMakeupForLesson('${escapeHtml(ch.lessonCode)}')">${escapeHtml(formatDisplayDateFromKey(ch.date))} · ${escapeHtml(shortTitle)}</button>`;
+          }).join('')}
+        </div>
+      `;
+      absentBox.classList.remove('hidden');
+    } else {
+      absentBox.classList.add('hidden');
+      absentBox.innerHTML = '';
+    }
+  }
+
+  // 2. Lesson selector for Find Make-up tab
+  const lessonMap = {};
+  const lessonOrder = [];
+  scopedItems.forEach(it => {
+    if (!it.lessonCode || it.status === 'OFF') return;
+    if (!lessonMap[it.lessonCode]) {
+      lessonMap[it.lessonCode] = {
+        code: it.lessonCode,
+        title: (it.lessonTitle || it.lessonCode).split('•')[0].trim(),
+        earliestDate: it.date,
+        latestDate: it.date,
+        hasUpcoming: it.date >= todayKey
+      };
+      lessonOrder.push(it.lessonCode);
+    } else {
+      const entry = lessonMap[it.lessonCode];
+      if (it.date < entry.earliestDate) entry.earliestDate = it.date;
+      if (it.date > entry.latestDate) entry.latestDate = it.date;
+      if (it.date >= todayKey) entry.hasUpcoming = true;
+    }
+  });
+
+  if (!stuMakeupState.selectedLessonCode || !lessonMap[stuMakeupState.selectedLessonCode]) {
+    const firstAbsentWithUpcoming = absentChips.find(ch => lessonMap[ch.lessonCode] && lessonMap[ch.lessonCode].hasUpcoming);
+    const firstUpcoming = lessonOrder.find(code => lessonMap[code].hasUpcoming);
+    stuMakeupState.selectedLessonCode = firstAbsentWithUpcoming
+      ? firstAbsentWithUpcoming.lessonCode
+      : (firstUpcoming || lessonOrder[0] || '');
+  }
+
+  if (selLesson) {
+    selLesson.innerHTML = [
+      `<option value="">${escapeHtml(t('stu_makeup_lesson_opt_empty'))}</option>`
+    ].concat(lessonOrder.map(code => {
+      const en = lessonMap[code];
+      const selAttr = code === stuMakeupState.selectedLessonCode ? ' selected' : '';
+      return `<option value="${escapeHtml(code)}"${selAttr}>${escapeHtml(en.title)} (${escapeHtml(formatDisplayDateFromKey(en.earliestDate))})</option>`;
+    })).join('');
+    selLesson.value = stuMakeupState.selectedLessonCode;
+  }
+
+  const matchedItems = stuMakeupState.selectedLessonCode
+    ? scopedItems.filter(it => it.lessonCode === stuMakeupState.selectedLessonCode).slice().sort((a, b) => {
+        const rank = it => {
+          const isOwn = ownClassIds.indexOf(it.classId) >= 0;
+          const isOff = it.status === 'OFF';
+          const isUpcoming = it.date >= todayKey;
+          if (!isOwn && !isOff && isUpcoming) return 0;
+          if (isOwn && !isOff && isUpcoming) return 1;
+          return 2;
+        };
+        const ra = rank(a), rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        return a.date.localeCompare(b.date) || String(a.slot || '').localeCompare(String(b.slot || '')) || a.classId.localeCompare(b.classId);
+      })
+    : [];
+  matchesEl.innerHTML = matchedItems.length > 0
+    ? matchedItems.map(it => buildMakeupItemCardHtml_(it, todayKey, ownClassIds, true)).join('')
+    : `<div class="makeup-empty">${escapeHtml(t('stu_makeup_no_match'))}</div>`;
+
+  // 3. All Classes tab filters & list
+  const prevClassVal = selClass ? selClass.value : '';
+  const uniqueClasses = Array.from(new Set(scopedItems.map(it => it.classId))).sort();
+  if (selClass) {
+    selClass.innerHTML = [
+      `<option value="">${escapeHtml(t('stu_makeup_class_all'))}</option>`
+    ].concat(uniqueClasses.map(cid => {
+      const isOwn = ownClassIds.indexOf(cid) >= 0;
+      const lbl = isOwn ? `${cid} (${t('stu_makeup_badge_own')})` : cid;
+      return `<option value="${escapeHtml(cid)}" ${cid === prevClassVal ? 'selected' : ''}>${escapeHtml(lbl)}</option>`;
+    })).join('');
+    selClass.value = uniqueClasses.indexOf(prevClassVal) >= 0 ? prevClassVal : '';
+  }
+
+  const rangeMode = selRange ? selRange.value : 'UPCOMING';
+  const classFilter = selClass ? selClass.value : '';
+  const thisMon = getWeekMondayKey_(todayKey);
+  const thisSun = addDaysToKey_(thisMon, 6);
+  const nextMon = addDaysToKey_(thisMon, 7);
+  const nextSun = addDaysToKey_(thisMon, 13);
+
+  const filteredAll = scopedItems.filter(it => {
+    if (classFilter && it.classId !== classFilter) return false;
+    if (rangeMode === 'THIS_WEEK') return it.date >= thisMon && it.date <= thisSun;
+    if (rangeMode === 'NEXT_WEEK') return it.date >= nextMon && it.date <= nextSun;
+    if (rangeMode === 'UPCOMING') return it.date >= todayKey;
+    return true;
+  }).sort((a, b) => a.date.localeCompare(b.date) || String(a.slot || '').localeCompare(String(b.slot || '')) || a.classId.localeCompare(b.classId));
+
+  allListEl.innerHTML = filteredAll.length > 0
+    ? filteredAll.map(it => buildMakeupItemCardHtml_(it, todayKey, ownClassIds, false)).join('')
+    : `<div class="makeup-empty">${escapeHtml(t('stu_makeup_no_match'))}</div>`;
+}
+
+// ============================================================================
+// PHASE 2: CROSS-CLASS MAKE-UP CHECK-IN UI HELPERS
+// ============================================================================
+
+function inferClientCourseGroup_(classId) {
+  const cid = String(classId || '').trim();
+  if (!cid) return '';
+  const data = getEffectiveMakeupScheduleData_();
+  if (data && Array.isArray(data.items)) {
+    const hit = data.items.find(it => it && it.classId === cid && it.courseGroup);
+    if (hit) return String(hit.courseGroup).trim().toUpperCase();
+  }
+  const pubHit = stuLivePublicClasses.find(c => c && c.classId === cid && c.courseGroup);
+  if (pubHit) return String(pubHit.courseGroup).trim().toUpperCase();
+  return cid.replace(/[._\-\s]?(?:G|N)?\d{1,3}$/i, '').trim().toUpperCase();
+}
+
+function getOpenSiblingMakeupClasses_() {
+  const ctx = getActiveStudentMakeupContext_();
+  if (!ctx.profile || !ctx.profile.studentId || ctx.enrolledClassIds.length === 0) return [];
+  const ownSet = new Set(ctx.enrolledClassIds);
+  const homeClassId = ctx.selectedClassId && ownSet.has(ctx.selectedClassId)
+    ? ctx.selectedClassId
+    : ctx.enrolledClassIds[0];
+  const homeGroup = inferClientCourseGroup_(homeClassId);
+  return stuLivePublicClasses.filter(c => {
+    if (!c || !c.classId || !c.sessionOpenNow) return false;
+    if (ownSet.has(c.classId)) return false;
+    const cg = String(c.courseGroup || inferClientCourseGroup_(c.classId)).trim().toUpperCase();
+    return !homeGroup || !cg || cg === homeGroup;
+  });
+}
+
+function getActiveMakeupHostClassObj_() {
+  const openSiblings = getOpenSiblingMakeupClasses_();
+  if (openSiblings.length === 0) return null;
+  if (stuMakeupHostClassId) {
+    const hit = openSiblings.find(c => c.classId === stuMakeupHostClassId);
+    if (hit) return hit;
+  }
+  return openSiblings[0];
+}
+
+function upsertLocalTodayMakeupReceipt_(rec) {
+  if (!rec || !rec.hostClassId) return;
+  const idx = stuTodayMakeupReceipts.findIndex(r => r && r.hostClassId === rec.hostClassId);
+  const entry = {
+    makeupId: rec.makeupId || '',
+    homeClassId: rec.homeClassId || rec.classId || '',
+    homeDate: rec.homeDate || '',
+    hostClassId: rec.hostClassId,
+    lessonCode: rec.lessonCode || '',
+    p1Status: rec.round === 1 ? rec.status : (idx >= 0 ? stuTodayMakeupReceipts[idx].p1Status : ''),
+    p2Status: rec.round === 2 ? 'P' : (idx >= 0 ? stuTodayMakeupReceipts[idx].p2Status : ''),
+    finalStatus: rec.status || '',
+    status: rec.status || '',
+    state: rec.state || ''
+  };
+  if (idx >= 0) stuTodayMakeupReceipts[idx] = entry;
+  else stuTodayMakeupReceipts.push(entry);
+  if (entry.state === 'PENDING_FUTURE' && entry.homeClassId && entry.homeDate) {
+    const pIdx = stuPendingMakeupReceipts.findIndex(r => r && r.homeClassId === entry.homeClassId && r.homeDate === entry.homeDate);
+    if (pIdx >= 0) stuPendingMakeupReceipts[pIdx] = entry;
+    else stuPendingMakeupReceipts.push(entry);
+  }
+}
+
+function findLocalTodayMakeupReceipt_(hostClassId) {
+  if (!hostClassId) return null;
+  return stuTodayMakeupReceipts.find(r => r && r.hostClassId === hostClassId) || null;
+}
+
+function resolveClientMakeupCreditPreview_(homeClassId, hostObj) {
+  const todayKey = getTodayDateKey();
+  const data = getEffectiveMakeupScheduleData_();
+  const items = (data && Array.isArray(data.items)) ? data.items : [];
+  let lessonCode = hostObj && hostObj.todayLessonCode ? String(hostObj.todayLessonCode).trim() : '';
+  let lessonTitle = hostObj && hostObj.todayLessonTitle ? String(hostObj.todayLessonTitle).trim() : '';
+  if (!lessonCode && hostObj) {
+    const todayHostItem = items.find(it => it && it.classId === hostObj.classId && it.date === todayKey && it.status !== 'OFF' && it.lessonCode);
+    if (todayHostItem) {
+      lessonCode = todayHostItem.lessonCode;
+      lessonTitle = todayHostItem.lessonTitle || lessonCode;
+    }
+  }
+  if (!lessonCode || !homeClassId) return null;
+  const homeMatches = items.filter(it => it && it.classId === homeClassId && it.lessonCode === lessonCode && it.status !== 'OFF');
+  if (homeMatches.length === 0) return null;
+  const ctx = getActiveStudentMakeupContext_();
+  const absMap = collectStudentAbsentDatesMap_(data, ctx);
+  const absDates = absMap[homeClassId] || [];
+  const picked = homeMatches.find(m => absDates.indexOf(m.date) >= 0) || homeMatches[0];
+  return {
+    lessonCode: lessonCode,
+    lessonTitle: (lessonTitle || picked.lessonTitle || lessonCode).split('•')[0].trim(),
+    homeDate: picked.date,
+    isFuture: picked.date > todayKey
+  };
+}
+
+function onStudentMakeupModeToggle(checked) {
+  stuMakeupCheckInActive = Boolean(checked);
+  renderStudentMakeupCheckInPanel_();
+  const selClassEl = document.getElementById('sel-student-class');
+  syncStudentCheckInButtonState(selClassEl ? selClassEl.value : '', false);
+}
+
+function onStudentMakeupHostChange(hostClassId) {
+  stuMakeupHostClassId = String(hostClassId || '').trim();
+  renderStudentMakeupCheckInPanel_();
+  const selClassEl = document.getElementById('sel-student-class');
+  syncStudentCheckInButtonState(selClassEl ? selClassEl.value : '', false);
+}
+
+function onStudentMakeupTargetDateChange(dayKey) {
+  stuMakeupTargetDate = String(dayKey || '').trim();
+}
+
+function renderStudentMakeupCheckInPanel_(forceShowTargetDate = false) {
+  const banner = document.getElementById('stu-makeup-checkin-banner');
+  const chk = document.getElementById('chk-stu-makeup-mode');
+  const lbl = document.getElementById('lbl-stu-makeup-mode');
+  const fields = document.getElementById('stu-makeup-checkin-fields');
+  const hostWrap = document.getElementById('stu-makeup-host-wrap');
+  const selHost = document.getElementById('sel-makeup-host-class');
+  const creditHint = document.getElementById('stu-makeup-credit-hint');
+  const targetWrap = document.getElementById('stu-makeup-target-date-wrap');
+  const lblTarget = document.getElementById('lbl-makeup-target-date');
+  const selTarget = document.getElementById('sel-makeup-target-date');
+  if (!banner) return;
+
+  const openSiblings = getOpenSiblingMakeupClasses_();
+  if (openSiblings.length === 0) {
+    stuMakeupCheckInActive = false;
+    stuMakeupHostClassId = '';
+    if (chk) chk.checked = false;
+    banner.classList.add('hidden');
+    return;
+  }
+
+  const ctx = getActiveStudentMakeupContext_();
+  const homeClassId = (ctx.selectedClassId && ctx.enrolledClassIds.indexOf(ctx.selectedClassId) >= 0)
+    ? ctx.selectedClassId
+    : (ctx.enrolledClassIds[0] || '');
+  const ownOpenNow = Boolean(ctx.profile && Array.isArray(ctx.profile.enrolledClasses) &&
+    ctx.profile.enrolledClasses.some(c => c && c.classId === homeClassId && c.sessionOpenNow));
+
+  if (!stuMakeupHostClassId || !openSiblings.some(c => c.classId === stuMakeupHostClassId)) {
+    const existingRecHost = stuTodayMakeupReceipts.find(r => openSiblings.some(c => c.classId === r.hostClassId));
+    stuMakeupHostClassId = existingRecHost ? existingRecHost.hostClassId : openSiblings[0].classId;
+  }
+  // If student already checked into Host P1 today and Host P2 just opened, keep make-up toggle enabled seamlessly
+  if (!ownOpenNow && findLocalTodayMakeupReceipt_(stuMakeupHostClassId)) {
+    const hostObjAuto = openSiblings.find(c => c.classId === stuMakeupHostClassId);
+    if (hostObjAuto && Number(hostObjAuto.activeRound || 1) === 2) {
+      stuMakeupCheckInActive = true;
+    }
+  }
+
+  const activeHost = openSiblings.find(c => c.classId === stuMakeupHostClassId) || openSiblings[0];
+  banner.classList.remove('hidden');
+  if (chk) chk.checked = stuMakeupCheckInActive;
+  if (lbl) {
+    lbl.textContent = openSiblings.length === 1
+      ? t('stu_makeup_mode_toggle', { hostClassId: activeHost.classId })
+      : t('stu_makeup_mode_toggle_multi');
+  }
+  if (fields) fields.classList.toggle('hidden', !stuMakeupCheckInActive);
+  if (!stuMakeupCheckInActive) return;
+
+  if (hostWrap && selHost) {
+    hostWrap.classList.toggle('hidden', openSiblings.length <= 1);
+    selHost.innerHTML = openSiblings.map(c => {
+      const rTag = Number(c.activeRound || 1) === 2 ? ' (P2)' : '';
+      return `<option value="${escapeHtml(c.classId)}" ${c.classId === activeHost.classId ? 'selected' : ''}>${escapeHtml(c.classId + rTag)}</option>`;
+    }).join('');
+    selHost.value = activeHost.classId;
+  }
+
+  const preview = resolveClientMakeupCreditPreview_(homeClassId, activeHost);
+  if (preview && preview.homeDate && !forceShowTargetDate) {
+    if (creditHint) {
+      const key = preview.isFuture ? 'stu_makeup_credit_future' : 'stu_makeup_credit_auto';
+      creditHint.textContent = t(key, {
+        lesson: preview.lessonTitle,
+        homeClassId: homeClassId,
+        homeDate: formatDisplayDateFromKey(preview.homeDate)
+      });
+      creditHint.classList.remove('hidden');
+    }
+    if (targetWrap) targetWrap.classList.add('hidden');
+  } else {
+    if (creditHint) creditHint.classList.add('hidden');
+    if (targetWrap && selTarget) {
+      const data = getEffectiveMakeupScheduleData_();
+      const absMap = collectStudentAbsentDatesMap_(data, ctx);
+      const absDates = Array.from(new Set((absMap[homeClassId] || []).concat(stuMakeupFallbackDates || []))).sort().reverse();
+      const todayKey = getTodayDateKey();
+      const futureSchedDates = (data && Array.isArray(data.items))
+        ? data.items.filter(it => it && it.classId === homeClassId && it.date >= todayKey && it.status !== 'OFF').map(it => it.date)
+        : [];
+      const allCandidateDates = Array.from(new Set(absDates.concat(futureSchedDates)));
+      if (lblTarget) lblTarget.textContent = t('stu_makeup_target_date_label', { homeClassId });
+      selTarget.innerHTML = [`<option value="">${escapeHtml(t('stu_makeup_target_date_empty'))}</option>`]
+        .concat(allCandidateDates.map(dk => {
+          const schedIt = findCachedMakeupItemByClassDate_(homeClassId, dk);
+          const extra = schedIt && schedIt.lessonTitle ? (' · ' + schedIt.lessonTitle.split('•')[0].trim()) : '';
+          return `<option value="${escapeHtml(dk)}" ${dk === stuMakeupTargetDate ? 'selected' : ''}>${escapeHtml(formatDisplayDateFromKey(dk) + extra)}</option>`;
+        })).join('');
+      if (allCandidateDates.indexOf(stuMakeupTargetDate) === -1) stuMakeupTargetDate = '';
+      selTarget.value = stuMakeupTargetDate;
+      targetWrap.classList.remove('hidden');
+    }
+  }
 }

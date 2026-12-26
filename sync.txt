@@ -1,9 +1,9 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — UNIVERSAL ROSTER & SHEET SYNC (v3.15.2)
+ * CCS (CLASSCHECK SYSTEM) — UNIVERSAL ROSTER & SHEET SYNC (v3.16.0)
  * ============================================================================
  * Architecture : Two-Way Google Sheets & Excel (.XLSX) Drive Synchronization
- * Companion    : Code.gs (code3.15.2.text) & Frontend UI (index.html, js/*.js)
+ * Companion    : Code.gs (code3.16.0.text) & Frontend UI (index.html, js/*.js)
  * Release Notes: See changelog.md and RULES.md for version history & rules.
  * ============================================================================
  */
@@ -782,6 +782,12 @@ function syncTodayAttendance() {
     } else if (be.paused === SYNC_PAUSE_UNDO || be.paused === SYNC_PAUSE_STYLE || (be.styleHash && be.styleHash !== env.styleNow)) {
       // Paused by Undo / mark-style change, or style changed since this past day was synced: refresh it
       sessionsToSync.push(grp);
+    } else {
+      // Past synced date whose web state changed (e.g. cross-class make-up credit/revert or past manual edit): push immediately
+      const webMap = getMergedAttendanceStatusMap_(masterSs, grp.classId, grp, ensureWebPre_(masterSs, env, grp.classId)) || {};
+      if (Object.keys(computePushDiff_(be.base, webMap)).length > 0) {
+        sessionsToSync.push(grp);
+      }
     }
   }
 
@@ -1999,6 +2005,7 @@ function readSync2wQuickCounts_(masterSs, props, now) {
     mut: String(props.getProperty('QR_SYNC_WEB_MUTATION_MARKER') || ''),
     att: shLast('Attendance_Log'),
     ses: shLast('Sessions_Log'),
+    mkp: shLast('Makeup_Log'),
     aud: shLast('Audit_Log'),
     cfg: shLast('Classes_Config'),
     base: shLast(SYNC_BASE_SHEET_NAME)
@@ -2019,6 +2026,7 @@ function isSync2wFastNoop_(masterSs, props, now) {
       cur.mut !== st.sig.mut ||
       cur.att !== st.sig.att ||
       cur.ses !== st.sig.ses ||
+      cur.mkp !== st.sig.mkp ||
       cur.aud !== st.sig.aud ||
       cur.cfg !== st.sig.cfg ||
       cur.base !== st.sig.base ||
@@ -2140,6 +2148,13 @@ function runTwoWayAutoSync_(masterSs, deadlineMs) {
     appendAuditLog_(masterSs, 'AUTO_SYNC', 'AUTO_SYNC_LOCK_BUSY', 'SYNC_BASE_MIGRATION', 'Master sheet busy, will retry on next run');
     return stats;
   }
+
+  // Reconcile any naturally expired Host Round-2 make-ups before fast-noop check
+  try {
+    if (typeof reconcileExpiredMakeupP2_ === 'function') {
+      reconcileExpiredMakeupP2_(masterSs, '');
+    }
+  } catch (e) {}
 
   if (isSync2wFastNoop_(masterSs, props, now)) {
     return stats;
@@ -2361,9 +2376,23 @@ function syncClassDays_(masterSs, env, classId, className, groups, opts) {
     }
   }
 
+  // Reconcile any missed Host Round-2 make-up rows & materialize pending future make-ups for this class's dates
+  try {
+    if (typeof reconcileExpiredMakeupP2_ === 'function') {
+      const rev = reconcileExpiredMakeupP2_(masterSs, '');
+      if (rev > 0) env.pre = null;
+    }
+  } catch (e) {}
+
   // 1. candidate days (cheap, in-memory)
   const days = [];
   groups.forEach(function(g) {
+    try {
+      if (typeof applyPendingMakeupsForClassDate_ === 'function') {
+        const appliedMkp = applyPendingMakeupsForClassDate_(masterSs, classId, g.dayKey);
+        if (appliedMkp > 0) env.pre = null;
+      }
+    } catch (e) {}
     const be = env.baseMap[syncBaseKey_(classId, g.dayKey)] || null;
     const isToday = g.dateKey === env.currentDayStr;
     if (!manual && be) {

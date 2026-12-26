@@ -1,8 +1,8 @@
 # QUY TẮC HỆ THỐNG CCS (CLASSCHECK SYSTEM RULES)
 
-> **Phiên bản đối chiếu hiện tại:** `v3.15.1` (Frontend UI, Backend Apps Script & Roster/Sheet Sync). Toàn bộ các mục §1.1–§8 đã được đối chiếu đầy đủ với mã nguồn thực tế (`code3.15.1.text`, `sync.txt`, `js/*.js`, `index.html`, `css/styles.css`, `presets.json`) ở mốc `v3.15.1`.  
+> **Phiên bản đối chiếu hiện tại:** `v3.16.0` (Frontend UI, Backend Apps Script & Roster/Sheet Sync). Toàn bộ các mục §1.1–§9 đã được đối chiếu đầy đủ với mã nguồn thực tế (`code3.16.0.text`, `sync.txt`, `js/*.js`, `index.html`, `css/styles.css`, `presets.json`) ở mốc `v3.16.0`.  
 > **Các tệp nguồn đối chiếu:**
-> - Backend Apps Script: [`code3.15.1.text`](code3.15.1.text) (tên file luôn khớp `SYSTEM_VERSION`; tham chiếu theo tên hàm, không theo số dòng vì số dòng đổi theo từng bản)
+> - Backend Apps Script: [`code3.16.0.text`](code3.16.0.text) (tên file luôn khớp `SYSTEM_VERSION`; tham chiếu theo tên hàm, không theo số dòng vì số dòng đổi theo từng bản)
 > - Script Đồng bộ Sổ Điểm danh & Master Sheet: [`sync.txt`](sync.txt)
 > - Frontend: [`index.html`](index.html), [`css/styles.css`](css/styles.css), [`js/attendance-rules.js`](js/attendance-rules.js), [`js/schedule-config.js`](js/schedule-config.js), [`js/student.js`](js/student.js), [`js/teacher.js`](js/teacher.js), [`presets.json`](presets.json)
 > - Quy tắc Quản lý Phiên bản & Kiểm định: [`.agent/rules/changelog-and-versioning.md`](.agent/rules/changelog-and-versioning.md), [`.agent/rules/ui-demo-preview.md`](.agent/rules/ui-demo-preview.md), [`.agent/rules/shareable-universal-design.md`](.agent/rules/shareable-universal-design.md)
@@ -241,13 +241,32 @@ $$\text{Điểm\_còn\_lại} = \text{round}_2\Big(10.0 - (\text{Số\_dấu\_x}
 1. **Giao diện Học thuật Tinh gọn (`No AI Icons`) & Chuẩn Hóa I18N (`t(key, params)`)**:
    - **Tuyệt đối không sử dụng Emoji / AI Icons** trên toàn bộ giao diện Web (`index.html`, `css/styles.css`, `js/*.js`).
    - Dùng Typography rõ ràng (`Be Vietnam Pro` + `JetBrains Mono`) và chấm tròn `7px` (`.att-dot`) cho `P / L / E / A`.
-   - Toàn bộ chuỗi giao diện dùng chung từ điển song ngữ `I18N` (**456 key đối xứng 100% VI/EN**) qua `t(key, params)` (`applyLanguage()` dịch cả `[data-i18n-aria]` và `document.title`), không để logic `currentLang === 'en'` hay `getUiLang_() === 'en'` rải rác trong `student.js` hay `teacher.js`.
+   - Toàn bộ chuỗi giao diện dùng chung từ điển song ngữ `I18N` (**566 key đối xứng 100% VI/EN**) qua `t(key, params)` (`applyLanguage()` dịch cả `[data-i18n-aria]` và `document.title`), không để logic `currentLang === 'en'` hay `getUiLang_() === 'en'` rải rác trong `student.js` hay `teacher.js`.
    - **Modal Focus Trap & Ngăn xếp `Esc`**: toàn bộ 3 modal (`#app-modal`, `#center-modal`, `#confirm-modal`) có `role="dialog"` / `role="alertdialog"`, vòng lặp focus `Tab`/`Shift+Tab`, khôi phục focus về phần tử mở khi đóng, và thứ tự `Esc` theo tầng (`#confirm-modal` > `#center-modal` > `#app-modal` > PIN spotlight) nhờ `e.stopImmediatePropagation()`.
    - **Quản lý Timer & Phiên bản Web (`CLIENT_APP_VERSION`)**: chuyển chế độ `TEACHER <-> STUDENT` dọn sạch toàn bộ interval/timeout (`stopAllTeacherTimers()`, `stopStudentLiveSessionPolling()`, `hideUndoToast()`) kèm biến epoch chống race `await`; `maybeScheduleSilentVersionReload_` tự reload êm tối đa 1 lần khi `compareSemver_(serverVersion, CLIENT_APP_VERSION) > 0` (dùng khóa `sessionStorage` `cc_ver_reloaded_<ver>` kèm dự phòng `window.name` khi `sessionStorage` bị chặn, và hoãn sang `_pendingReloadVersion` nếu đang nộp bài, đo GPS, thao tác giảng viên, nhập `#stu-p2-pin-box`, hoặc đang mở modal).
 2. **Quy tắc Đánh số Phiên bản & Đồng bộ (`changelog-and-versioning.md`)**:
-   - Mỗi lần cập nhật tính năng hoặc sửa lỗi: tăng `SYSTEM_VERSION` (`X.Y.Z`), đổi tên file [`code<X.Y.Z>.text`](code3.15.1.text) ở cả thư mục máy và trên Google Drive (`14mEoxJJ1_USzlYorIvnZBHJwzzK1KDOj`) khi có thay đổi backend, cập nhật [`sync.txt`](sync.txt) (`1TA3scTqHwz8btQYJbzDSPiP6K3QCsxyA`), [`changelog.md`](changelog.md) (`18y2_402KSn4KfRZ0LExDlnCmB6UsqGPz`) song ngữ Anh–Việt, `CLIENT_APP_VERSION` (`js/schedule-config.js`), tiêu đề các file JS và query string `?v=<X.Y.Z>` ở `index.html`.
+   - Mỗi lần cập nhật tính năng hoặc sửa lỗi: tăng `SYSTEM_VERSION` (`X.Y.Z`), đổi tên file [`code<X.Y.Z>.text`](code3.16.0.text) ở cả thư mục máy và trên Google Drive (`14mEoxJJ1_USzlYorIvnZBHJwzzK1KDOj`) khi có thay đổi backend, cập nhật [`sync.txt`](sync.txt) (`1TA3scTqHwz8btQYJbzDSPiP6K3QCsxyA`), [`changelog.md`](changelog.md) (`18y2_402KSn4KfRZ0LExDlnCmB6UsqGPz`) song ngữ Anh–Việt, `CLIENT_APP_VERSION` (`js/schedule-config.js`), tiêu đề các file JS và query string `?v=<X.Y.Z>` ở `index.html`.
 3. **Quy tắc Sửa Code Tối Thiểu & Kiểm Thử Thực Tế (`ui-demo-preview.md`)**:
    - **Chỉ sửa đúng chỗ cần sửa**: can thiệp đúng dòng/hàm cần thay đổi, không tự ý thêm comment giới thiệu hay văn bản UI ngoài yêu cầu.
    - **Kiểm thử trên Windows & Linux**:
      - Thay đổi **Giao diện / Layout**: trên Linux dựng bản nháp `/tmp/ccs-demo`; trên Windows kiểm định qua Headless Chromium CDP (`test-p4-chromium-audit.js` ở 5 kích thước `320px`, `390px`, `412px`, `768px`, `1920px`) hoặc preview tĩnh.
-     - Thay đổi **Code / Logic / Backend**: chạy bộ test thực tế `node ".agent/skills/appscript-deploy/scripts/run-all-tests.js"` (**23 bộ test**) và `node ".agent/skills/appscript-deploy/scripts/deploy-appscript.js" --stage-only` để đóng gói `.clasp/` kiểm chứng trước khi deploy.
+     - Thay đổi **Code / Logic / Backend**: chạy bộ test thực tế `node ".agent/skills/appscript-deploy/scripts/run-all-tests.js"` (**25 bộ test**) và `node ".agent/skills/appscript-deploy/scripts/deploy-appscript.js" --stage-only` để đóng gói `.clasp/` kiểm chứng trước khi deploy.
+
+---
+
+## 9. Quy tắc Lịch Phòng/Bài Học, Chống Mất Phiên MSSV & Điểm Danh Học Bù Chéo Lớp (`v3.16.0`)
+
+1. **Lịch Bài học & Nạp Phòng học bên ngoài (`Lesson_Schedule`, `GET_MAKEUP_SCHEDULE`)**:
+   - Tab `Lesson_Schedule` lưu chuẩn chung theo cấu trúc 9 cột (`Date | Class_ID | Course_Group | Slot | Room | Lesson_Code | Lesson_Title | Status | Note`). Ghép buổi bù luôn theo `Lesson_Code` (không theo số thứ tự buổi) để chính xác ngay cả khi các lớp lệch buổi do ngày nghỉ.
+   - Script Property tùy chọn `ROOM_SOURCE_SHEET_ID` / `ROOM_SOURCE_TAB` (mặc định `Lịch theo ngày`) chỉ-đọc, kiểm tra `lastUpdated` trước khi đọc, cache 15 phút và trả cờ `roomSourceError` nếu nguồn lỗi. `GET_MAKEUP_SCHEDULE` trả lịch công khai không PII; `enrolledClassIds` và `studentAbsentDates` chỉ trả khi qua `isStudentCredentialVerified_`.
+2. **Chống Mất Liên Kết MSSV (`resolveActiveStudentByCredential_`, `navigator.storage.persist`)**:
+   - Khi trình duyệt mất `cc_student_profiles` nhưng còn `credential` `ACTIVE` trong Cookie/IndexedDB, `PING` tự khôi phục `studentId`, `fullName`, `enrolledClasses` từ `Device_Registry` (tuyệt đối không khôi phục dòng `REVOKED`; xóa cache `CRED_SID_` ngay khi `TEACHER_RESET_DEVICE` hoặc `startNewSemesterWizard`).
+   - Toàn bộ hàm đọc credential (`syncStudentLiveScheduleFromServer`, `loadStudentMakeupSchedule`, `executeStudentCheckIn`) phải `await ensureDeviceVaultReady()` trước khi đọc; giao diện chỉ cảnh báo nhẹ sau 2 lần `studentAuth === false` liên tiếp và không tự xóa profile cục bộ.
+3. **Điểm Danh Học Bù Chéo Lớp (`Makeup_Log`, `handleStudentMakeupCheckIn_`, `TEACHER_REVOKE_MAKEUP`)**:
+   - **Điều kiện & Bảo mật**: SV thuộc roster lớp gốc (`homeClassId`), không thuộc roster lớp dạy bù (`hostClassId`), cùng `Course_Group`, lớp Host đang mở phiên, qua đủ Khóa Thiết bị 1-1 + GPS phòng lớp Host (chỉ-đọc, không thay đổi tâm/anchor lớp Host) + `PIN_10S` Phiên 2 lớp Host.
+   - **Cô lập 100% lớp Host**: Mọi lượt học bù chỉ ghi vào `Makeup_Log` (và `Attendance_Log` của lớp gốc khi áp dụng), tuyệt đối không ghi vào `Attendance_Log` của lớp Host nên không làm sai sĩ số hay đồng bộ nhầm sang file lớp Host.
+   - **Quy đổi Bù sau & Bù trước + Ưu tiên `TEACHER_MANUAL`**:
+     - Bù sau (`Home_Date <= today`): ghi `MAKEUP_APP_<hostClassId>` vào `Attendance_Log` của lớp gốc (`State = APPLIED`) để `Sync.gs` tự đẩy lên Drive; chặn trùng (`ERR_MAKEUP_DUPLICATE`) và đã có mặt (`ERR_MAKEUP_ALREADY_PRESENT`).
+     - Bù trước (`Home_Date > today`): lưu `State = PENDING_FUTURE`, trả về qua `pendingMakeupReceipts` trong `PING` (hiển thị dải & dòng "Đã học bù sớm" trên giao diện SV) và tự động ghi vào lớp gốc khi lớp gốc đến `Home_Date` (`applyPendingMakeupsForClassDate_`), đồng thời nhân bản sang danh sách sống cả Phiên 1 lẫn Phiên 2 (`OPEN_ROUND_2`) của lớp gốc.
+     - Mọi thao tác quy đổi/thu hồi tuyệt đối không ghi đè `TEACHER_MANUAL` và không hạ `P` xuống `L`.
+   - **Đồng bộ Phiên 2 lớp Host, Ghi nhận thủ công & Hủy 1 chạm**: Nếu lớp Host mở Phiên 2 và đóng mà SV học bù không điểm danh Phiên 2, hệ thống tự chuyển `State = REVERTED_P2` và thu hồi dòng `MAKEUP_APP_` ở lớp gốc (`reconcileExpiredMakeupP2_`, chạy đồng bộ cả trong `Sync.gs` và Nút 2 `syncTodayAttendance`). Giảng viên lớp Host theo dõi danh sách khách tại `#tea-makeup-guests-box`, có thể hủy 1 chạm qua `TEACHER_REVOKE_MAKEUP`, hoặc ghi nhận SV học bù thủ công qua nút `+ Học bù` (`TEACHER_LOOKUP_MAKEUP_STUDENT` + `TEACHER_MANUAL_MAKEUP`).

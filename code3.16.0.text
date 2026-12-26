@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.15.2)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.16.0)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.15.2';
+const SYSTEM_VERSION = '3.16.0';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -29,7 +29,9 @@ const TAB_SESSIONS  = 'Sessions_Log';
 const TAB_ATTEND    = 'Attendance_Log';
 const TAB_AUDIT     = 'Audit_Log';
 const TAB_PIN_LOG   = 'Pin_Check_Log';
-const SYSTEM_TABS   = [TAB_DASHBOARD, TAB_CLASSES, TAB_DEVICES, TAB_SESSIONS, TAB_ATTEND, TAB_AUDIT, TAB_PIN_LOG];
+const TAB_LESSON_SCHEDULE = 'Lesson_Schedule';
+const TAB_MAKEUP_LOG      = 'Makeup_Log';
+const SYSTEM_TABS   = [TAB_DASHBOARD, TAB_CLASSES, TAB_DEVICES, TAB_SESSIONS, TAB_ATTEND, TAB_AUDIT, TAB_PIN_LOG, TAB_LESSON_SCHEDULE, TAB_MAKEUP_LOG];
 var PIN_GRACE_MS    = 2500;
 
 /**
@@ -48,6 +50,9 @@ function onOpen(e) {
     .addItem('5. Reset a Student Device Lock (By Student ID)', 'resetStudentDeviceMenu')
     .addSeparator()
     .addItem('6. Start New Semester (Archive & Reset)', 'startNewSemesterWizard')
+    .addSeparator()
+    .addItem('7. Configure Room & Lesson Schedule Sources', 'configureMakeupScheduleSourcesMenu')
+    .addItem('8. Sync Lesson & Room Schedule Now', 'syncLessonScheduleFromSourcesMenu')
     .addToUi();
 
   try {
@@ -119,6 +124,8 @@ function initializeAndVerifySystem() {
   ensureSessionsTab(ss);
   ensureAttendanceTab(ss);
   ensureAuditTab(ss);
+  ensureLessonScheduleTab(ss);
+  ensureMakeupLogTab(ss);
 
   const classesSheet = ss.getSheetByName(TAB_CLASSES);
   if (classesSheet.getLastRow() >= 2) {
@@ -291,6 +298,26 @@ function ensureAuditTab(ss) {
   ], '#475569', { textColRange: 'D:D' });
 }
 
+function ensureLessonScheduleTab(ss) {
+  const sheet = ensureSystemTabWithHeaders_(ss, TAB_LESSON_SCHEDULE, [
+    'Date', 'Class_ID', 'Course_Group', 'Slot', 'Room',
+    'Lesson_Code', 'Lesson_Title', 'Status', 'Note'
+  ], '#0f766e', { textColRange: 'A:A' });
+  try { sheet.getRange('D:D').setNumberFormat('@'); } catch (e) {}
+  return sheet;
+}
+
+function ensureMakeupLogTab(ss) {
+  const sheet = ensureSystemTabWithHeaders_(ss, TAB_MAKEUP_LOG, [
+    'Makeup_ID', 'Student_ID', 'Full_Name', 'Home_Class_ID', 'Home_Date',
+    'Host_Class_ID', 'Host_P1_Session_ID', 'Host_P2_Session_ID', 'Host_Date',
+    'Lesson_Code', 'P1_Status', 'P2_Status', 'Final_Status', 'State', 'Recorded_At', 'Note'
+  ], '#0f766e', { textColRange: 'B:B' });
+  try { sheet.getRange('E:E').setNumberFormat('@'); } catch (e) {}
+  try { sheet.getRange('I:I').setNumberFormat('@'); } catch (e) {}
+  return sheet;
+}
+
 function createFormattedRosterTab(ss, classId, addSampleStudents) {
   let sheet = ss.getSheetByName(classId);
   if (sheet) return sheet;
@@ -460,12 +487,15 @@ function startNewSemesterWizard() {
 
   const classIdsBefore = Object.keys(getClassesMap(ss, true));
   const devIds = [];
+  const devHashes = [];
   const sesIds = [];
   const devSheetBefore = ss.getSheetByName(TAB_DEVICES);
   if (devSheetBefore && devSheetBefore.getLastRow() > 1) {
-    devSheetBefore.getRange(2, 1, devSheetBefore.getLastRow() - 1, 1).getValues().forEach(r => {
+    devSheetBefore.getRange(2, 1, devSheetBefore.getLastRow() - 1, 3).getValues().forEach(r => {
       const id = normalizeId(r[0]);
       if (id) devIds.push(id);
+      const h = String(r[2] || '').trim();
+      if (h) devHashes.push(h);
     });
   }
   const sesSheetBefore = ss.getSheetByName(TAB_SESSIONS);
@@ -476,7 +506,7 @@ function startNewSemesterWizard() {
     });
   }
 
-  [TAB_CLASSES, TAB_DEVICES, TAB_SESSIONS, TAB_ATTEND, TAB_PIN_LOG].forEach(tabName => {
+  [TAB_CLASSES, TAB_DEVICES, TAB_SESSIONS, TAB_ATTEND, TAB_PIN_LOG, TAB_LESSON_SCHEDULE, TAB_MAKEUP_LOG].forEach(tabName => {
     const sh = ss.getSheetByName(tabName);
     if (sh && sh.getLastRow() > 1) {
       sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
@@ -492,7 +522,8 @@ function startNewSemesterWizard() {
   const semProps = PropertiesService.getScriptProperties();
   ['QR_CLASS_SCHEDULE_META_MAP', CLASS_RULES_PROP_KEY, 'QR_MANUAL_EXAM_BAN_MAP', 'QR_CENTER_AUTO_SYNCED_SESSIONS',
     'QR_CENTER_FILE_ID_CACHE_V3', 'QR_CENTER_ROSTER_SYNC_META_V1', 'QR_CENTER_LAST_SYNC_BATCH', 'QR_CENTER_LAST_ACTION_TYPE',
-    'QR_SYNC2W_CURSOR', 'QR_SYNC2W_LAST_FULL_MS', 'QR_SYNC2W_NOOP_STAMP_V1', 'QR_SES_RESTORE_TAIL_PAD', 'QR_ATT_RESTORE_TAIL_PAD'
+    'QR_SYNC2W_CURSOR', 'QR_SYNC2W_LAST_FULL_MS', 'QR_SYNC2W_NOOP_STAMP_V1', 'QR_SES_RESTORE_TAIL_PAD', 'QR_ATT_RESTORE_TAIL_PAD',
+    'LESSON_SOURCE_MAP_V1'
   ].concat(classIdsBefore.map(cid => 'QR_SHEET_PAST_HISTORY_' + cid))
     .concat(classIdsBefore.map(cid => 'VERIFIED_PLACES_V1_' + cid)).forEach(k => {
     try { semProps.deleteProperty(k); } catch (e) {}
@@ -503,6 +534,9 @@ function startNewSemesterWizard() {
   devIds.forEach(id => {
     extraCacheKeys.push('DEV_HASH_' + id, 'DEV_PEND_' + id, 'DEV_SEEN_' + id, 'DEV_REBOUND_' + id);
     classIdsBefore.forEach(cid => extraCacheKeys.push('DEV_OK_' + id + '_' + cid));
+  });
+  devHashes.forEach(h => {
+    extraCacheKeys.push('CRED_SID_' + h.slice(0, 24));
   });
   sesIds.forEach(sid => {
     extraCacheKeys.push('SES_ANCHOR_' + sid, 'SES_REJ_' + sid, 'SES_COORDS_' + sid, 'RECENT_CHK_' + sid, 'SES_VP_TRK_' + sid, 'SES_ATT_LASTROW_' + sid, 'SES_OPEN_MS_' + sid);
@@ -572,6 +606,8 @@ function doPost(e) {
     switch (action) {
       case 'PING':
         return handlePing(ss, body);
+      case 'GET_MAKEUP_SCHEDULE':
+        return handleGetMakeupSchedule(ss, body);
       case 'STUDENT_ONBOARD':
         return handleStudentOnboard(ss, body);
       case 'STUDENT_CHECKIN':
@@ -589,6 +625,12 @@ function doPost(e) {
         return requireTeacherAuth(ss, body, () => handleTeacherControlSession(ss, body));
       case 'TEACHER_MANUAL_MARK':
         return requireTeacherAuth(ss, body, () => handleTeacherManualMark(ss, body));
+      case 'TEACHER_REVOKE_MAKEUP':
+        return requireTeacherAuth(ss, body, () => handleTeacherRevokeMakeup(ss, body));
+      case 'TEACHER_LOOKUP_MAKEUP_STUDENT':
+        return requireTeacherAuth(ss, body, () => handleTeacherLookupMakeupStudent(ss, body));
+      case 'TEACHER_MANUAL_MAKEUP':
+        return requireTeacherAuth(ss, body, () => handleTeacherManualMakeup(ss, body));
       case 'TEACHER_RESET_DEVICE':
         return requireTeacherAuth(ss, body, () => handleTeacherResetDevice(ss, body));
       case 'TEACHER_TOGGLE_REG':
@@ -832,16 +874,30 @@ function handlePing(ss, body) {
   const classes = getClassesMap(ss, false);
   const allLatestSes = getAllLatestSessionsMap(ss, false);
   const scheduleMetaMap = getStoredClassSchedulesMap();
-  const studentId = body && body.studentId ? normalizeId(body.studentId) : '';
-  const authed = Boolean(studentId && isStudentCredentialVerified_(ss, studentId, body.credential));
+  let studentId = body && body.studentId ? normalizeId(body.studentId) : '';
+  let authed = Boolean(studentId && isStudentCredentialVerified_(ss, studentId, body.credential));
+  let recoveredStudent = null;
+  if (!studentId && body && body.credential && String(body.credential).length >= 16) {
+    const rec = resolveActiveStudentByCredential_(ss, body.credential);
+    if (rec && rec.studentId) {
+      studentId = rec.studentId;
+      authed = true;
+      recoveredStudent = { studentId: rec.studentId, fullName: rec.fullName || rec.studentId };
+    }
+  }
+  const nowPingMs = Date.now();
+  const todayPingKey = Utilities.formatDate(new Date(nowPingMs), TIMEZONE, 'yyyy-MM-dd');
+  const makeupMeta = getMakeupScheduleIndexForPing_(ss, todayPingKey);
   const enrolledClassIds = [];
   const publicClasses = Object.values(classes).map(c => {
     const ses = allLatestSes[c.classId];
     const isOpen = Boolean(ses && ses.isOpen);
     const isR2 = Boolean(ses && isRound2Session_(ses.sessionId, ses.sessionLabel));
+    const todayLesson = isOpen ? makeupMeta.todayByClass[c.classId] : null;
     const pub = {
       classId: c.classId,
       className: c.className,
+      courseGroup: makeupMeta.courseGroupByClass[c.classId] || inferCourseGroupFromClassId_(c.classId),
       regOpen: c.regOpen,
       sessionOpenNow: isOpen,
       activeRound: isOpen ? (isR2 ? 2 : 1) : 0,
@@ -849,6 +905,10 @@ function handlePing(ss, body) {
       activeQrMode: isOpen ? String(ses.qrMode || 'STATIC') : 'STATIC',
       scheduleInfo: scheduleMetaMap[c.classId] || parseClassScheduleInfoBackend(c.className)
     };
+    if (todayLesson) {
+      if (todayLesson.lessonCode) pub.todayLessonCode = todayLesson.lessonCode;
+      if (todayLesson.lessonTitle) pub.todayLessonTitle = todayLesson.lessonTitle;
+    }
     if (authed && getClassRosterMap(ss, c.classId, false)[studentId]) {
       enrolledClassIds.push(c.classId);
       pub.activeGroupSplit = getActiveGroupSplitForClass_(c.classId) || null;
@@ -856,7 +916,6 @@ function handlePing(ss, body) {
     return pub;
   });
 
-  const nowPingMs = Date.now();
   const resp = {
     ok: true,
     code: 'PONG',
@@ -870,10 +929,13 @@ function handlePing(ss, body) {
     serverTimeMs: nowPingMs,
     serverNowMs: nowPingMs,
     serverTime: new Date(nowPingMs).toISOString(),
-    todayKey: Utilities.formatDate(new Date(nowPingMs), TIMEZONE, 'yyyy-MM-dd')
+    todayKey: todayPingKey
   };
   if (authed) {
+    if (recoveredStudent) resp.recoveredStudent = recoveredStudent;
     resp.enrolledClassIds = enrolledClassIds;
+    resp.todayMakeupReceipts = getStudentTodayMakeupReceipts_(ss, studentId, todayPingKey);
+    resp.pendingMakeupReceipts = getStudentPendingMakeupReceipts_(ss, studentId, todayPingKey);
     const rulesMap = getClassRulesMap_();
     const statsOut = getStudentAttendanceStatsMap(ss, studentId, enrolledClassIds, false);
     Object.keys(statsOut).forEach(cid => {
@@ -1083,6 +1145,7 @@ function handleStudentOnboard(ss, body) {
 
     devSheet.appendRow([sanitizeSheetCell_(studentId), sanitizeSheetCell_(canonicalName), credHash, nowIso, 'ACTIVE', 0, '']);
     cache.put('DEV_HASH_' + studentId, credHash, 21600);
+    try { cache.put('CRED_SID_' + credHash.slice(0, 24), JSON.stringify({ studentId: studentId, fullName: canonicalName, credHash: credHash }), 21600); } catch (e) {}
     invalidateBoundDeviceSetCache_();
 
     return jsonResponse({
@@ -1126,7 +1189,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
       if (normalizeId(rec.studentId) === studentId && isStudentCredentialVerified_(ss, studentId, clientCred)) {
         return jsonResponse({
           ok: true,
-          code: 'CONFIRMED_' + (rec.status === 'P' ? 'PRESENT' : 'LATE'),
+          code: rec.confirmCode || ('CONFIRMED_' + (rec.status === 'P' ? 'PRESENT' : 'LATE')),
           receipt: rec
         });
       }
@@ -1144,6 +1207,13 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     });
   }
   cache.put(spamKey, requestId, 2);
+
+  if (body.makeupMode === true) {
+    return handleStudentMakeupCheckIn_(
+      ss, body, arrivalMs, spamKey, requestId, studentId,
+      clientCred, credHash, deviceFp, qrPayload, lat, lng, accuracy, clientMeta
+    );
+  }
 
   // 1. Validate Class & Roster using row-aware micro-cache (auto-updates if Sync.gs changed rows)
   const classes = getClassesMap(ss, false);
@@ -2241,12 +2311,19 @@ function handleTeacherGetState(ss, body) {
     }).sort(compareStudentsVietnameseAZ_);
   }
 
+  const todayDayKeyTop = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+  let makeupGuestsList = [];
+  if (selectedId) {
+    try { reconcileExpiredMakeupP2_(ss, selectedId); } catch (e) {}
+    makeupGuestsList = getMakeupGuestsForHostDay_(ss, selectedId, todayDayKeyTop);
+  }
+
   const stateResp = {
     ok: true,
     code: 'TEACHER_STATE',
     serverTimeMs: Date.now(),
     serverNowMs: Date.now(),
-    todayKey: Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd'),
+    todayKey: todayDayKeyTop,
     classes: classList,
     calendarEvents: getTodayCalendarEventsCached(),
     classSchedules: scheduleMetaMap,
@@ -2257,7 +2334,8 @@ function handleTeacherGetState(ss, body) {
     activeSession: sessionInfo,
     activeGroupSplit: selectedId ? getActiveGroupSplitForClass_(selectedId) : null,
     pendingDevices: pendingDevices,
-    roster: rosterSummary
+    roster: rosterSummary,
+    makeupGuests: makeupGuestsList
   };
   if (rebuildSkipped) stateResp.rebuildSkipped = true;
   return jsonResponse(stateResp);
@@ -2482,6 +2560,10 @@ function handleTeacherStartSessionLocked_(ss, body) {
       }
     } catch (e) {}
 
+    try {
+      applyPendingMakeupsForClassDate_(ss, classId, todayIsoKey, { lockHeld: true, includeApplied: true });
+    } catch (e) {}
+
     SpreadsheetApp.flush();
     invalidateClassCache(classId);
     markTeacherReqDone_(body, 'TEACHER_START_SESSION');
@@ -2691,6 +2773,9 @@ function handleTeacherControlSessionLocked_(ss, body) {
     delScriptPropSafe_('VERIFIED_PLACES_V1_' + classId);
     invalidateSessionAttendanceMaps_(data.map(r => r[0]));
 
+    if (sesDayKey) {
+      try { reconcileCancelledHostMakeup_(ss, classId, sesDayKey, cancelOnlyR2); } catch (e) {}
+    }
     if (sesDayKey && !cancelOnlyR2) {
       removeMakeUpDateFromScheduleMeta_(classId, sesDayKey);
       try { if (typeof removeSyncBaseRows_ === 'function') removeSyncBaseRows_(ss, classId, [sesDayKey]); } catch (e) {}
@@ -2712,6 +2797,10 @@ function handleTeacherControlSessionLocked_(ss, body) {
       if (!hasRealMark) {
         removeMakeUpDateFromScheduleMeta_(classId, sesDayKey);
       }
+    }
+    try { reconcileExpiredMakeupP2_(ss, classId, { lockHeld: true }); } catch (e) {}
+    if (sesDayKey) {
+      try { applyPendingMakeupsForClassDate_(ss, classId, sesDayKey, { lockHeld: true }); } catch (e) {}
     }
     SpreadsheetApp.flush();
     invalidateClassCache(classId);
@@ -2805,6 +2894,10 @@ function handleTeacherControlSessionLocked_(ss, body) {
       } else {
         cache.put('SES_ANCHOR_' + p2SessionId, JSON.stringify(buildFallbackAnchor_(cfg, null, ss)), 7200);
       }
+    } catch (e) {}
+
+    try {
+      applyPendingMakeupsForClassDate_(ss, classId, todayDayKey, { lockHeld: true, includeApplied: true });
     } catch (e) {}
 
     SpreadsheetApp.flush();
@@ -3439,7 +3532,7 @@ function handleTeacherRebuildReport(ss, body) {
  * ============================================================================
  */
 function buildBaseCacheKeysToClear_(extraKeys) {
-  return ['ALL_LATEST_SES_V373', 'ALL_LATEST_SES_V35', 'CLASSES_MAP_V373', 'DEV_BOUND_SET_V1'].concat(Array.isArray(extraKeys) ? extraKeys : []);
+  return ['ALL_LATEST_SES_V373', 'ALL_LATEST_SES_V35', 'CLASSES_MAP_V373', 'DEV_BOUND_SET_V1', 'MAKEUP_SCHEDULE_V1', 'ROOM_OVERRIDES_V1'].concat(Array.isArray(extraKeys) ? extraKeys : []);
 }
 
 function invalidateSystemCache() {
@@ -3815,6 +3908,45 @@ function verifyClassroomQr(scannedText, classConfig, activeSession, overrideNowM
   return parsed.sec === secret;
 }
 
+function resolveActiveStudentByCredential_(ss, clientCred) {
+  try {
+    const cred = String(clientCred || '').trim();
+    if (cred.length < 16) return null;
+    const credHash = sha256Hex(cred);
+    const cache = CacheService.getScriptCache();
+    const cacheKey = 'CRED_SID_' + credHash.slice(0, 24);
+    const cachedRaw = cache.get(cacheKey);
+    if (cachedRaw) {
+      try {
+        const parsed = JSON.parse(cachedRaw);
+        if (parsed && parsed.studentId && parsed.credHash === credHash) {
+          return { studentId: normalizeId(parsed.studentId), fullName: String(parsed.fullName || parsed.studentId) };
+        }
+      } catch (e) {}
+    }
+    const devSheet = ss.getSheetByName(TAB_DEVICES);
+    if (!devSheet || devSheet.getLastRow() < 2) return null;
+    const data = devSheet.getRange(2, 1, devSheet.getLastRow() - 1, 5).getValues();
+    let matched = null;
+    for (let i = 0; i < data.length; i++) {
+      if (String(data[i][4]) === 'ACTIVE' && String(data[i][2]) === credHash) {
+        const sid = normalizeId(data[i][0]);
+        if (!sid) continue;
+        if (matched && matched.studentId !== sid) return null;
+        matched = { studentId: sid, fullName: String(data[i][1] || sid).trim() || sid };
+      }
+    }
+    if (matched) {
+      try {
+        cache.put('DEV_HASH_' + matched.studentId, credHash, 21600);
+        cache.put(cacheKey, JSON.stringify({ studentId: matched.studentId, fullName: matched.fullName, credHash: credHash }), 21600);
+      } catch (e) {}
+    }
+    return matched;
+  } catch (e) {}
+  return null;
+}
+
 function isStudentCredentialVerified_(ss, studentId, clientCred) {
   try {
     const cred = String(clientCred || '');
@@ -4167,8 +4299,11 @@ function resetStudentCredentialInternal(studentId, actor, opts) {
       }
       if (pend && pend.hash && !reason) {
         const nowIso = formatIsoNow();
+        const oldHash = String(data[i][2] || '').trim();
         devSheet.getRange(i + 2, 3, 1, 5).setValues([[pend.hash, nowIso, 'ACTIVE', resets, nowIso]]);
         cache.put('DEV_HASH_' + studentId, pend.hash, 21600);
+        if (oldHash) { try { cache.remove('CRED_SID_' + oldHash.slice(0, 24)); } catch (e) {} }
+        try { cache.put('CRED_SID_' + pend.hash.slice(0, 24), JSON.stringify({ studentId: studentId, fullName: String(data[i][1] || studentId), credHash: pend.hash }), 21600); } catch (e) {}
         try { cache.remove('PEND_H_' + pend.hash); } catch (e) {}
         if (Date.now() - Number(pend.firstMs) <= REBOUND_BORROW_WINDOW_MS_) {
           cache.put('DEV_REBOUND_' + studentId, JSON.stringify({
@@ -4178,8 +4313,10 @@ function resetStudentCredentialInternal(studentId, actor, opts) {
         logAudit(ss, actor, 'RESET_DEVICE_LOCK', studentId, 'Reset count: ' + resets + '; bound pending (' + (pend.uaLabel || 'UNKNOWN') + ')');
         return { ok: true, code: 'DEVICE_RESET_OK', studentId: studentId, boundPending: true };
       }
+      const revokedOldHash = String(data[i][2] || '').trim();
       devSheet.getRange(i + 2, 5, 1, 3).setValues([['REVOKED', resets, formatIsoNow()]]);
       cache.remove('DEV_HASH_' + studentId);
+      if (revokedOldHash) { try { cache.remove('CRED_SID_' + revokedOldHash.slice(0, 24)); } catch (e) {} }
       invalidateBoundDeviceSetCache_();
       logAudit(ss, actor, 'RESET_DEVICE_LOCK', studentId, 'Reset count: ' + resets + (reason ? '; REVOKED (' + reason + ')' : ''));
       const out = { ok: true, code: 'DEVICE_RESET_OK', studentId: studentId };
@@ -4383,6 +4520,10 @@ function buildGroupedClassDayRecords_(ss, classId) {
 
   const rosterMapForClass = getClassRosterMap(ss, classId, false);
   const rosterStudentIds = Object.keys(rosterMapForClass || {});
+
+  try {
+    overlayActiveMakeupsOnDayGroups_(ss, classId, dayGroups);
+  } catch (e) {}
 
   Object.keys(dayGroups).forEach(dk => {
     const grp = dayGroups[dk];
@@ -6713,6 +6854,1866 @@ function qrEncoderFactory_() {
   }
 
   return { qrEncode: qrEncode, qrDrawCanvas: qrDrawCanvas, byteCapacity: byteCapacity, rsEncode: rsEncode, utf8Bytes: utf8Bytes };
+}
+
+/**
+ * ============================================================================
+ * LESSON & ROOM MAKEUP SCHEDULE ENGINE (v3.16.0 — Phase 1 Read-Only & Importer)
+ * ============================================================================
+ */
+const ROOM_SOURCE_SHEET_PROP_KEY = 'ROOM_SOURCE_SHEET_ID';
+const ROOM_SOURCE_TAB_PROP_KEY   = 'ROOM_SOURCE_TAB';
+const LESSON_SOURCE_MAP_PROP_KEY = 'LESSON_SOURCE_MAP_V1';
+const MAKEUP_SCHEDULE_CACHE_KEY  = 'MAKEUP_SCHEDULE_V1';
+const ROOM_OVERRIDES_CACHE_KEY   = 'ROOM_OVERRIDES_V1';
+const ROOM_OVERRIDES_MTIME_KEY   = 'ROOM_OVERRIDES_MTIME_V1';
+
+function extractDriveSpreadsheetId_(rawInput) {
+  const s = String(rawInput === undefined || rawInput === null ? '' : rawInput).trim();
+  if (!s) return '';
+  const mUrl = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{15,})/);
+  if (mUrl) return mUrl[1];
+  const mId = s.match(/^[a-zA-Z0-9_-]{15,}$/);
+  return mId ? mId[0] : '';
+}
+
+function normalizeScheduleDateKey_(val, fallbackYear) {
+  if (val === undefined || val === null || val === '') return '';
+  const isDateObj = Object.prototype.toString.call(val) === '[object Date]';
+  if (isDateObj && !isNaN(val.getTime())) {
+    try {
+      return Utilities.formatDate(val, TIMEZONE, 'yyyy-MM-dd');
+    } catch (e) {
+      const y = val.getFullYear();
+      const m = String(val.getMonth() + 1).padStart(2, '0');
+      const d = String(val.getDate()).padStart(2, '0');
+      return y + '-' + m + '-' + d;
+    }
+  }
+  const s = String(val).trim();
+  if (!s) return '';
+  let m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  if (m) {
+    const yy = parseInt(m[1], 10), mm = parseInt(m[2], 10), dd = parseInt(m[3], 10);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return String(yy).padStart(4, '0') + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+    }
+  }
+  m = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+  if (m) {
+    const dd = parseInt(m[1], 10), mm = parseInt(m[2], 10), yy = parseInt(m[3], 10);
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return String(yy).padStart(4, '0') + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+    }
+  }
+  m = s.match(/^(\d{1,2})[-\/\s]([A-Za-z]{3,9})(?:[-\/\s](\d{4}))?$/);
+  if (m) {
+    const months = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+    const dd = parseInt(m[1], 10);
+    const mon = months[m[2].slice(0, 3).toLowerCase()];
+    const yy = m[3] ? parseInt(m[3], 10) : (fallbackYear || new Date().getFullYear());
+    if (mon && dd >= 1 && dd <= 31) {
+      return String(yy).padStart(4, '0') + '-' + String(mon).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+    }
+  }
+  return '';
+}
+
+function normalizeSlotText_(val) {
+  if (val === undefined || val === null || val === '') return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    const d = val.getDate(), m = val.getMonth() + 1;
+    if ((d === 1 && m === 3) || (d === 3 && m === 1)) return '1-3';
+    if ((d === 4 && m === 6) || (d === 6 && m === 4)) return '4-6';
+    if ((d === 7 && m === 9) || (d === 9 && m === 7)) return '7-9';
+    if ((d === 10 && m === 12) || (d === 12 && m === 10)) return '10-12';
+    return '';
+  }
+  const s = String(val).replace(/[–—]/g, '-').replace(/\s+/g, '').trim();
+  const m = s.match(/(\d{1,2})-(\d{1,2})/);
+  return m ? (m[1] + '-' + m[2]) : s;
+}
+
+function inferCourseGroupFromClassId_(classId) {
+  const s = String(classId || '').trim().toUpperCase();
+  if (!s) return '';
+  const mSep = s.match(/^([A-Z0-9]+?)[._-](?:G|GR|NHOM|N)?\d+$/);
+  if (mSep && mSep[1].length >= 2) return mSep[1];
+  const mTrail = s.match(/^([A-Z0-9]*[A-Z])\d{2,4}$/);
+  if (mTrail && mTrail[1].length >= 2) return mTrail[1];
+  return s;
+}
+
+function inferLessonCodeFromText_(rawText) {
+  const txt = String(rawText || '').trim();
+  if (!txt) return '';
+  const up = txt.toUpperCase();
+  if (/(?:^|[\s\-\(\[])(?:nghỉ|nghi\s+l[eễ]|nghi\s+t[eế]t|holiday|day\s*off)(?:$|[\s\-\)\]:,.!])/i.test(txt)) return '';
+  if (/REVIEW[\s\S]{0,40}MID[\s-]?TERM|MID[\s-]?TERM[\s\S]{0,20}REVIEW/i.test(txt)) return 'MIDTERM_REVIEW';
+  if (/MIDTERM|MID-TERM|GIỮA\s*K[ỲÌ]/i.test(txt)) return 'MIDTERM';
+  const mFinalNum = up.match(/FINAL\s+REVIEW\s*(\d+)/);
+  if (mFinalNum) return 'FINAL' + mFinalNum[1];
+  if (/SPEAKING\s*[&+]\s*MOCK\s*FINAL|MOCK\s*FINAL/i.test(txt)) return 'FINAL3';
+  if (/FINAL\s*TEST|END[\s-]OF[\s-](?:COURSE|TERM)/i.test(txt)) return 'FINAL';
+  const mPe = up.match(/(?:PRACTICAL\s+ENGLISH|EPISODE|\bPE)\s*(?:EPISODE\s*)?(\d+)/);
+  if (mPe) return 'PE' + mPe[1];
+  const mRev = up.match(/REVIEW\s*(?:UNIT\s*|UNITS\s*)?(\d+)\s*[+&,-]\s*(\d+)/);
+  const mPt = up.match(/PROGRESS\s*TESTS?\s*(\d+)\s*[+&,-]\s*(\d+)/);
+  if (mRev && mPt) return 'R' + mRev[1] + mRev[2] + '_PT' + mPt[1] + mPt[2];
+  if (mRev) return 'R' + mRev[1] + mRev[2];
+  if (mPt) return 'PT' + mPt[1] + mPt[2];
+  const mUnitAB = up.match(/UNIT\s*(\d+)\s*\(\s*\1A\s*[&+,\/]\s*\1B\s*\)/);
+  if (mUnitAB) return 'U' + mUnitAB[1] + 'AB';
+  const mUnit = up.match(/UNIT\s*(\d+)/);
+  if (mUnit) {
+    const n = mUnit[1];
+    const hasA = new RegExp('(?:^|[^A-Z0-9])' + n + 'A(?:[^A-Z0-9]|$)').test(up);
+    const hasB = new RegExp('(?:^|[^A-Z0-9])' + n + 'B(?:[^A-Z0-9]|$)').test(up);
+    const hasC = new RegExp('(?:^|[^A-Z0-9])' + n + 'C(?:[^A-Z0-9]|$)').test(up);
+    if (hasA && hasB && hasC) return 'U' + n + 'ABC';
+    if (hasA && hasB) return 'U' + n + 'AB';
+    if (hasA) return 'U' + n + 'A';
+    if (hasB) return 'U' + n + 'B';
+    if (hasC) return 'U' + n + 'C';
+    return 'U' + n;
+  }
+  const slug = up.replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 24);
+  return slug ? 'L_' + slug : '';
+}
+
+function classifyScheduleRoomStatus_(room, note, lessonTitle, existingStatus) {
+  const ex = String(existingStatus || '').trim().toUpperCase();
+  const rm = String(room || '').trim();
+  const nt = String(note || '').trim();
+  const lt = String(lessonTitle || '').trim();
+  const offRe = /(?:^|[\s\-\(\[])(?:nghỉ|nghi\s+l[eễ]|nghi\s+t[eế]t|holiday|day\s*off)(?:$|[\s\-\)\]:,.!])/i;
+  const ntStripped = nt.replace(/(?:dự\s*kiến\s*)?(?:học\s*)?bù\s*(?:buổi\s*)?nghỉ/gi, '');
+  const isTitleOff = offRe.test(lt);
+  const isNoteOff = offRe.test(ntStripped);
+  if (ex === 'OFF' || isTitleOff || (!lt && isNoteOff) || ((rm === '—' || rm === '-') && (isTitleOff || isNoteOff || /lễ|tết|off/i.test(ntStripped + ' ' + lt)))) {
+    return 'OFF';
+  }
+  if (ex === 'PENDING_ROOM' || /hết\s*phòng|chờ\s*phòng|tìm\s*phòng/i.test(rm + ' ' + nt)) {
+    return 'PENDING_ROOM';
+  }
+  if (ex === 'ONLINE' || /học\s*online|\bonline\b|zoom|google\s*meet|ms\s*teams/i.test(rm + ' ' + nt)) {
+    return 'ONLINE';
+  }
+  if (ex === 'MAKEUP' || /dự\s*kiến\s*bù|dạy\s*bù/i.test(nt)) {
+    return 'MAKEUP';
+  }
+  return 'OK';
+}
+
+function compactLessonTitle_(rawText) {
+  const lines = String(rawText || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (lines.length === 0) return '';
+  if (lines.length === 1) return lines[0];
+  return lines.join(' • ');
+}
+
+function parseExternalRoomSheetRows_(rows) {
+  const out = {};
+  if (!Array.isArray(rows) || rows.length < 2) return out;
+  let hdrIdx = -1;
+  let colDate = -1, colClass = -1, colSlot = -1, colRoom = -1, colNote = -1;
+  const maxScan = Math.min(rows.length, 12);
+  for (let r = 0; r < maxScan; r++) {
+    const row = rows[r] || [];
+    let cD = -1, cC = -1, cS = -1, cR = -1, cN = -1;
+    for (let c = 0; c < row.length; c++) {
+      const h = String(row[c] === undefined || row[c] === null ? '' : row[c]).trim().toLowerCase();
+      if (!h) continue;
+      if (cD < 0 && (h === 'ngày' || h === 'date')) cD = c;
+      else if (cC < 0 && (h.indexOf('mã lớp') >= 0 || h === 'class_id' || h === 'class')) cC = c;
+      else if (cS < 0 && (h === 'tiết' || h === 'slot' || h === 'ca')) cS = c;
+      else if (cR < 0 && (h === 'phòng' || h === 'phòng học' || h === 'room')) cR = c;
+      else if (cN < 0 && (h === 'ghi chú' || h === 'note' || h === 'notes')) cN = c;
+    }
+    if (cD >= 0 && cC >= 0 && cR >= 0) {
+      hdrIdx = r;
+      colDate = cD; colClass = cC; colSlot = cS; colRoom = cR; colNote = cN;
+      break;
+    }
+  }
+  if (hdrIdx < 0) return out;
+  for (let r = hdrIdx + 1; r < rows.length; r++) {
+    const row = rows[r] || [];
+    const cid = String(row[colClass] === undefined || row[colClass] === null ? '' : row[colClass]).trim();
+    const dateKey = normalizeScheduleDateKey_(row[colDate]);
+    if (!cid || !dateKey) continue;
+    const room = String(row[colRoom] === undefined || row[colRoom] === null ? '' : row[colRoom]).trim();
+    const slot = colSlot >= 0 ? normalizeSlotText_(row[colSlot]) : '';
+    const note = colNote >= 0 ? String(row[colNote] === undefined || row[colNote] === null ? '' : row[colNote]).trim() : '';
+    const status = classifyScheduleRoomStatus_(room, note, '', '');
+    out[cid + '|' + dateKey] = {
+      classId: cid,
+      date: dateKey,
+      room: room,
+      slot: slot,
+      note: note,
+      status: status
+    };
+  }
+  return out;
+}
+
+function readExternalRoomOverrides_(bypassCache) {
+  const empty = { configured: false, map: {}, updatedAt: '' };
+  let roomSheetId = '';
+  let roomTabName = 'Lịch theo ngày';
+  try {
+    const props = PropertiesService.getScriptProperties();
+    roomSheetId = extractDriveSpreadsheetId_(props.getProperty(ROOM_SOURCE_SHEET_PROP_KEY) || '');
+    const customTab = String(props.getProperty(ROOM_SOURCE_TAB_PROP_KEY) || '').trim();
+    if (customTab) roomTabName = customTab;
+  } catch (e) {}
+  if (!roomSheetId) return empty;
+
+  const cache = CacheService.getScriptCache();
+  let remoteMtime = '';
+  try {
+    if (typeof DriveApp !== 'undefined' && DriveApp && typeof DriveApp.getFileById === 'function') {
+      const f = DriveApp.getFileById(roomSheetId);
+      const upd = f && typeof f.getLastUpdated === 'function' ? f.getLastUpdated() : null;
+      if (upd && !isNaN(upd.getTime())) remoteMtime = upd.toISOString();
+    }
+  } catch (e) {}
+
+  if (!bypassCache) {
+    try {
+      const cachedRaw = cache.get(ROOM_OVERRIDES_CACHE_KEY);
+      const cachedMtime = cache.get(ROOM_OVERRIDES_MTIME_KEY) || '';
+      if (cachedRaw && (!remoteMtime || cachedMtime === remoteMtime)) {
+        const parsed = JSON.parse(cachedRaw);
+        if (parsed && typeof parsed === 'object' && parsed.map) return parsed;
+      }
+    } catch (e) {}
+  }
+
+  try {
+    const extSs = SpreadsheetApp.openById(roomSheetId);
+    let sh = extSs.getSheetByName(roomTabName);
+    if (!sh) {
+      const all = extSs.getSheets();
+      for (let i = 0; i < all.length; i++) {
+        if (/lịch theo ngày|daily|schedule/i.test(all[i].getName())) { sh = all[i]; break; }
+      }
+      if (!sh && all.length > 0) sh = all[0];
+    }
+    if (!sh || sh.getLastRow() < 2) return { configured: true, map: {}, updatedAt: remoteMtime };
+    const rows = sh.getRange(1, 1, sh.getLastRow(), Math.min(sh.getLastColumn(), 15)).getValues();
+    const map = parseExternalRoomSheetRows_(rows);
+    const result = { configured: true, map: map, updatedAt: remoteMtime || new Date().toISOString() };
+    try {
+      cache.put(ROOM_OVERRIDES_CACHE_KEY, JSON.stringify(result), 900);
+      if (remoteMtime) cache.put(ROOM_OVERRIDES_MTIME_KEY, remoteMtime, 900);
+    } catch (e) {}
+    return result;
+  } catch (e) {
+    return { configured: true, map: {}, updatedAt: remoteMtime, error: String(e && e.message ? e.message : e) };
+  }
+}
+
+function parseClassFolderSheetRows_(classId, rows, courseGroup) {
+  const out = [];
+  if (!classId || !Array.isArray(rows) || rows.length < 2) return out;
+  const group = String(courseGroup || inferCourseGroupFromClassId_(classId)).trim();
+  let hdrIdx = -1;
+  let colDate = -1, colSlot = -1, colRoom = -1, colContent = -1, colNote = -1;
+  const maxScan = Math.min(rows.length, 15);
+  for (let r = 0; r < maxScan; r++) {
+    const row = rows[r] || [];
+    let cD = -1, cS = -1, cR = -1, cL = -1, cN = -1;
+    for (let c = 0; c < row.length; c++) {
+      const h = String(row[c] === undefined || row[c] === null ? '' : row[c]).trim().toLowerCase();
+      if (!h) continue;
+      if (cD < 0 && (h === 'ngày' || h === 'date')) cD = c;
+      else if (cS < 0 && (h === 'tiết' || h === 'slot' || h === 'no of periods')) cS = c;
+      else if (cR < 0 && (h.indexOf('phòng') >= 0 || h === 'room')) cR = c;
+      else if (cL < 0 && (h.indexOf('nội dung') >= 0 || h.indexOf('bài giảng') >= 0 || h.indexOf('lesson') >= 0 || h.indexOf('material') >= 0)) cL = c;
+      else if (cN < 0 && (h === 'ghi chú' || h === 'note' || h === 'notes')) cN = c;
+    }
+    if (cD >= 0 && cL >= 0) {
+      hdrIdx = r;
+      colDate = cD; colSlot = cS; colRoom = cR; colContent = cL; colNote = cN;
+      break;
+    }
+  }
+  if (hdrIdx < 0) return out;
+
+  // Detect seed year from Class Folder metadata header (e.g. "Ngày khai giảng: 23/10/2026")
+  let activeYear = new Date().getFullYear();
+  for (let r = 0; r <= hdrIdx; r++) {
+    const rowStr = (rows[r] || []).map(v => String(v === undefined || v === null ? '' : v)).join(' ');
+    const mStart = rowStr.match(/(?:khai\s*giảng|start\s*date)[^\d]{0,12}\d{1,2}[\/\-]\d{1,2}[\/\-](20\d{2})/i);
+    if (mStart) { activeYear = parseInt(mStart[1], 10); break; }
+  }
+  let prevMonth = 0;
+
+  let current = null;
+  function flushCurrent() {
+    if (!current) return;
+    const rawContent = current.parts.join('\n').trim();
+    const title = compactLessonTitle_(rawContent);
+    const status = classifyScheduleRoomStatus_(current.room, current.note, title, '');
+    const code = status === 'OFF' ? '' : inferLessonCodeFromText_(rawContent);
+    out.push([
+      sanitizeSheetCell_(current.date),
+      sanitizeSheetCell_(classId),
+      sanitizeSheetCell_(group),
+      sanitizeSheetCell_(current.slot),
+      sanitizeSheetCell_(current.room),
+      sanitizeSheetCell_(code),
+      sanitizeSheetCell_(title),
+      sanitizeSheetCell_(status),
+      sanitizeSheetCell_(current.note)
+    ]);
+    current = null;
+  }
+
+  for (let r = hdrIdx + 1; r < rows.length; r++) {
+    const row = rows[r] || [];
+    const firstCell = String(row[0] === undefined || row[0] === null ? '' : row[0]).trim();
+    if (/^ngày\s+\d+\s+tháng|trung tâm ngoại ngữ/i.test(firstCell)) {
+      flushCurrent();
+      break;
+    }
+    const rawDateCell = row[colDate];
+    const hasExplicitYear = Object.prototype.toString.call(rawDateCell) === '[object Date]' || /\b20\d{2}\b/.test(String(rawDateCell || ''));
+    let dateKey = normalizeScheduleDateKey_(rawDateCell, activeYear);
+    if (dateKey) {
+      const parsedY = parseInt(dateKey.slice(0, 4), 10);
+      const parsedM = parseInt(dateKey.slice(5, 7), 10);
+      if (hasExplicitYear) {
+        activeYear = parsedY;
+      } else if (prevMonth > 0 && parsedM < prevMonth - 2) {
+        activeYear++;
+        dateKey = String(activeYear).padStart(4, '0') + dateKey.slice(4);
+      }
+      prevMonth = parsedM;
+    }
+    const contentPart = String(row[colContent] === undefined || row[colContent] === null ? '' : row[colContent]).trim();
+    const notePart = colNote >= 0 ? String(row[colNote] === undefined || row[colNote] === null ? '' : row[colNote]).trim() : '';
+    if (dateKey) {
+      flushCurrent();
+      current = {
+        date: dateKey,
+        slot: colSlot >= 0 ? normalizeSlotText_(row[colSlot]) : '',
+        room: colRoom >= 0 ? String(row[colRoom] === undefined || row[colRoom] === null ? '' : row[colRoom]).trim() : '',
+        parts: contentPart ? [contentPart] : [],
+        note: notePart
+      };
+    } else if (current) {
+      if (contentPart) current.parts.push(contentPart);
+      if (notePart && !current.note) current.note = notePart;
+    }
+  }
+  flushCurrent();
+  return out;
+}
+
+function syncLessonScheduleFromSources_(ss) {
+  const sheet = ensureLessonScheduleTab(ss);
+  const props = PropertiesService.getScriptProperties();
+  let sourceMap = {};
+  try {
+    const raw = props.getProperty(LESSON_SOURCE_MAP_PROP_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (parsed && typeof parsed === 'object') sourceMap = parsed;
+  } catch (e) {}
+
+  const roomOverrides = readExternalRoomOverrides_(true);
+  const importedClassIds = Object.keys(sourceMap).filter(cid => extractDriveSpreadsheetId_(sourceMap[cid]));
+  const preservedRows = [];
+  if (sheet.getLastRow() > 1) {
+    const existing = sheet.getRange(2, 1, sheet.getLastRow() - 1, 9).getValues();
+    existing.forEach(r => {
+      const d = normalizeScheduleDateKey_(r[0]);
+      const cid = String(r[1] || '').trim();
+      if (!d || !cid) return;
+      if (importedClassIds.indexOf(cid) === -1) {
+        preservedRows.push([
+          d, cid, String(r[2] || inferCourseGroupFromClassId_(cid)).trim(),
+          normalizeSlotText_(r[3]), String(r[4] || '').trim(),
+          String(r[5] || '').trim(), String(r[6] || '').trim(),
+          String(r[7] || 'OK').trim(), String(r[8] || '').trim()
+        ]);
+      }
+    });
+  }
+
+  const importedRows = [];
+  const errors = [];
+  importedClassIds.forEach(cid => {
+    const sid = extractDriveSpreadsheetId_(sourceMap[cid]);
+    try {
+      const srcSs = SpreadsheetApp.openById(sid);
+      const srcSheet = srcSs.getSheetByName(cid) || srcSs.getSheets()[0];
+      if (!srcSheet || srcSheet.getLastRow() < 2) return;
+      const rows = srcSheet.getRange(1, 1, srcSheet.getLastRow(), Math.min(srcSheet.getLastColumn(), 10)).getValues();
+      const parsed = parseClassFolderSheetRows_(cid, rows, inferCourseGroupFromClassId_(cid));
+      parsed.forEach(item => {
+        const ov = roomOverrides.map[item[1] + '|' + item[0]];
+        if (ov) {
+          if (ov.room) item[4] = sanitizeSheetCell_(ov.room);
+          if (ov.slot && !item[3]) item[3] = sanitizeSheetCell_(ov.slot);
+          if (ov.status && ov.status !== 'OK' && item[7] === 'OK') item[7] = sanitizeSheetCell_(ov.status);
+          if (ov.note && !item[8]) item[8] = sanitizeSheetCell_(ov.note);
+        }
+        importedRows.push(item);
+      });
+    } catch (e) {
+      errors.push(cid + ': ' + (e && e.message ? e.message : String(e)));
+    }
+  });
+
+  const allRows = preservedRows.concat(importedRows).sort((a, b) => {
+    return String(a[0]).localeCompare(String(b[0])) || String(a[3]).localeCompare(String(b[3])) || String(a[1]).localeCompare(String(b[1]));
+  });
+
+  if (sheet.getLastRow() > 1) {
+    sheet.getRange(2, 1, sheet.getLastRow() - 1, 9).clearContent();
+  }
+  if (allRows.length > 0) {
+    sheet.getRange(2, 1, allRows.length, 9).setValues(allRows);
+    try {
+      sheet.getRange(2, 1, allRows.length, 1).setNumberFormat('@');
+      sheet.getRange(2, 4, allRows.length, 1).setNumberFormat('@');
+    } catch (e) {}
+  }
+
+  try {
+    CacheService.getScriptCache().removeAll([MAKEUP_SCHEDULE_CACHE_KEY, ROOM_OVERRIDES_CACHE_KEY]);
+  } catch (e) {}
+  try {
+    logAudit(ss, 'LECTURER_MENU', 'SYNC_LESSON_SCHEDULE', 'Lesson_Schedule', 'Rows: ' + allRows.length + ' | Imported classes: ' + importedClassIds.length + (errors.length ? ' | Errors: ' + errors.join('; ') : ''));
+  } catch (e) {}
+
+  return { ok: true, rowCount: allRows.length, importedCount: importedClassIds.length, roomOverrideCount: Object.keys(roomOverrides.map || {}).length, errors: errors };
+}
+
+function configureMakeupScheduleSourcesMenu() {
+  const ui = SpreadsheetApp.getUi();
+  const props = PropertiesService.getScriptProperties();
+  const curRoom = props.getProperty(ROOM_SOURCE_SHEET_PROP_KEY) || '';
+  const resRoom = ui.prompt(
+    'Room Sheet Source (Step 1/2)',
+    'Paste Google Sheets URL or ID for the read-only Room Schedule sheet (leave blank to disable external room sync).\nCurrent: ' + (curRoom || '(none)'),
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (resRoom.getSelectedButton() !== ui.Button.OK) return;
+  const roomText = resRoom.getResponseText().trim();
+  if (!roomText) {
+    props.deleteProperty(ROOM_SOURCE_SHEET_PROP_KEY);
+  } else {
+    const roomId = extractDriveSpreadsheetId_(roomText);
+    if (!roomId) {
+      ui.alert('Invalid Room Sheet URL or ID.');
+      return;
+    }
+    props.setProperty(ROOM_SOURCE_SHEET_PROP_KEY, roomId);
+  }
+
+  const curMapRaw = props.getProperty(LESSON_SOURCE_MAP_PROP_KEY) || '{}';
+  const resMap = ui.prompt(
+    'Lesson Class Folder Sources (Step 2/2)',
+    'Optional JSON mapping Class_ID -> Class Folder Sheet URL/ID (e.g. {"CLASS1":"<sheet_id>"}).\nLeave unchanged or {} to edit Lesson_Schedule tab directly.\nCurrent: ' + curMapRaw,
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (resMap.getSelectedButton() !== ui.Button.OK) return;
+  const mapText = resMap.getResponseText().trim();
+  if (mapText) {
+    try {
+      const parsed = JSON.parse(mapText);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Must be JSON object');
+      const cleaned = {};
+      Object.keys(parsed).forEach(k => {
+        const id = extractDriveSpreadsheetId_(parsed[k]);
+        if (k && id) cleaned[String(k).trim()] = id;
+      });
+      props.setProperty(LESSON_SOURCE_MAP_PROP_KEY, JSON.stringify(cleaned));
+    } catch (e) {
+      ui.alert('Invalid JSON mapping: ' + (e && e.message ? e.message : String(e)));
+      return;
+    }
+  }
+  try { CacheService.getScriptCache().removeAll([MAKEUP_SCHEDULE_CACHE_KEY, ROOM_OVERRIDES_CACHE_KEY, ROOM_OVERRIDES_MTIME_KEY]); } catch (e) {}
+  ui.alert('Saved schedule sources. Run "8. Sync Lesson & Room Schedule Now" to import.');
+}
+
+function syncLessonScheduleFromSourcesMenu() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const res = syncLessonScheduleFromSources_(ss);
+  SpreadsheetApp.getUi().alert(
+    'Lesson & Room Schedule Synced',
+    'Total rows in Lesson_Schedule: ' + res.rowCount +
+    '\nImported classes: ' + res.importedCount +
+    '\nRoom overrides loaded: ' + res.roomOverrideCount +
+    (res.errors && res.errors.length ? '\nErrors:\n' + res.errors.join('\n') : ''),
+    SpreadsheetApp.getUi().ButtonSet.OK
+  );
+}
+
+function getMakeupScheduleData_(ss, bypassCache) {
+  const cache = CacheService.getScriptCache();
+  let baseItems = null;
+  if (!bypassCache) {
+    try {
+      const raw = cache.get(MAKEUP_SCHEDULE_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) baseItems = parsed;
+      }
+    } catch (e) {}
+  }
+
+  const classesMap = getClassesMap(ss, false);
+  if (!baseItems) {
+    baseItems = [];
+    const sh = ss.getSheetByName(TAB_LESSON_SCHEDULE);
+    if (sh && sh.getLastRow() > 1) {
+      const rows = sh.getRange(2, 1, sh.getLastRow() - 1, Math.min(sh.getLastColumn(), 9)).getValues();
+      rows.forEach(r => {
+        const dateKey = normalizeScheduleDateKey_(r[0]);
+        const classId = String(r[1] === undefined || r[1] === null ? '' : r[1]).trim();
+        if (!dateKey || !classId) return;
+        const courseGroup = String(r[2] || '').trim() || inferCourseGroupFromClassId_(classId);
+        const slot = normalizeSlotText_(r[3]);
+        const room = String(r[4] === undefined || r[4] === null ? '' : r[4]).trim();
+        const lessonTitle = String(r[6] === undefined || r[6] === null ? '' : r[6]).trim();
+        const rawStatus = String(r[7] === undefined || r[7] === null ? '' : r[7]).trim();
+        const note = String(r[8] === undefined || r[8] === null ? '' : r[8]).trim();
+        const status = classifyScheduleRoomStatus_(room, note, lessonTitle, rawStatus);
+        const lessonCode = String(r[5] || '').trim() || (status === 'OFF' ? '' : inferLessonCodeFromText_(lessonTitle));
+        baseItems.push({
+          date: dateKey,
+          classId: classId,
+          courseGroup: courseGroup,
+          slot: slot,
+          room: room,
+          lessonCode: lessonCode,
+          lessonTitle: lessonTitle,
+          status: status,
+          note: note
+        });
+      });
+    }
+    try {
+      const serialized = JSON.stringify(baseItems);
+      if (serialized.length < 95000) cache.put(MAKEUP_SCHEDULE_CACHE_KEY, serialized, 600);
+    } catch (e) {}
+  }
+
+  const roomOverrides = readExternalRoomOverrides_(Boolean(bypassCache));
+  const seenKeys = {};
+  const classSummaryMap = {};
+
+  const items = baseItems.map(it => {
+    const key = it.classId + '|' + it.date;
+    seenKeys[key] = true;
+    const ov = roomOverrides.map[key];
+    const clsMeta = classesMap[it.classId];
+    const className = clsMeta ? clsMeta.className : it.classId;
+    const baseRoom = it.room || '';
+    let finalRoom = baseRoom;
+    let finalSlot = it.slot || '';
+    let finalStatus = it.status || 'OK';
+    let finalNote = it.note || '';
+    let roomChanged = false;
+
+    if (ov) {
+      if (ov.room) {
+        if (baseRoom && ov.room !== baseRoom && ov.status === 'OK' && !/chờ|hết|online|—/i.test(baseRoom)) {
+          roomChanged = true;
+        }
+        finalRoom = ov.room;
+      }
+      if (ov.slot && !finalSlot) finalSlot = ov.slot;
+      if (ov.status && (ov.status !== 'OK' || finalStatus === 'PENDING_ROOM')) {
+        finalStatus = ov.status;
+      }
+      if (ov.note && !finalNote) finalNote = ov.note;
+    }
+
+    if (!classSummaryMap[it.classId]) {
+      classSummaryMap[it.classId] = { classId: it.classId, className: className, courseGroup: it.courseGroup };
+    }
+
+    return {
+      date: it.date,
+      classId: it.classId,
+      className: className,
+      courseGroup: it.courseGroup,
+      slot: finalSlot,
+      room: finalRoom,
+      baseRoom: baseRoom,
+      roomChanged: roomChanged,
+      lessonCode: it.lessonCode,
+      lessonTitle: it.lessonTitle,
+      status: finalStatus,
+      note: finalNote
+    };
+  });
+
+  // Also include upcoming room-sheet entries for active classes that aren't in Lesson_Schedule yet
+  Object.keys(roomOverrides.map || {}).forEach(k => {
+    if (seenKeys[k]) return;
+    const ov = roomOverrides.map[k];
+    if (!ov || !classesMap[ov.classId]) return;
+    const clsMeta = classesMap[ov.classId];
+    const cg = inferCourseGroupFromClassId_(ov.classId);
+    if (!classSummaryMap[ov.classId]) {
+      classSummaryMap[ov.classId] = { classId: ov.classId, className: clsMeta.className, courseGroup: cg };
+    }
+    items.push({
+      date: ov.date,
+      classId: ov.classId,
+      className: clsMeta.className,
+      courseGroup: cg,
+      slot: ov.slot || '',
+      room: ov.room || '',
+      baseRoom: ov.room || '',
+      roomChanged: false,
+      lessonCode: '',
+      lessonTitle: '',
+      status: ov.status || 'OK',
+      note: ov.note || ''
+    });
+  });
+
+  items.sort((a, b) => a.date.localeCompare(b.date) || a.slot.localeCompare(b.slot) || a.classId.localeCompare(b.classId));
+
+  return {
+    items: items,
+    classes: Object.values(classSummaryMap).sort((a, b) => a.classId.localeCompare(b.classId)),
+    roomUpdatedAt: roomOverrides.updatedAt || '',
+    hasExternalRoomSource: Boolean(roomOverrides.configured),
+    roomSourceError: Boolean(roomOverrides.error)
+  };
+}
+
+function handleGetMakeupSchedule(ss, body) {
+  let bypassCache = false;
+  if (body && body.forceRefresh === true) {
+    try {
+      const rlCache = CacheService.getScriptCache();
+      if (!rlCache.get('MAKEUP_REFRESH_RL')) {
+        rlCache.put('MAKEUP_REFRESH_RL', '1', 30);
+        bypassCache = true;
+      }
+    } catch (e) {}
+  }
+  const data = getMakeupScheduleData_(ss, bypassCache);
+  const nowMs = Date.now();
+  const todayKey = Utilities.formatDate(new Date(nowMs), TIMEZONE, 'yyyy-MM-dd');
+
+  const resp = {
+    ok: true,
+    version: SYSTEM_VERSION,
+    todayKey: todayKey,
+    serverNowMs: nowMs,
+    roomUpdatedAt: data.roomUpdatedAt,
+    hasExternalRoomSource: data.hasExternalRoomSource,
+    roomSourceError: Boolean(data.roomSourceError),
+    classes: data.classes,
+    items: data.items
+  };
+
+  const studentId = body && body.studentId ? normalizeId(body.studentId) : '';
+  const authed = Boolean(studentId && isStudentCredentialVerified_(ss, studentId, body && body.credential));
+  resp.studentAuth = authed;
+
+  if (authed) {
+    const classes = getClassesMap(ss, false);
+    const enrolledClassIds = [];
+    Object.keys(classes).forEach(cid => {
+      if ((getClassRosterMap(ss, cid, false) || {})[studentId]) {
+        enrolledClassIds.push(cid);
+      }
+    });
+    resp.enrolledClassIds = enrolledClassIds;
+    const statsMap = getStudentAttendanceStatsMap(ss, studentId, enrolledClassIds, false);
+    const absentDates = {};
+    enrolledClassIds.forEach(cid => {
+      const st = statsMap[cid];
+      const hist = st && Array.isArray(st.history) ? st.history : [];
+      const absList = [];
+      hist.forEach(h => {
+        if (!h) return;
+        const code = normalizeAttendanceStatusCode_(h.status);
+        if (code === '-') {
+          const dk = normalizeScheduleDateKey_(h.dayKey || h.date);
+          if (dk && absList.indexOf(dk) === -1) absList.push(dk);
+        }
+      });
+      if (absList.length > 0) absentDates[cid] = absList;
+    });
+    resp.studentAbsentDates = absentDates;
+  }
+
+  return jsonResponse(resp);
+}
+
+// ============================================================================
+// PHASE 2: CROSS-CLASS MAKE-UP ATTENDANCE & AUTO-CREDIT TO HOME CLASS
+// ============================================================================
+
+function getMakeupScheduleIndexForPing_(ss, todayKey) {
+  const out = { courseGroupByClass: {}, todayByClass: {} };
+  try {
+    const data = getMakeupScheduleData_(ss, false);
+    (data.classes || []).forEach(c => {
+      if (c && c.classId && c.courseGroup) out.courseGroupByClass[c.classId] = c.courseGroup;
+    });
+    (data.items || []).forEach(it => {
+      if (!it || !it.classId) return;
+      if (it.courseGroup && !out.courseGroupByClass[it.classId]) {
+        out.courseGroupByClass[it.classId] = it.courseGroup;
+      }
+      if (it.date === todayKey && it.status !== 'OFF' && !out.todayByClass[it.classId]) {
+        out.todayByClass[it.classId] = { lessonCode: it.lessonCode || '', lessonTitle: it.lessonTitle || '' };
+      }
+    });
+  } catch (e) {}
+  return out;
+}
+
+function getCourseGroupForClass_(ss, classId) {
+  const cid = String(classId || '').trim();
+  if (!cid) return '';
+  try {
+    const data = getMakeupScheduleData_(ss, false);
+    const hit = (data.classes || []).find(c => c && c.classId === cid && c.courseGroup);
+    if (hit) return String(hit.courseGroup).trim().toUpperCase();
+    const itemHit = (data.items || []).find(it => it && it.classId === cid && it.courseGroup);
+    if (itemHit) return String(itemHit.courseGroup).trim().toUpperCase();
+  } catch (e) {}
+  return inferCourseGroupFromClassId_(cid).toUpperCase();
+}
+
+function readMakeupLogRows_(ss) {
+  const sh = ss.getSheetByName(TAB_MAKEUP_LOG);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const lastRow = sh.getLastRow();
+  const cols = Math.min(sh.getLastColumn(), 16);
+  const vals = sh.getRange(2, 1, lastRow - 1, cols).getValues();
+  const disp = typeof sh.getRange(2, 2, lastRow - 1, 1).getDisplayValues === 'function'
+    ? sh.getRange(2, 2, lastRow - 1, 1).getDisplayValues()
+    : null;
+  const out = [];
+  for (let i = 0; i < vals.length; i++) {
+    const r = vals[i];
+    const makeupId = String(r[0] || '').trim();
+    const sid = normalizeId(pickStudentIdCell_(r[1], disp ? disp[i][0] : r[1]));
+    if (!makeupId || !sid) continue;
+    out.push({
+      rowIndex: i + 2,
+      makeupId: makeupId,
+      studentId: sid,
+      fullName: String(r[2] || sid).trim(),
+      homeClassId: String(r[3] || '').trim(),
+      homeDate: normalizeScheduleDateKey_(r[4]),
+      hostClassId: String(r[5] || '').trim(),
+      hostP1SessionId: String(r[6] || '').trim(),
+      hostP2SessionId: String(r[7] || '').trim(),
+      hostDate: normalizeScheduleDateKey_(r[8]),
+      lessonCode: String(r[9] || '').trim(),
+      p1Status: String(r[10] || '').trim().toUpperCase(),
+      p2Status: String(r[11] || '').trim().toUpperCase(),
+      finalStatus: String(r[12] || '').trim().toUpperCase(),
+      state: String(r[13] || '').trim().toUpperCase(),
+      recordedAt: String(r[14] || '').trim(),
+      note: String(r[15] || '').trim()
+    });
+  }
+  return out;
+}
+
+function getStudentTodayMakeupReceipts_(ss, studentId, todayKey) {
+  const sid = normalizeId(studentId);
+  if (!sid) return [];
+  const rows = readMakeupLogRows_(ss);
+  return rows.filter(r =>
+    r.studentId === sid &&
+    r.hostDate === todayKey &&
+    r.state !== 'REVOKED_TEACHER'
+  ).map(r => ({
+    makeupId: r.makeupId,
+    homeClassId: r.homeClassId,
+    homeDate: r.homeDate,
+    hostClassId: r.hostClassId,
+    hostDate: r.hostDate,
+    lessonCode: r.lessonCode,
+    p1Status: r.p1Status,
+    p2Status: r.p2Status,
+    finalStatus: r.finalStatus,
+    state: r.state
+  }));
+}
+
+function getStudentPendingMakeupReceipts_(ss, studentId, todayKey) {
+  const sid = normalizeId(studentId);
+  if (!sid) return [];
+  const rows = readMakeupLogRows_(ss);
+  return rows.filter(r =>
+    r.studentId === sid &&
+    r.state === 'PENDING_FUTURE' &&
+    (r.finalStatus === 'P' || r.finalStatus === 'L') &&
+    (!todayKey || !r.homeDate || r.homeDate >= todayKey)
+  ).sort((a, b) => String(a.homeDate || '').localeCompare(String(b.homeDate || ''))).map(r => ({
+    makeupId: r.makeupId,
+    homeClassId: r.homeClassId,
+    homeDate: r.homeDate,
+    hostClassId: r.hostClassId,
+    hostDate: r.hostDate,
+    lessonCode: r.lessonCode,
+    finalStatus: r.finalStatus,
+    state: r.state
+  }));
+}
+
+function getMakeupGuestsForHostDay_(ss, hostClassId, dayKey) {
+  const cid = String(hostClassId || '').trim();
+  if (!cid || !dayKey) return [];
+  const rows = readMakeupLogRows_(ss).filter(r => r.hostClassId === cid && r.hostDate === dayKey);
+  if (rows.length === 0) return [];
+  const todayBundle = getTodayClassSessionsBundle_(ss, cid, dayKey);
+  const p2OpenNow = Boolean(todayBundle && todayBundle.p2Session && todayBundle.p2Session.isOpen);
+  const p2Opened = Boolean(todayBundle && todayBundle.round2OpenedToday);
+  return rows.map(r => {
+    const p2Pending = Boolean(p2OpenNow && r.state !== 'REVOKED_TEACHER' && r.state !== 'REVERTED_P2' && !r.p2Status);
+    const liveFinal = p2Opened && !p2OpenNow && !r.p2Status && r.state !== 'REVOKED_TEACHER'
+      ? mergeAttendance(r.p1Status || '-', '-', true)
+      : r.finalStatus;
+    return {
+      makeupId: r.makeupId,
+      studentId: r.studentId,
+      fullName: r.fullName,
+      homeClassId: r.homeClassId,
+      homeDate: r.homeDate,
+      hostClassId: r.hostClassId,
+      lessonCode: r.lessonCode,
+      p1Status: r.p1Status,
+      p2Status: r.p2Status,
+      finalStatus: liveFinal,
+      state: r.state,
+      p2Pending: p2Pending,
+      recordedAt: r.recordedAt,
+      note: r.note,
+      suspectReasons: parseSuspectReasonCodes_(r.note)
+    };
+  });
+}
+
+function overlayActiveMakeupsOnDayGroups_(ss, classId, dayGroups) {
+  const rows = readMakeupLogRows_(ss);
+  if (!rows.length) return;
+  rows.forEach(r => {
+    if (r.homeClassId !== classId) return;
+    if (r.state !== 'PENDING_FUTURE' && r.state !== 'APPLIED') return;
+    if (r.finalStatus !== 'P' && r.finalStatus !== 'L') return;
+    const grp = dayGroups[r.homeDate];
+    if (!grp) return;
+    const sid = r.studentId;
+    if (grp.manualLocked && grp.manualLocked[sid]) return;
+    if (!grp.p1Manual) grp.p1Manual = {};
+    if (!grp.p2Manual) grp.p2Manual = {};
+    if (!grp.p1Manual[sid]) {
+      const curP1 = grp.p1Marks[sid];
+      if (r.finalStatus === 'P' || (r.finalStatus === 'L' && curP1 !== 'P' && curP1 !== 'E')) {
+        grp.p1Marks[sid] = r.finalStatus;
+      }
+    }
+    if (grp.p2Opened && !grp.p2Manual[sid]) {
+      const curP2 = grp.p2Marks[sid];
+      if (!curP2 || curP2 === '-') {
+        grp.p2Marks[sid] = 'P';
+      }
+    }
+  });
+}
+
+function applyMakeupMarkToHomeClass_(ss, homeClassId, homeDate, studentId, finalStatus, hostClassId, makeupId) {
+  const sid = normalizeId(studentId);
+  const stCode = String(finalStatus || '-').trim().toUpperCase();
+  if (!homeClassId || !homeDate || !sid) return { ok: false, updated: 0 };
+
+  const sesSheet = ss.getSheetByName(TAB_SESSIONS);
+  const sesData = (sesSheet && sesSheet.getLastRow() > 1)
+    ? sesSheet.getRange(2, 1, sesSheet.getLastRow() - 1, 7).getValues()
+    : [];
+  const homeSessions = [];
+  sesData.forEach(r => {
+    if (String(r[1] || '').trim() !== homeClassId) return;
+    const sId = String(r[0] || '').trim();
+    const label = String(r[2] || '').trim();
+    const openedMs = parseSheetTimeMs(r[3]);
+    let dk = '';
+    if (openedMs > 0) dk = Utilities.formatDate(new Date(openedMs), TIMEZONE, 'yyyy-MM-dd');
+    else if (label) dk = normalizeScheduleDateKey_(label.split('_')[0]);
+    if (dk === homeDate) {
+      homeSessions.push({ sessionId: sId, isR2: isRound2Session_(sId, label) });
+    }
+  });
+
+  if (homeSessions.length === 0) {
+    if (stCode === '-' || !/^\d{4}-\d{2}-\d{2}$/.test(homeDate)) {
+      return { ok: true, updated: 0 };
+    }
+    const ymdCompact = homeDate.replace(/-/g, '');
+    const dtParts = homeDate.split('-');
+    const dtMs = wallTimeToMsInZone_(Number(dtParts[0]), Number(dtParts[1]), Number(dtParts[2]), 15, 0, 0, TIMEZONE);
+    const dtObj = new Date(dtMs);
+    const dtIso = formatIso(dtMs);
+    const dtLabel = Utilities.formatDate(dtObj, TIMEZONE, 'ddMMM') + '_HIST';
+    const histSesId = 'SES_' + homeClassId + '_' + ymdCompact + '_150000';
+    const classes = getClassesMap(ss, false);
+    const cfg = classes[homeClassId] || { roomLat: 0, roomLng: 0, radiusMeters: 100 };
+    if (sesSheet) {
+      sesSheet.appendRow([
+        histSesId, homeClassId, dtLabel, dtIso, dtIso, dtIso, dtIso,
+        cfg.roomLat || 0, cfg.roomLng || 0, cfg.radiusMeters || 100, 'STATIC'
+      ]);
+    }
+    homeSessions.push({ sessionId: histSesId, isR2: false });
+  }
+
+  const attSheet = ss.getSheetByName(TAB_ATTEND);
+  const lastRow0 = attSheet.getLastRow();
+  const attData = lastRow0 > 1 ? attSheet.getRange(2, 1, lastRow0 - 1, 10).getValues() : [];
+  const sesSet = {};
+  homeSessions.forEach(s => { sesSet[s.sessionId] = s; });
+
+  const manualProtected = {};
+  const existingNonMakeupBest = {};
+  const existingMakeupRowIdx = {};
+  const existingMakeupStatus = {};
+
+  for (let i = 0; i < attData.length; i++) {
+    const rSes = String(attData[i][2] || '').trim();
+    if (!sesSet[rSes]) continue;
+    if (normalizeId(attData[i][4]) !== sid) continue;
+    const rSt = String(attData[i][5] || '').trim().toUpperCase();
+    const rSrc = String(attData[i][9] || '').trim();
+    if (rSrc === 'TEACHER_MANUAL') {
+      manualProtected[rSes] = true;
+    } else if (rSrc.indexOf('MAKEUP_APP_') === 0) {
+      existingMakeupRowIdx[rSes] = i + 2;
+      existingMakeupStatus[rSes] = rSt;
+    } else if (rSt === 'P' || rSt === 'E' || rSt === 'L') {
+      if (rSt === 'P' || (rSt === 'E' && existingNonMakeupBest[rSes] !== 'P') || !existingNonMakeupBest[rSes]) {
+        existingNonMakeupBest[rSes] = rSt;
+      }
+    }
+  }
+
+  const nowIso = formatIsoNow();
+  const srcTag = sanitizeSheetCell_('MAKEUP_APP_' + hostClassId);
+  const reqTag = sanitizeSheetCell_(makeupId || ('MKP_' + generateRandomToken(8)));
+  const touchedSesIds = [];
+  let skippedManual = false;
+  let updatedCount = 0;
+
+  homeSessions.forEach(s => {
+    if (manualProtected[s.sessionId]) {
+      skippedManual = true;
+      return;
+    }
+    const targetSt = s.isR2 ? ((stCode === 'P' || stCode === 'L') ? 'P' : '-') : stCode;
+    // Never downgrade existing verified Present/Excused on Home Class
+    if (targetSt === 'L' && (existingNonMakeupBest[s.sessionId] === 'P' || existingNonMakeupBest[s.sessionId] === 'E')) {
+      return;
+    }
+    const existingRow = existingMakeupRowIdx[s.sessionId];
+    if (existingRow) {
+      if (existingMakeupStatus[s.sessionId] === targetSt) return;
+      attSheet.getRange(existingRow, 6, 1, 5).setValues([[targetSt, nowIso, 0, 0, srcTag]]);
+      touchedSesIds.push(s.sessionId);
+      updatedCount++;
+    } else if (targetSt === 'P' || targetSt === 'L') {
+      attSheet.appendRow([
+        'ATT_MKP_' + generateRandomToken(8),
+        reqTag,
+        sanitizeSheetCell_(s.sessionId),
+        sanitizeSheetCell_(homeClassId),
+        sanitizeSheetCell_(sid),
+        targetSt,
+        nowIso,
+        0,
+        0,
+        srcTag
+      ]);
+      touchedSesIds.push(s.sessionId);
+      updatedCount++;
+    }
+  });
+
+  if (touchedSesIds.length > 0) {
+    const cache = CacheService.getScriptCache();
+    touchedSesIds.forEach(sId => {
+      try { cache.remove('SES_ATT_' + sId + '_' + sid); } catch (e) {}
+    });
+    invalidateSessionAttendanceMaps_(touchedSesIds);
+    invalidateClassAttendanceStatsCache_(homeClassId);
+    bumpSyncWebMutation_();
+    try { cache.put('REBUILD_DIRTY_' + homeClassId, '1', 21600); } catch (e) {}
+  }
+  return { ok: true, updated: updatedCount, skippedManual: skippedManual, sessionIds: touchedSesIds };
+}
+
+function reconcileExpiredMakeupP2_(ss, hostClassIdOpt, opts) {
+  const sh = ss.getSheetByName(TAB_MAKEUP_LOG);
+  if (!sh || sh.getLastRow() < 2) return 0;
+  const rows = readMakeupLogRows_(ss);
+  const candidates = rows.filter(r =>
+    (r.state === 'APPLIED' || r.state === 'PENDING_FUTURE') &&
+    !r.p2Status &&
+    (!hostClassIdOpt || r.hostClassId === hostClassIdOpt)
+  );
+  if (candidates.length === 0) return 0;
+
+  const sesSheet = ss.getSheetByName(TAB_SESSIONS);
+  if (!sesSheet || sesSheet.getLastRow() < 2) return 0;
+  const sesData = sesSheet.getRange(2, 1, sesSheet.getLastRow() - 1, 7).getValues();
+  const nowMs = Date.now();
+  const closedR2ByHostDay = {};
+
+  for (let i = 0; i < sesData.length; i++) {
+    const sId = String(sesData[i][0] || '').trim();
+    const cid = String(sesData[i][1] || '').trim();
+    const lbl = String(sesData[i][2] || '').trim();
+    if (!sId || !cid || !isRound2Session_(sId, lbl)) continue;
+    const openedMs = parseSheetTimeMs(sesData[i][3]);
+    const closesMs = parseSheetTimeMs(sesData[i][5]);
+    const closedMan = String(sesData[i][6] || '').trim();
+    const isClosed = Boolean(closedMan) || (closesMs > 0 && nowMs > closesMs);
+    if (!isClosed || !(openedMs > 0)) continue;
+    const dk = Utilities.formatDate(new Date(openedMs), TIMEZONE, 'yyyy-MM-dd');
+    closedR2ByHostDay[cid + '|' + dk] = sId;
+  }
+
+  let revertedCount = 0;
+  const affectedHomes = {};
+  candidates.forEach(r => {
+    const r2SesId = closedR2ByHostDay[r.hostClassId + '|' + r.hostDate];
+    if (!r2SesId) return;
+    const merged = mergeAttendance(r.p1Status || '-', '-', true);
+    if (merged !== '-') return;
+    const newNote = r.note ? (r.note + '|P2_MISSED') : 'P2_MISSED';
+    sh.getRange(r.rowIndex, 8, 1, 1).setValue(sanitizeSheetCell_(r2SesId));
+    sh.getRange(r.rowIndex, 12, 1, 3).setValues([['-', '-', 'REVERTED_P2']]);
+    sh.getRange(r.rowIndex, 16, 1, 1).setValue(sanitizeSheetCell_(newNote));
+    if (r.state === 'APPLIED') {
+      applyMakeupMarkToHomeClass_(ss, r.homeClassId, r.homeDate, r.studentId, '-', r.hostClassId, r.makeupId);
+      affectedHomes[r.homeClassId] = true;
+    }
+    logAudit(ss, 'SYSTEM', 'MAKEUP_REVERT_P2', r.studentId, r.makeupId + ' (' + r.homeClassId + ' ' + r.homeDate + ') missed Host P2 ' + r2SesId);
+    revertedCount++;
+  });
+
+  if (revertedCount > 0 && opts && opts.lockHeld) {
+    Object.keys(affectedHomes).forEach(hCid => {
+      try { rebuildSingleClassGrid(ss, hCid, { lockHeld: true }); } catch (e) {}
+    });
+  }
+  return revertedCount;
+}
+
+function applyPendingMakeupsForClassDate_(ss, homeClassId, homeDate, opts) {
+  const sh = ss.getSheetByName(TAB_MAKEUP_LOG);
+  if (!sh || sh.getLastRow() < 2) return 0;
+  const todayKey = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+  if (!homeDate || homeDate > todayKey) return 0;
+
+  // Ensure any missed Host P2 is reverted BEFORE materializing PENDING_FUTURE onto Home Class
+  reconcileExpiredMakeupP2_(ss, '', opts);
+
+  const includeApplied = Boolean(opts && opts.includeApplied);
+  const rows = readMakeupLogRows_(ss).filter(r =>
+    (r.state === 'PENDING_FUTURE' || (includeApplied && r.state === 'APPLIED')) &&
+    r.homeClassId === homeClassId &&
+    r.homeDate === homeDate &&
+    (r.finalStatus === 'P' || r.finalStatus === 'L')
+  );
+  if (rows.length === 0) return 0;
+
+  let applied = 0;
+  rows.forEach(r => {
+    const res = applyMakeupMarkToHomeClass_(ss, homeClassId, homeDate, r.studentId, r.finalStatus, r.hostClassId, r.makeupId);
+    if (r.state === 'PENDING_FUTURE') {
+      if (res && res.skippedManual) {
+        const noteVal = r.note ? (r.note + '|HOME_MANUAL_KEPT') : 'HOME_MANUAL_KEPT';
+        sh.getRange(r.rowIndex, 14, 1, 1).setValue('APPLIED');
+        sh.getRange(r.rowIndex, 16, 1, 1).setValue(sanitizeSheetCell_(noteVal));
+      } else {
+        sh.getRange(r.rowIndex, 14, 1, 1).setValue('APPLIED');
+      }
+      applied++;
+    } else if (res && res.updated > 0) {
+      applied++;
+    }
+  });
+  return applied;
+}
+
+function reconcileCancelledHostMakeup_(ss, hostClassId, hostDayKey, cancelOnlyR2) {
+  const sh = ss.getSheetByName(TAB_MAKEUP_LOG);
+  if (!sh || sh.getLastRow() < 2) return;
+  const rows = readMakeupLogRows_(ss).filter(r => r.hostClassId === hostClassId && r.hostDate === hostDayKey);
+  if (!rows.length) return;
+  const todayKey = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+
+  rows.forEach(r => {
+    if (r.state === 'REVOKED_TEACHER') return;
+    if (cancelOnlyR2) {
+      if (r.p1Status === 'P' || r.p1Status === 'L') {
+        const restoredState = (r.homeDate && r.homeDate <= todayKey) ? 'APPLIED' : 'PENDING_FUTURE';
+        sh.getRange(r.rowIndex, 8, 1, 1).setValue('');
+        sh.getRange(r.rowIndex, 12, 1, 3).setValues([['', r.p1Status, restoredState]]);
+        if (restoredState === 'APPLIED') {
+          applyMakeupMarkToHomeClass_(ss, r.homeClassId, r.homeDate, r.studentId, r.p1Status, r.hostClassId, r.makeupId);
+        }
+      } else {
+        sh.getRange(r.rowIndex, 12, 1, 3).setValues([['', '-', 'REVOKED_TEACHER']]);
+        if (r.state === 'APPLIED') {
+          applyMakeupMarkToHomeClass_(ss, r.homeClassId, r.homeDate, r.studentId, '-', r.hostClassId, r.makeupId);
+        }
+      }
+    } else {
+      const newNote = r.note ? (r.note + '|HOST_SESSION_CANCELLED') : 'HOST_SESSION_CANCELLED';
+      sh.getRange(r.rowIndex, 13, 1, 2).setValues([['-', 'REVOKED_TEACHER']]);
+      sh.getRange(r.rowIndex, 16, 1, 1).setValue(sanitizeSheetCell_(newNote));
+      if (r.state === 'APPLIED') {
+        applyMakeupMarkToHomeClass_(ss, r.homeClassId, r.homeDate, r.studentId, '-', r.hostClassId, r.makeupId);
+      }
+    }
+  });
+}
+
+function handleTeacherRevokeMakeup(ss, body) {
+  const classId = String(body.classId || '').trim();
+  const makeupId = String(body.makeupId || '').trim();
+  if (!classId || !makeupId) {
+    return jsonResponse({ ok: false, code: 'ERR_MISSING_FIELDS' });
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
+  let homeClassToRebuild = '';
+  try {
+    if (isTeacherReqDone_(body, 'TEACHER_REVOKE_MAKEUP')) {
+      return handleTeacherGetState(ss, { classId: classId });
+    }
+    const sh = ss.getSheetByName(TAB_MAKEUP_LOG);
+    if (!sh || sh.getLastRow() < 2) {
+      return jsonResponse({ ok: false, code: 'ERR_MAKEUP_NOT_FOUND' });
+    }
+    const rows = readMakeupLogRows_(ss);
+    const target = rows.find(r => r.makeupId === makeupId && r.hostClassId === classId);
+    if (!target) {
+      return jsonResponse({ ok: false, code: 'ERR_MAKEUP_NOT_FOUND' });
+    }
+    const wasApplied = target.state === 'APPLIED';
+    const newNote = target.note ? (target.note + '|REVOKED_BY_TEACHER') : 'REVOKED_BY_TEACHER';
+    sh.getRange(target.rowIndex, 13, 1, 2).setValues([['-', 'REVOKED_TEACHER']]);
+    sh.getRange(target.rowIndex, 16, 1, 1).setValue(sanitizeSheetCell_(newNote));
+    if (wasApplied) {
+      applyMakeupMarkToHomeClass_(ss, target.homeClassId, target.homeDate, target.studentId, '-', target.hostClassId, target.makeupId);
+      homeClassToRebuild = target.homeClassId;
+    }
+    SpreadsheetApp.flush();
+    if (homeClassToRebuild) {
+      try { rebuildSingleClassGrid(ss, homeClassToRebuild, { lockHeld: true }); } catch (e) {}
+    }
+    logAudit(ss, 'TEACHER_APP', 'REVOKE_MAKEUP', target.studentId, makeupId + ' Host:' + classId + ' -> Home:' + target.homeClassId + ' (' + target.homeDate + ')');
+    markTeacherReqDone_(body, 'TEACHER_REVOKE_MAKEUP');
+  } finally {
+    lock.releaseLock();
+  }
+  return handleTeacherGetState(ss, { classId: classId });
+}
+
+function handleTeacherLookupMakeupStudent(ss, body) {
+  const hostClassId = String(body.hostClassId || body.classId || '').trim();
+  const studentId = normalizeId(body.studentId);
+  if (!hostClassId || !studentId) {
+    return jsonResponse({ ok: false, code: 'ERR_MISSING_FIELDS' });
+  }
+  const classes = getClassesMap(ss, false);
+  if (!classes[hostClassId]) {
+    return jsonResponse({ ok: false, code: 'ERR_INVALID_CLASS' });
+  }
+  const hostRoster = getClassRosterMap(ss, hostClassId, false);
+  if (hostRoster && hostRoster[studentId]) {
+    return jsonResponse({ ok: false, code: 'ERR_MAKEUP_SAME_CLASS' });
+  }
+
+  const todayKey = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+  const hostGroup = getCourseGroupForClass_(ss, hostClassId);
+  const schedData = getMakeupScheduleData_(ss, false);
+  const items = Array.isArray(schedData.items) ? schedData.items : [];
+  const hostTodayItem = items.find(it => it && it.classId === hostClassId && it.date === todayKey && it.status !== 'OFF' && it.lessonCode);
+
+  let fullName = '';
+  const homeClasses = [];
+  Object.keys(classes).forEach(cid => {
+    if (cid === hostClassId) return;
+    const roster = getClassRosterMap(ss, cid, false);
+    if (!roster || !roster[studentId]) return;
+    if (!fullName) fullName = roster[studentId].fullName || studentId;
+
+    const homeGroup = getCourseGroupForClass_(ss, cid);
+    const sameGroup = Boolean(!hostGroup || !homeGroup || hostGroup === homeGroup);
+    const resolved = resolveMakeupLessonAndHomeDate_(ss, cid, hostClassId, todayKey, studentId, '');
+    const absentDates = Array.isArray(resolved.absentDates) ? resolved.absentDates.slice().sort().reverse() : [];
+    const seenDates = {};
+    const dateOptions = [];
+    const pushOption = (dk, kind, lessonCodeOpt, lessonTitleOpt) => {
+      if (!dk || seenDates[dk]) return;
+      seenDates[dk] = true;
+      const schedIt = items.find(it => it && it.classId === cid && it.date === dk && it.status !== 'OFF');
+      dateOptions.push({
+        date: dk,
+        kind: kind,
+        lessonCode: lessonCodeOpt || (schedIt ? schedIt.lessonCode : ''),
+        lessonTitle: lessonTitleOpt || (schedIt ? schedIt.lessonTitle : '')
+      });
+    };
+
+    if (resolved.ok && resolved.homeDate) {
+      pushOption(resolved.homeDate, absentDates.indexOf(resolved.homeDate) >= 0 ? 'AUTO_ABSENT' : 'AUTO', resolved.lessonCode, resolved.lessonTitle);
+    }
+    absentDates.forEach(dk => pushOption(dk, 'ABSENT'));
+    items.filter(it => it && it.classId === cid && it.date >= todayKey && it.status !== 'OFF')
+      .slice(0, 12)
+      .forEach(it => pushOption(it.date, 'UPCOMING', it.lessonCode, it.lessonTitle));
+
+    homeClasses.push({
+      classId: cid,
+      className: classes[cid].className || cid,
+      courseGroup: homeGroup,
+      sameGroup: sameGroup,
+      suggestedDate: (resolved.ok && resolved.homeDate) ? resolved.homeDate : (dateOptions[0] ? dateOptions[0].date : ''),
+      suggestedLessonCode: (resolved.ok && resolved.lessonCode) ? resolved.lessonCode : '',
+      dateOptions: dateOptions
+    });
+  });
+
+  if (homeClasses.length === 0) {
+    return jsonResponse({ ok: false, code: 'ERR_NOT_ON_ROSTER', params: { id: studentId } });
+  }
+  homeClasses.sort((a, b) => (a.sameGroup === b.sameGroup ? a.classId.localeCompare(b.classId) : (a.sameGroup ? -1 : 1)));
+
+  return jsonResponse({
+    ok: true,
+    studentId: studentId,
+    fullName: fullName || studentId,
+    hostClassId: hostClassId,
+    hostDate: todayKey,
+    hostLessonCode: hostTodayItem ? hostTodayItem.lessonCode : '',
+    hostLessonTitle: hostTodayItem ? hostTodayItem.lessonTitle : '',
+    homeClasses: homeClasses
+  });
+}
+
+function handleTeacherManualMakeup(ss, body) {
+  const hostClassId = String(body.classId || body.hostClassId || '').trim();
+  const homeClassId = String(body.homeClassId || '').trim();
+  const studentId = normalizeId(body.studentId);
+  const homeDate = normalizeScheduleDateKey_(body.homeDate);
+  const status = String(body.status || 'P').trim().toUpperCase();
+  const customNote = String(body.note || '').trim().replace(/[\r\n|]+/g, ' ').slice(0, 80);
+
+  if (!hostClassId || !homeClassId || !studentId || !/^\d{4}-\d{2}-\d{2}$/.test(homeDate)) {
+    return jsonResponse({ ok: false, code: 'ERR_MISSING_FIELDS' });
+  }
+  if (status !== 'P' && status !== 'L') {
+    return jsonResponse({ ok: false, code: 'ERR_INVALID_INPUT' });
+  }
+  if (hostClassId === homeClassId) {
+    return jsonResponse({ ok: false, code: 'ERR_MAKEUP_SAME_CLASS' });
+  }
+  const classes = getClassesMap(ss, false);
+  if (!classes[hostClassId] || !classes[homeClassId]) {
+    return jsonResponse({ ok: false, code: 'ERR_INVALID_CLASS' });
+  }
+  const homeRoster = getClassRosterMap(ss, homeClassId, false);
+  if (!homeRoster || !homeRoster[studentId]) {
+    return jsonResponse({ ok: false, code: 'ERR_NOT_ON_ROSTER', params: { id: studentId } });
+  }
+  const hostRoster = getClassRosterMap(ss, hostClassId, false);
+  if (hostRoster && hostRoster[studentId]) {
+    return jsonResponse({ ok: false, code: 'ERR_MAKEUP_SAME_CLASS' });
+  }
+  const canonicalName = homeRoster[studentId].fullName || studentId;
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
+
+  let homeRebuildNeeded = false;
+  try {
+    if (isTeacherReqDone_(body, 'TEACHER_MANUAL_MAKEUP')) {
+      return handleTeacherGetState(ss, { classId: hostClassId });
+    }
+    const todayKey = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+    const nowIso = formatIsoNow();
+    const makeupSheet = ensureMakeupLogTab(ss);
+    const allMakeupRows = readMakeupLogRows_(ss);
+
+    const existingSameHost = allMakeupRows.find(r =>
+      r.studentId === studentId &&
+      r.homeClassId === homeClassId &&
+      r.hostClassId === hostClassId &&
+      r.hostDate === todayKey &&
+      r.homeDate === homeDate
+    );
+    const dupOther = allMakeupRows.find(r =>
+      r.studentId === studentId &&
+      r.homeClassId === homeClassId &&
+      r.homeDate === homeDate &&
+      (!existingSameHost || r.makeupId !== existingSameHost.makeupId) &&
+      (r.state === 'APPLIED' || r.state === 'PENDING_FUTURE')
+    );
+    if (dupOther) {
+      return jsonResponse({
+        ok: false,
+        code: 'ERR_MAKEUP_DUPLICATE',
+        params: { date: homeDate, hostClassId: dupOther.hostClassId }
+      });
+    }
+
+    const schedData = getMakeupScheduleData_(ss, false);
+    const items = Array.isArray(schedData.items) ? schedData.items : [];
+    const homeItem = items.find(it => it && it.classId === homeClassId && it.date === homeDate && it.status !== 'OFF');
+    const hostItem = items.find(it => it && it.classId === hostClassId && it.date === todayKey && it.status !== 'OFF');
+    const lessonCode = (homeItem && homeItem.lessonCode) || (hostItem && hostItem.lessonCode) || 'MANUAL';
+
+    const todayBundle = getTodayClassSessionsBundle_(ss, hostClassId, todayKey);
+    const hostP1Ses = (todayBundle && todayBundle.p1Session) ? todayBundle.p1Session.sessionId : '';
+    const hostP2Ses = (todayBundle && todayBundle.p2Session) ? todayBundle.p2Session.sessionId : '';
+    const state = (homeDate <= todayKey) ? 'APPLIED' : 'PENDING_FUTURE';
+    const noteStr = customNote ? ('TEACHER_MANUAL_MAKEUP|' + customNote) : 'TEACHER_MANUAL_MAKEUP';
+    const makeupId = existingSameHost ? existingSameHost.makeupId : ('MKP_' + generateRandomToken(10));
+
+    if (existingSameHost) {
+      makeupSheet.getRange(existingSameHost.rowIndex, 7, 1, 10).setValues([[
+        sanitizeSheetCell_(hostP1Ses),
+        sanitizeSheetCell_(hostP2Ses),
+        sanitizeSheetCell_(todayKey),
+        sanitizeSheetCell_(lessonCode),
+        status,
+        'P',
+        status,
+        state,
+        nowIso,
+        sanitizeSheetCell_(noteStr)
+      ]]);
+    } else {
+      makeupSheet.appendRow([
+        sanitizeSheetCell_(makeupId),
+        sanitizeSheetCell_(studentId),
+        sanitizeSheetCell_(canonicalName),
+        sanitizeSheetCell_(homeClassId),
+        sanitizeSheetCell_(homeDate),
+        sanitizeSheetCell_(hostClassId),
+        sanitizeSheetCell_(hostP1Ses),
+        sanitizeSheetCell_(hostP2Ses),
+        sanitizeSheetCell_(todayKey),
+        sanitizeSheetCell_(lessonCode),
+        status,
+        'P',
+        status,
+        state,
+        nowIso,
+        sanitizeSheetCell_(noteStr)
+      ]);
+    }
+
+    if (state === 'APPLIED') {
+      applyMakeupMarkToHomeClass_(ss, homeClassId, homeDate, studentId, status, hostClassId, makeupId);
+      homeRebuildNeeded = true;
+    }
+    SpreadsheetApp.flush();
+    if (homeRebuildNeeded) {
+      try { rebuildSingleClassGrid(ss, homeClassId, { lockHeld: true }); } catch (e) {}
+    }
+    logAudit(
+      ss,
+      'TEACHER_APP',
+      'MANUAL_MAKEUP',
+      studentId,
+      makeupId + ' Host:' + hostClassId + ' -> Home:' + homeClassId + ' [' + homeDate + '] ' + lessonCode + ' => ' + status + ' (' + state + ')'
+    );
+    markTeacherReqDone_(body, 'TEACHER_MANUAL_MAKEUP');
+  } finally {
+    lock.releaseLock();
+  }
+  return handleTeacherGetState(ss, { classId: hostClassId });
+}
+
+function resolveMakeupLessonAndHomeDate_(ss, homeClassId, hostClassId, hostDayKey, studentId, targetHomeDateRaw) {
+  const schedData = getMakeupScheduleData_(ss, false);
+  const items = Array.isArray(schedData.items) ? schedData.items : [];
+  const hostItem = items.find(it => it && it.classId === hostClassId && it.date === hostDayKey && it.status !== 'OFF' && it.lessonCode);
+
+  const homeStatsMap = getClassAttendanceStatsMap_(ss, homeClassId, false);
+  const stuStats = homeStatsMap && homeStatsMap[studentId] ? homeStatsMap[studentId] : null;
+  const absentDates = [];
+  if (stuStats && Array.isArray(stuStats.history)) {
+    stuStats.history.forEach(h => {
+      if (!h) return;
+      if (normalizeAttendanceStatusCode_(h.status) === '-') {
+        const dk = normalizeScheduleDateKey_(h.dayKey || h.date);
+        if (dk && absentDates.indexOf(dk) === -1) absentDates.push(dk);
+      }
+    });
+  }
+
+  if (hostItem && hostItem.lessonCode) {
+    const lessonCode = String(hostItem.lessonCode).trim();
+    const homeMatches = items.filter(it => it && it.classId === homeClassId && it.lessonCode === lessonCode && it.status !== 'OFF');
+    if (homeMatches.length > 0) {
+      // Prefer a matching Home Date where student is currently absent, else nearest date to hostDayKey
+      let picked = homeMatches.find(m => absentDates.indexOf(m.date) >= 0);
+      if (!picked) {
+        homeMatches.sort((a, b) => Math.abs(Date.parse(a.date) - Date.parse(hostDayKey)) - Math.abs(Date.parse(b.date) - Date.parse(hostDayKey)));
+        picked = homeMatches[0];
+      }
+      return {
+        ok: true,
+        lessonCode: lessonCode,
+        lessonTitle: hostItem.lessonTitle || picked.lessonTitle || lessonCode,
+        homeDate: picked.date,
+        resolutionMode: 'AUTO_LESSON_CODE',
+        absentDates: absentDates
+      };
+    }
+  }
+
+  // Tier 2 Fallback: lecturer hasn't entered today's Lesson_Schedule row -> verify client-selected targetHomeDate
+  const reqDate = normalizeScheduleDateKey_(targetHomeDateRaw);
+  const homeSchedDates = items.filter(it => it && it.classId === homeClassId && it.status !== 'OFF').map(it => it.date);
+  const isValidAbsent = Boolean(reqDate && absentDates.indexOf(reqDate) >= 0);
+  const isValidFutureSched = Boolean(reqDate && reqDate >= hostDayKey && homeSchedDates.indexOf(reqDate) >= 0);
+  if (isValidAbsent || isValidFutureSched) {
+    const matchedHomeItem = items.find(it => it && it.classId === homeClassId && it.date === reqDate);
+    return {
+      ok: true,
+      lessonCode: (hostItem && hostItem.lessonCode) || (matchedHomeItem && matchedHomeItem.lessonCode) || 'MANUAL',
+      lessonTitle: (hostItem && hostItem.lessonTitle) || (matchedHomeItem && matchedHomeItem.lessonTitle) || reqDate,
+      homeDate: reqDate,
+      resolutionMode: 'MANUAL_TARGET_DATE',
+      absentDates: absentDates
+    };
+  }
+
+  return {
+    ok: false,
+    code: 'ERR_MAKEUP_DATE_REQUIRED',
+    absentDates: absentDates
+  };
+}
+
+function handleStudentMakeupCheckIn_(ss, body, arrivalMs, spamKey, requestId, studentId, clientCred, credHash, deviceFp, qrPayload, lat, lng, accuracy, clientMeta) {
+  const cache = CacheService.getScriptCache();
+  const hostClassId = String(body.hostClassId || body.classId || '').trim();
+  const homeClassId = String(body.homeClassId || '').trim();
+  const targetHomeDate = String(body.targetHomeDate || '').trim();
+
+  const classes = getClassesMap(ss, false);
+  const hostConfig = hostClassId ? classes[hostClassId] : null;
+  const homeConfig = homeClassId ? classes[homeClassId] : null;
+  if (!hostConfig || !homeConfig || hostClassId === homeClassId) {
+    cache.remove(spamKey);
+    return jsonResponse({ ok: false, code: 'ERR_INVALID_CLASS' });
+  }
+
+  const homeRoster = getClassRosterMap(ss, homeClassId, false);
+  if (!homeRoster || !homeRoster[studentId]) {
+    cache.remove(spamKey);
+    return jsonResponse({ ok: false, code: 'ERR_NOT_ON_ROSTER', params: { id: studentId } });
+  }
+  const hostRoster = getClassRosterMap(ss, hostClassId, false);
+  if (hostRoster && hostRoster[studentId]) {
+    cache.remove(spamKey);
+    return jsonResponse({ ok: false, code: 'ERR_MAKEUP_SAME_CLASS' });
+  }
+  const canonicalName = homeRoster[studentId].fullName;
+
+  const homeGroup = getCourseGroupForClass_(ss, homeClassId);
+  const hostGroup = getCourseGroupForClass_(ss, hostClassId);
+  if (homeGroup && hostGroup && homeGroup !== hostGroup) {
+    cache.remove(spamKey);
+    return jsonResponse({ ok: false, code: 'ERR_MAKEUP_GROUP_MISMATCH' });
+  }
+
+  let hostSession = getLatestOpenSession(ss, hostClassId);
+  if (!hostSession) {
+    const freshSes = getAllLatestSessionsMap(ss, true)[hostClassId];
+    if (freshSes && freshSes.isOpen) hostSession = freshSes;
+  }
+  if (!hostSession) {
+    cache.remove(spamKey);
+    return jsonResponse({ ok: false, code: 'ERR_SESSION_CLOSED' });
+  }
+
+  const isHostRound2 = isRound2Session_(hostSession.sessionId, hostSession.sessionLabel);
+
+  if (hostSession.qrMode === 'PIN_10S' && qrPayload === 'BUTTON_GPS_CHECKIN') {
+    cache.remove(spamKey);
+    return jsonResponse({
+      ok: false,
+      code: 'ERR_PIN_REQUIRED',
+      makeupMode: true,
+      classId: hostClassId,
+      hostClassId: hostClassId,
+      homeClassId: homeClassId,
+      className: hostConfig.className,
+      round: isHostRound2 ? 2 : 1,
+      sessionId: hostSession.sessionId,
+      qrMode: 'PIN_10S'
+    });
+  }
+  if (hostSession.qrMode === 'PIN_10S' && isForeignDeviceForStudent_(ss, studentId, credHash)) {
+    cache.remove(spamKey);
+    return jsonResponse({ ok: false, code: 'ERR_CREDENTIAL_MISMATCH', params: { id: studentId } });
+  }
+  const qrValid = verifyClassroomQr(qrPayload, hostConfig, hostSession, arrivalMs, ss, studentId, credHash);
+  if (!qrValid) {
+    cache.remove(spamKey);
+    const pinEval = (hostSession && hostSession._lastPinEval) ? hostSession._lastPinEval : null;
+    if (hostSession.qrMode === 'PIN_10S' && pinEval && pinEval.code !== 'PIN_LOCKED' && pinEval.code !== 'ERR_SERVER_BUSY' &&
+        isRegisteredDeviceHashForStudent_(ss, studentId, credHash)) {
+      logPinCheckAttempt_(ss, hostSession, hostConfig, studentId, pinEval.cleanedPin, pinEval.serverBucket, pinEval.studentBucket, pinEval.offsetIntoBucketMs, pinEval.deltaMs, pinEval.graceMs, pinEval.code);
+    }
+    const pinErrCode = (pinEval && pinEval.code) ? pinEval.code : 'PIN_WRONG';
+    return jsonResponse({
+      ok: false,
+      code: hostSession.qrMode === 'PIN_10S' ? pinErrCode : 'ERR_INVALID_QR',
+      makeupMode: true,
+      hostClassId: hostClassId,
+      homeClassId: homeClassId,
+      params: pinEval && pinEval.params ? pinEval.params : undefined,
+      message: pinEval && pinEval.message ? pinEval.message : undefined,
+      pinEval: pinEval || undefined
+    });
+  }
+
+  // Geolocation verification against Host classroom (read-only on Host anchor — never mutates Host anchor)
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || !Number.isFinite(accuracy) ||
+      Math.abs(lat) > 90 || Math.abs(lng) > 180 || lat === 0 || lng === 0 || accuracy <= 0) {
+    try { cache.remove(spamKey); } catch (e) {}
+    return jsonResponse({ ok: false, code: 'ERR_GPS_UNAVAILABLE' });
+  }
+
+  const anchorKey = 'SES_ANCHOR_' + hostSession.sessionId;
+  let anchorState = null;
+  try {
+    const rawAnchor = cache.get(anchorKey);
+    if (rawAnchor) anchorState = JSON.parse(rawAnchor);
+  } catch (e) {}
+  if (anchorState && anchorState.lat && anchorState.lng) {
+    hostSession.roomLat = Number(anchorState.lat);
+    hostSession.roomLng = Number(anchorState.lng);
+  }
+  const accuracyAllowance = Math.min(Math.max(0, accuracy), 50);
+  let rawDist = Math.round(calculateHaversineMeters(lat, lng, hostSession.roomLat, hostSession.roomLng));
+  let effectiveDist = safeEffectiveDist_(rawDist, accuracyAllowance);
+
+  if (anchorState && anchorState.mode === 'DUAL') {
+    const dn = nearestDualCandidate_(anchorState, lat, lng);
+    if (!dn || safeEffectiveDist_(dn.dist, accuracyAllowance) > hostSession.radiusMeters) {
+      cache.remove(spamKey);
+      return jsonResponse({
+        ok: false,
+        code: 'ERR_LOCATION_OUT_OF_RANGE',
+        params: { dist: dn ? dn.dist : rawDist, max: hostSession.radiusMeters, acc: Math.round(accuracy) }
+      });
+    }
+    rawDist = dn.dist;
+  } else if (anchorState && anchorState.mode === 'COLLECTING_AVG_3') {
+    const cLat = Number(anchorState.campusLat || hostConfig.roomLat);
+    const cLng = Number(anchorState.campusLng || hostConfig.roomLng);
+    const maxM = Number(anchorState.fallbackMaxM) > 0 ? Number(anchorState.fallbackMaxM) : getCampusMaxM_();
+    if (isValidLatLng_(cLat, cLng)) {
+      const d = Math.round(calculateHaversineMeters(lat, lng, cLat, cLng));
+      if (safeEffectiveDist_(d, accuracyAllowance) > maxM) {
+        cache.remove(spamKey);
+        return jsonResponse({ ok: false, code: 'ERR_LOCATION_OUT_OF_RANGE', params: { dist: d, max: maxM, acc: Math.round(accuracy) } });
+      }
+      rawDist = d;
+    }
+  } else if (effectiveDist > hostSession.radiusMeters) {
+    cache.remove(spamKey);
+    return jsonResponse({
+      ok: false,
+      code: 'ERR_LOCATION_OUT_OF_RANGE',
+      params: { dist: rawDist, max: hostSession.radiusMeters, acc: Math.round(accuracy) }
+    });
+  }
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(12000)) {
+    cache.remove(spamKey);
+    return jsonResponse({ ok: false, code: 'ERR_SERVER_BUSY' });
+  }
+
+  let homeRebuildNeeded = false;
+  let responseObj = null;
+  try {
+    if (!isSessionRowStillOpen_(ss, hostSession, arrivalMs)) {
+      try { cache.removeAll(['ALL_LATEST_SES_V373', 'ALL_LATEST_SES_V35']); } catch (e) {}
+      cache.remove(spamKey);
+      return jsonResponse({ ok: false, code: 'ERR_SESSION_CLOSED' });
+    }
+
+    const credCheck = verifyStudentCredential(ss, studentId, clientCred, credHash, canonicalName, { checkIn: true });
+    if (!credCheck.ok) {
+      return jsonResponse({ ok: false, code: credCheck.code, params: { id: studentId } });
+    }
+
+    // Anti-cheat soft flags (same rules as regular check-in)
+    const nowMs = Date.now();
+    const suspectReasons = [];
+    if (clientMeta && clientMeta.mockGpsSuspect) {
+      suspectReasons.push('SUSPECT_WITH_DEVTOOLS|Can thiệp định vị (' + (clientMeta.mockReason || 'Mock') + ')');
+    }
+    if (isHostRound2 && hostSession.qrMode === 'PIN_10S' && hostSession._lastPinEval && clientMeta) {
+      const firstKeyIdleMs = Number(clientMeta.firstKeyIdleMs || 0);
+      const pinAgeMs = Number(hostSession._lastPinEval.pinAgeMs || 0);
+      if (firstKeyIdleMs >= 5000 && pinAgeMs >= 6500) {
+        suspectReasons.push('SUSPECT_PIN_RELAY|Nghi vấn nhận PIN qua tin nhắn');
+      }
+    }
+    const coordsKey = 'SES_COORDS_' + hostSession.sessionId;
+    const coordsToken = lat.toFixed(6) + ',' + lng.toFixed(6);
+    let coordsRegistry = {};
+    try {
+      const rawCoords = cache.get(coordsKey);
+      if (rawCoords) coordsRegistry = JSON.parse(rawCoords);
+    } catch (e) {}
+    const dupEntry = coordsRegistry[coordsToken];
+    if (dupEntry && dupEntry.studentId !== studentId) {
+      suspectReasons.push('SUSPECT_WITH_' + dupEntry.studentId + '|Trùng tọa độ với ' + dupEntry.studentId);
+    }
+
+    const hostDayKey = hostSession.openedAtMs > 0
+      ? Utilities.formatDate(new Date(hostSession.openedAtMs), TIMEZONE, 'yyyy-MM-dd')
+      : Utilities.formatDate(new Date(nowMs), TIMEZONE, 'yyyy-MM-dd');
+    const todayKey = Utilities.formatDate(new Date(nowMs), TIMEZONE, 'yyyy-MM-dd');
+
+    const makeupSheet = ensureMakeupLogTab(ss);
+    const allMakeupRows = readMakeupLogRows_(ss);
+    const existingHostRow = allMakeupRows.find(r =>
+      r.studentId === studentId &&
+      r.homeClassId === homeClassId &&
+      r.hostClassId === hostClassId &&
+      r.hostDate === hostDayKey
+    );
+
+    if (existingHostRow && existingHostRow.state === 'REVOKED_TEACHER') {
+      return jsonResponse({ ok: false, code: 'ERR_REVOKED_BY_TEACHER' });
+    }
+
+    const recMs = Math.min(arrivalMs, nowMs);
+    const timeStr = Utilities.formatDate(new Date(recMs), TIMEZONE, 'HH:mm:ss');
+
+    let lessonCode = existingHostRow ? existingHostRow.lessonCode : '';
+    let lessonTitle = lessonCode;
+    let homeDate = existingHostRow ? existingHostRow.homeDate : '';
+    let resolutionMode = 'AUTO_LESSON_CODE';
+
+    if (!homeDate) {
+      const resolved = resolveMakeupLessonAndHomeDate_(ss, homeClassId, hostClassId, hostDayKey, studentId, targetHomeDate);
+      if (!resolved.ok) {
+        return jsonResponse({
+          ok: false,
+          code: resolved.code,
+          absentDates: resolved.absentDates || []
+        });
+      }
+      lessonCode = resolved.lessonCode;
+      lessonTitle = resolved.lessonTitle;
+      homeDate = resolved.homeDate;
+      resolutionMode = resolved.resolutionMode;
+    }
+
+    // Guards against duplicate make-up or already present for the same Home Date
+    if (!existingHostRow) {
+      const dupOther = allMakeupRows.find(r =>
+        r.studentId === studentId &&
+        r.homeClassId === homeClassId &&
+        r.homeDate === homeDate &&
+        (r.state === 'APPLIED' || r.state === 'PENDING_FUTURE')
+      );
+      if (dupOther) {
+        return jsonResponse({
+          ok: false,
+          code: 'ERR_MAKEUP_DUPLICATE',
+          params: { date: homeDate, hostClassId: dupOther.hostClassId }
+        });
+      }
+      const homeDays = buildGroupedClassDayRecords_(ss, homeClassId);
+      const existingHomeDay = homeDays.find(d => d && d.dayKey === homeDate);
+      if (existingHomeDay) {
+        const homeMark = existingHomeDay.marks ? existingHomeDay.marks[studentId] : '';
+        if (homeMark === 'P' || homeMark === 'L' || homeMark === 'E') {
+          return jsonResponse({
+            ok: false,
+            code: 'ERR_MAKEUP_ALREADY_PRESENT',
+            params: { date: homeDate, classId: homeClassId }
+          });
+        }
+      }
+    }
+
+    const noteParts = [resolutionMode, 'DIST:' + rawDist + 'm'];
+    if (suspectReasons.length > 0) noteParts.push(suspectReasons[0]);
+    const noteStr = noteParts.join('|');
+    const nowIso = formatIso(recMs);
+
+    let makeupId = existingHostRow ? existingHostRow.makeupId : ('MKP_' + generateRandomToken(10));
+    let p1Status = existingHostRow ? existingHostRow.p1Status : '';
+    let p2Status = existingHostRow ? existingHostRow.p2Status : '';
+    let hostP1Ses = existingHostRow ? existingHostRow.hostP1SessionId : '';
+    let hostP2Ses = existingHostRow ? existingHostRow.hostP2SessionId : '';
+    let finalStatus = '-';
+    let isAlready = false;
+
+    if (isHostRound2) {
+      if (existingHostRow && existingHostRow.p2Status === 'P') {
+        isAlready = true;
+        finalStatus = existingHostRow.finalStatus;
+      } else {
+        if (!p1Status) p1Status = '-';
+        p2Status = 'P';
+        hostP2Ses = hostSession.sessionId;
+        finalStatus = mergeAttendance(p1Status, p2Status, true);
+      }
+    } else {
+      const calcP1 = recMs <= hostSession.presentUntilMs ? 'P' : 'L';
+      if (existingHostRow && existingHostRow.p1Status && !(existingHostRow.p1Status === 'L' && calcP1 === 'P')) {
+        isAlready = true;
+        finalStatus = existingHostRow.finalStatus;
+      } else {
+        p1Status = calcP1;
+        hostP1Ses = hostSession.sessionId;
+        finalStatus = p2Status ? mergeAttendance(p1Status, p2Status, true) : p1Status;
+      }
+    }
+
+    const state = (homeDate <= todayKey) ? 'APPLIED' : 'PENDING_FUTURE';
+
+    if (!isAlready) {
+      if (existingHostRow) {
+        const mergedNote = existingHostRow.note && suspectReasons.length === 0
+          ? existingHostRow.note
+          : (existingHostRow.note ? (existingHostRow.note + '|' + noteStr) : noteStr);
+        makeupSheet.getRange(existingHostRow.rowIndex, 7, 1, 2).setValues([[sanitizeSheetCell_(hostP1Ses), sanitizeSheetCell_(hostP2Ses)]]);
+        makeupSheet.getRange(existingHostRow.rowIndex, 11, 1, 6).setValues([[
+          p1Status, p2Status, finalStatus, state, nowIso, sanitizeSheetCell_(mergedNote)
+        ]]);
+      } else {
+        makeupSheet.appendRow([
+          sanitizeSheetCell_(makeupId),
+          sanitizeSheetCell_(studentId),
+          sanitizeSheetCell_(canonicalName),
+          sanitizeSheetCell_(homeClassId),
+          sanitizeSheetCell_(homeDate),
+          sanitizeSheetCell_(hostClassId),
+          sanitizeSheetCell_(hostP1Ses),
+          sanitizeSheetCell_(hostP2Ses),
+          sanitizeSheetCell_(hostDayKey),
+          sanitizeSheetCell_(lessonCode),
+          p1Status,
+          p2Status,
+          finalStatus,
+          state,
+          nowIso,
+          sanitizeSheetCell_(noteStr)
+        ]);
+      }
+
+      if (state === 'APPLIED' && (finalStatus === 'P' || finalStatus === 'L')) {
+        applyMakeupMarkToHomeClass_(ss, homeClassId, homeDate, studentId, finalStatus, hostClassId, makeupId);
+        homeRebuildNeeded = true;
+      }
+
+      try {
+        if (!coordsRegistry[coordsToken]) {
+          coordsRegistry[coordsToken] = { studentId: studentId };
+          if (Object.keys(coordsRegistry).length <= 300) cache.put(coordsKey, JSON.stringify(coordsRegistry), 7200);
+        }
+      } catch (e) {}
+
+      logAudit(
+        ss,
+        'STUDENT_MAKEUP',
+        'MAKEUP_CHECKIN',
+        studentId,
+        makeupId + ' Host:' + hostClassId + (isHostRound2 ? '(P2)' : '(P1)') + ' -> Home:' + homeClassId + ' [' + homeDate + '] ' + lessonCode + ' => ' + finalStatus + ' (' + state + ', ' + resolutionMode + ')'
+      );
+    }
+
+    if (homeRebuildNeeded) {
+      try { rebuildSingleClassGrid(ss, homeClassId, { lockHeld: true }); } catch (e) {}
+    }
+
+    const updatedHomeStats = getStudentClassAttendanceStats(ss, homeClassId, studentId, homeRebuildNeeded);
+    const confirmCode = isAlready
+      ? 'ALREADY_RECORDED'
+      : (state === 'PENDING_FUTURE' ? 'CONFIRMED_MAKEUP_FUTURE' : 'CONFIRMED_MAKEUP_APPLIED');
+
+    const receipt = {
+      makeupMode: true,
+      makeupId: makeupId,
+      confirmCode: confirmCode,
+      requestId: requestId,
+      sessionId: hostSession.sessionId,
+      round: isHostRound2 ? 2 : 1,
+      classId: homeClassId,
+      homeClassId: homeClassId,
+      homeDate: homeDate,
+      hostClassId: hostClassId,
+      hostClassName: hostConfig.className,
+      lessonCode: lessonCode,
+      lessonTitle: lessonTitle,
+      studentId: studentId,
+      fullName: canonicalName,
+      status: finalStatus,
+      state: state,
+      time: timeStr,
+      distanceMeters: rawDist,
+      accuracyMeters: Math.round(accuracy),
+      source: 'MAKEUP_APP_' + hostClassId,
+      attendanceStats: updatedHomeStats
+    };
+
+    try {
+      cache.put('REQ_REC_' + requestId, JSON.stringify(receipt), 600);
+    } catch (e) {}
+
+    const dispHomeDate = /^\d{4}-\d{2}-\d{2}$/.test(homeDate)
+      ? (homeDate.slice(8, 10) + '/' + homeDate.slice(5, 7) + '/' + homeDate.slice(0, 4))
+      : homeDate;
+    responseObj = {
+      ok: true,
+      code: confirmCode,
+      params: {
+        hostClassId: hostClassId,
+        homeClassId: homeClassId,
+        homeDate: dispHomeDate,
+        lesson: lessonCode,
+        status: finalStatus,
+        time: timeStr,
+        dist: rawDist
+      },
+      receipt: receipt
+    };
+  } finally {
+    lock.releaseLock();
+  }
+  return jsonResponse(responseObj);
 }
 
 const QR_ENCODER_JS_ = 'var CCS_QR_ = (' + qrEncoderFactory_.toString() + ')();\n' +

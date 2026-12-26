@@ -1,9 +1,9 @@
 /**
  * ============================================================================
- * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.15.2)
+ * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.16.0)
  * ============================================================================
  */
-const CLIENT_APP_VERSION = '3.15.2';
+const CLIENT_APP_VERSION = '3.16.0';
 const DEFAULT_LECTURER_API = 'https://script.google.com/macros/s/AKfycbyzXVAiaDpcvV4e8upgie6-yM_p7GOgjF5RhP3wmii6Hnx4s5xQZaPweZiPtbBYpO8q/exec';
 const LEGACY_LECTURER_APIS = [
   'https://script.google.com/macros/s/AKfycbzZjnmd3XzGpdccZLPKzxRy84V9KTE8rdI3Y7oSFbZTfv_Fo9sfGbMDHmoG7_4itfmX/exec',
@@ -725,6 +725,14 @@ const I18N = {
     ONBOARD_CONFIRMED: "[HOÀN TẤT] Đã liên kết sinh viên: {name} ({id}).",
     CONFIRMED_PRESENT: "[THÀNH CÔNG] Ghi nhận CÓ MẶT lúc {time} (Khoảng cách: {dist}m).",
     CONFIRMED_LATE: "[THÀNH CÔNG] Ghi nhận ĐI TRỄ lúc {time} (Khoảng cách: {dist}m).",
+    CONFIRMED_MAKEUP_APPLIED: "[HỌC BÙ THÀNH CÔNG] Đã ghi nhận {status} tại lớp {hostClassId} lúc {time} ({dist}m) và tự động quy đổi về lớp {homeClassId} ngày {homeDate}.",
+    CONFIRMED_MAKEUP_FUTURE: "[ĐÃ LƯU HỌC BÙ TRƯỚC] Đã ghi nhận {status} tại lớp {hostClassId} lúc {time} ({dist}m). Sẽ tự động cộng vào lớp {homeClassId} ngày {homeDate}.",
+    ERR_MAKEUP_GROUP_MISMATCH: "[KHÔNG CÙNG MÔN] Chỉ được điểm danh học bù giữa các lớp cùng nhóm môn học.",
+    ERR_MAKEUP_SAME_CLASS: "[ĐÚNG LỚP GỐC] Bạn thuộc danh sách lớp này, hãy điểm danh bình thường.",
+    ERR_MAKEUP_ALREADY_PRESENT: "[ĐÃ CÓ MẶT] Bạn đã có mặt hoặc có phép ở lớp {classId} ngày {date}, không cần học bù.",
+    ERR_MAKEUP_DUPLICATE: "[TRÙNG HỌC BÙ] Buổi ngày {date} đã có bản ghi học bù hợp lệ tại lớp {hostClassId}.",
+    ERR_MAKEUP_DATE_REQUIRED: "[CHỌN NGÀY BÙ] Chưa có mã bài học cho buổi hôm nay. Vui lòng chọn ngày cần bù ở lớp gốc.",
+    ERR_MAKEUP_NOT_FOUND: "[KHÔNG TÌM THẤY] Không tìm thấy bản ghi học bù cần xử lý.",
     ALREADY_RECORDED: "[ĐÃ GHI NHẬN] Bạn đã điểm danh buổi này rồi (Trạng thái: {status} lúc {time}).",
     ERR_NOT_ON_ROSTER: "[LỖI] Không tìm thấy mã số sinh viên {id} trong danh sách lớp.",
     ERR_DEVICE_BOUND_OTHER: "[KHÓA THIẾT BỊ] Trình duyệt này đã được gắn cố định với một MSSV khác.",
@@ -1124,7 +1132,109 @@ const I18N = {
     tea_rules_field_totalSessions: "Tổng số buổi của môn",
     tea_rules_field_banScoreBelow: "Cấm thi khi điểm dưới",
     tea_rules_field_warnAbsMargin: "Cảnh báo khi cách ngưỡng vắng (buổi)",
-    tea_rules_field_warnScoreMargin: "Cảnh báo khi cách ngưỡng điểm (điểm)"
+    tea_rules_field_warnScoreMargin: "Cảnh báo khi cách ngưỡng điểm (điểm)",
+    stu_makeup_title: "Lịch học & Học bù",
+    stu_makeup_subtitle: "Xem phòng học mới nhất và buổi học bù",
+    stu_makeup_refresh_btn: "Cập nhật",
+    stu_makeup_tab_find: "Tìm buổi bù",
+    stu_makeup_tab_all: "Lịch các lớp",
+    aria_makeup_tablist: "Chế độ xem lịch học bù",
+    aria_makeup_lesson: "Chọn bài học cần học bù",
+    aria_makeup_range: "Lọc thời gian lịch học",
+    aria_makeup_class: "Lọc theo lớp học phần",
+    stu_makeup_absent_label: "Buổi bạn đang vắng (bấm để tìm lớp bù):",
+    stu_makeup_lesson_label: "Chọn bài học cần xem lịch bù:",
+    stu_makeup_lesson_opt_empty: "-- Chọn bài học --",
+    stu_makeup_range_week: "Tuần này",
+    stu_makeup_range_next: "Tuần tới",
+    stu_makeup_range_upcoming: "Sắp tới",
+    stu_makeup_range_all: "Tất cả",
+    stu_makeup_class_all: "Tất cả các lớp",
+    stu_makeup_loading: "Đang tải lịch phòng và bài học...",
+    stu_makeup_empty: "Chưa có dữ liệu lịch học bù từ giảng viên.",
+    stu_makeup_err: "Không tải được lịch học bù. Bấm Cập nhật để thử lại.",
+    stu_makeup_no_match: "Không có buổi học nào khớp bộ lọc hiện tại.",
+    stu_makeup_updated_at: "Cập nhật phòng: {time}",
+    stu_makeup_badge_own: "Lớp của bạn",
+    stu_makeup_badge_can_makeup: "Đi bù được",
+    stu_makeup_badge_today: "Hôm nay",
+    stu_makeup_badge_upcoming: "Sắp tới",
+    stu_makeup_badge_past: "Đã học",
+    stu_makeup_status_off: "Nghỉ",
+    stu_makeup_status_pending: "Chờ phòng",
+    stu_makeup_status_online: "Học online",
+    stu_makeup_status_changed: "Đổi phòng: {room}",
+    stu_makeup_room_label: "Phòng {room}",
+    stu_makeup_room_tba: "Đang xếp phòng",
+    stu_makeup_slot_label: "Tiết {slot}",
+    stu_makeup_view_btn: "Xem lịch bù",
+    stu_makeup_no_lesson_tag: "Chưa gắn tên bài",
+    stu_session_warn_mismatch: "Phiên thiết bị cần xác nhận lại khi lớp mở điểm danh. Hãy dùng đúng trình duyệt đã liên kết ban đầu.",
+    stu_ios_homescreen_tip: "iPhone: Bấm Chia sẻ -> Thêm vào MH chính để không bị mất liên kết sau 7 ngày nghỉ.",
+    stu_ios_homescreen_dismiss: "Đã hiểu",
+    stu_makeup_guest_own_label: "Đánh dấu lớp của bạn (không cần đăng nhập):",
+    stu_makeup_guest_own_none: "-- Chọn lớp của bạn (tùy chọn) --",
+    aria_makeup_guest_own: "Chọn lớp của bạn để đánh dấu",
+    stu_makeup_offline_cached: "Đang xem bản lưu offline (chưa kết nối được máy chủ).",
+    stu_makeup_room_src_err: "Chưa đọc được bảng phòng học ngoài; đang hiện phòng theo lịch gốc.",
+    stu_makeup_open_badge: "Lớp cùng môn đang mở phiên",
+    stu_makeup_mode_toggle: "Điểm danh học bù vào lớp {hostClassId}",
+    stu_makeup_mode_toggle_multi: "Điểm danh học bù vào lớp khác đang mở",
+    stu_makeup_host_label: "Lớp đang ngồi học bù:",
+    aria_makeup_host_select: "Chọn lớp đang ngồi học bù",
+    stu_makeup_credit_auto: "Bài hôm nay: {lesson} -> Quy đổi về {homeClassId} ({homeDate})",
+    stu_makeup_credit_future: "Bài hôm nay: {lesson} -> Học bù trước cho {homeClassId} ({homeDate})",
+    stu_makeup_target_date_label: "Chọn ngày cần bù ở lớp {homeClassId}:",
+    stu_makeup_target_date_empty: "-- Chọn ngày vắng / buổi cần bù --",
+    aria_makeup_target_date: "Chọn ngày cần bù ở lớp gốc",
+    stu_makeup_checkin_btn: "ĐIỂM DANH HỌC BÙ ({hostClassId})",
+    stu_makeup_checkin_r2_btn: "HỌC BÙ PHIÊN 2 ({hostClassId})",
+    stu_makeup_done_btn: "ĐÃ ĐIỂM DANH HỌC BÙ • {hostClassId}",
+    stu_makeup_need_target_date: "Vui lòng chọn ngày cần bù ở lớp gốc trước khi bấm điểm danh học bù.",
+    tea_makeup_guests_title: "SV học bù từ lớp khác ({count})",
+    tea_makeup_guest_from: "Từ {homeClassId} · bù {homeDate}",
+    tea_makeup_guest_p2_wait: "Chờ P2",
+    tea_makeup_guest_future: "Bù trước",
+    tea_makeup_guest_revoked: "Đã hủy",
+    tea_makeup_guest_reverted: "Thiếu P2",
+    tea_makeup_revoke_btn: "Hủy",
+    tea_makeup_revoke_confirm_title: "Hủy điểm danh học bù?",
+    tea_makeup_revoke_confirm_body: "Xác nhận hủy lượt học bù của {name} ({id}) từ lớp {homeClassId} (ngày {homeDate})? Kết quả quy đổi ở lớp gốc sẽ được thu hồi.",
+    tea_makeup_revoke_confirm_btn: "Xác nhận hủy",
+    tea_makeup_revoke_done: "Đã hủy lượt học bù của {id}.",
+    stu_makeup_pending_banner: "Đã học bù sớm: {dates} (chờ cộng khi lớp mở buổi)",
+    stu_makeup_pending_row_badge: "Bù sớm ({status} · {hostClassId})",
+    tea_add_makeup_btn: "+ Học bù",
+    tea_manual_makeup_title: "Ghi nhận SV học bù thủ công",
+    tea_manual_makeup_sid_label: "Mã số sinh viên (MSSV)",
+    tea_manual_makeup_sid_placeholder: "Nhập MSSV lớp khác...",
+    tea_manual_makeup_lookup_btn: "Tra cứu",
+    tea_manual_makeup_searching: "Đang tra cứu sinh viên...",
+    tea_manual_makeup_found: "{name} ({id})",
+    tea_manual_makeup_home_label: "Lớp gốc của sinh viên",
+    tea_manual_makeup_date_label: "Ngày cần tính bù ở lớp gốc",
+    tea_manual_makeup_date_auto: "Đề xuất theo bài hôm nay",
+    tea_manual_makeup_date_absent: "Buổi vắng",
+    tea_manual_makeup_date_upcoming: "Buổi sắp tới (bù sớm)",
+    tea_manual_makeup_date_custom_opt: "Chọn ngày khác...",
+    tea_manual_makeup_custom_date_label: "Ngày tùy chọn (lớp gốc)",
+    tea_manual_makeup_status_legend: "Trạng thái tính bù",
+    tea_manual_makeup_status_p: "Có mặt (P)",
+    tea_manual_makeup_status_l: "Đi trễ (L)",
+    tea_manual_makeup_note_label: "Ghi chú (không bắt buộc)",
+    tea_manual_makeup_note_placeholder: "VD: Điện thoại hết pin / GPS lỗi...",
+    tea_manual_makeup_save_btn: "Ghi nhận học bù",
+    tea_manual_makeup_need_lookup: "Vui lòng tra cứu MSSV hợp lệ trước khi lưu.",
+    tea_manual_makeup_need_date: "Vui lòng chọn ngày cần tính bù.",
+    tea_manual_makeup_saved: "Đã ghi nhận học bù ({status}) cho {name} ({id}) -> {homeClassId} ngày {homeDate}.",
+    tea_manual_makeup_diff_group_tag: "khác nhóm môn",
+    stu_wd_0: "CN",
+    stu_wd_1: "T2",
+    stu_wd_2: "T3",
+    stu_wd_3: "T4",
+    stu_wd_4: "T5",
+    stu_wd_5: "T6",
+    stu_wd_6: "T7"
   },
   en: {
     app_title: "ClassCheck — Location Attendance System",
@@ -1184,6 +1294,14 @@ const I18N = {
     ONBOARD_CONFIRMED: "[LINKED] Student verified: {name} ({id}).",
     CONFIRMED_PRESENT: "[CONFIRMED] Recorded PRESENT at {time} (Distance: {dist}m).",
     CONFIRMED_LATE: "[CONFIRMED] Recorded LATE at {time} (Distance: {dist}m).",
+    CONFIRMED_MAKEUP_APPLIED: "[MAKE-UP CONFIRMED] Recorded {status} in {hostClassId} at {time} ({dist}m) and auto-credited to {homeClassId} ({homeDate}).",
+    CONFIRMED_MAKEUP_FUTURE: "[ADVANCE MAKE-UP SAVED] Recorded {status} in {hostClassId} at {time} ({dist}m). Will auto-apply to {homeClassId} on {homeDate}.",
+    ERR_MAKEUP_GROUP_MISMATCH: "[COURSE MISMATCH] Make-up check-in is only allowed between classes in the same course group.",
+    ERR_MAKEUP_SAME_CLASS: "[OWN CLASS] You are enrolled in this class; please check in normally.",
+    ERR_MAKEUP_ALREADY_PRESENT: "[ALREADY PRESENT] You already have attendance on {date} in {classId}.",
+    ERR_MAKEUP_DUPLICATE: "[DUPLICATE MAKE-UP] {date} already has an active make-up record from {hostClassId}.",
+    ERR_MAKEUP_DATE_REQUIRED: "[SELECT TARGET DATE] No lesson code is mapped for today's host class. Please choose the home-class date to make up.",
+    ERR_MAKEUP_NOT_FOUND: "[NOT FOUND] Make-up record not found.",
     ALREADY_RECORDED: "[RECORDED] Attendance already logged ({status} at {time}).",
     ERR_NOT_ON_ROSTER: "[ERROR] Student ID {id} was not found on the class roster.",
     ERR_DEVICE_BOUND_OTHER: "[DEVICE LOCKED] This browser is already bound to another Student ID.",
@@ -1583,7 +1701,109 @@ const I18N = {
     tea_rules_field_totalSessions: "Total sessions",
     tea_rules_field_banScoreBelow: "Ban when score below",
     tea_rules_field_warnAbsMargin: "Warn within (absences)",
-    tea_rules_field_warnScoreMargin: "Warn within (points)"
+    tea_rules_field_warnScoreMargin: "Warn within (points)",
+    stu_makeup_title: "Class Schedule & Make-up",
+    stu_makeup_subtitle: "Check updated rooms and make-up sessions",
+    stu_makeup_refresh_btn: "Refresh",
+    stu_makeup_tab_find: "Find Make-up",
+    stu_makeup_tab_all: "All Classes",
+    aria_makeup_tablist: "Make-up schedule views",
+    aria_makeup_lesson: "Select lesson to make up",
+    aria_makeup_range: "Filter schedule range",
+    aria_makeup_class: "Filter by class section",
+    stu_makeup_absent_label: "Your missed sessions (tap to find make-up):",
+    stu_makeup_lesson_label: "Choose a lesson to find make-up sessions:",
+    stu_makeup_lesson_opt_empty: "-- Select a lesson --",
+    stu_makeup_range_week: "This week",
+    stu_makeup_range_next: "Next week",
+    stu_makeup_range_upcoming: "Upcoming",
+    stu_makeup_range_all: "All dates",
+    stu_makeup_class_all: "All classes",
+    stu_makeup_loading: "Loading rooms and lesson schedule...",
+    stu_makeup_empty: "No make-up schedule published yet.",
+    stu_makeup_err: "Could not load make-up schedule. Tap Refresh to retry.",
+    stu_makeup_no_match: "No sessions match the current filter.",
+    stu_makeup_updated_at: "Rooms updated: {time}",
+    stu_makeup_badge_own: "Your class",
+    stu_makeup_badge_can_makeup: "Make-up option",
+    stu_makeup_badge_today: "Today",
+    stu_makeup_badge_upcoming: "Upcoming",
+    stu_makeup_badge_past: "Past",
+    stu_makeup_status_off: "No class",
+    stu_makeup_status_pending: "Room TBA",
+    stu_makeup_status_online: "Online",
+    stu_makeup_status_changed: "Room changed: {room}",
+    stu_makeup_room_label: "Room {room}",
+    stu_makeup_room_tba: "Room TBA",
+    stu_makeup_slot_label: "Periods {slot}",
+    stu_makeup_view_btn: "Find make-up",
+    stu_makeup_no_lesson_tag: "Lesson unlisted",
+    stu_session_warn_mismatch: "Device session needs re-verification on next open check-in. Keep using your original browser.",
+    stu_ios_homescreen_tip: "iPhone: Tap Share -> Add to Home Screen so Safari keeps your link after a 7-day break.",
+    stu_ios_homescreen_dismiss: "Got it",
+    stu_makeup_guest_own_label: "Highlight your class (no sign-in required):",
+    stu_makeup_guest_own_none: "-- Choose your class (optional) --",
+    aria_makeup_guest_own: "Select your class to highlight",
+    stu_makeup_offline_cached: "Showing cached offline schedule (server unreachable).",
+    stu_makeup_room_src_err: "External room feed unavailable; showing base schedule rooms.",
+    stu_makeup_open_badge: "Sibling class session open",
+    stu_makeup_mode_toggle: "Check in for make-up in {hostClassId}",
+    stu_makeup_mode_toggle_multi: "Check in for make-up in another open class",
+    stu_makeup_host_label: "Host class you are attending:",
+    aria_makeup_host_select: "Select host class for make-up",
+    stu_makeup_credit_auto: "Today's lesson: {lesson} -> Credits {homeClassId} ({homeDate})",
+    stu_makeup_credit_future: "Today's lesson: {lesson} -> Advance make-up for {homeClassId} ({homeDate})",
+    stu_makeup_target_date_label: "Choose date to make up in {homeClassId}:",
+    stu_makeup_target_date_empty: "-- Select missed / target date --",
+    aria_makeup_target_date: "Select home-class date to make up",
+    stu_makeup_checkin_btn: "MAKE-UP CHECK-IN ({hostClassId})",
+    stu_makeup_checkin_r2_btn: "MAKE-UP ROUND 2 ({hostClassId})",
+    stu_makeup_done_btn: "MAKE-UP RECORDED • {hostClassId}",
+    stu_makeup_need_target_date: "Please select the home-class date to make up before checking in.",
+    tea_makeup_guests_title: "Make-up guests from other classes ({count})",
+    tea_makeup_guest_from: "From {homeClassId} · for {homeDate}",
+    tea_makeup_guest_p2_wait: "Awaiting P2",
+    tea_makeup_guest_future: "Advance",
+    tea_makeup_guest_revoked: "Revoked",
+    tea_makeup_guest_reverted: "Missed P2",
+    tea_makeup_revoke_btn: "Revoke",
+    tea_makeup_revoke_confirm_title: "Revoke make-up check-in?",
+    tea_makeup_revoke_confirm_body: "Revoke make-up attendance for {name} ({id}) from {homeClassId} ({homeDate})? Any credited mark in their home class will be reverted.",
+    tea_makeup_revoke_confirm_btn: "Confirm Revoke",
+    tea_makeup_revoke_done: "Revoked make-up record for {id}.",
+    stu_makeup_pending_banner: "Advance make-up recorded: {dates} (auto-credited on class day)",
+    stu_makeup_pending_row_badge: "Advance ({status} · {hostClassId})",
+    tea_add_makeup_btn: "+ Make-up",
+    tea_manual_makeup_title: "Record Make-up Student Manually",
+    tea_manual_makeup_sid_label: "Student ID",
+    tea_manual_makeup_sid_placeholder: "Enter student ID from another class...",
+    tea_manual_makeup_lookup_btn: "Look up",
+    tea_manual_makeup_searching: "Looking up student...",
+    tea_manual_makeup_found: "{name} ({id})",
+    tea_manual_makeup_home_label: "Student's home class",
+    tea_manual_makeup_date_label: "Home-class date to credit",
+    tea_manual_makeup_date_auto: "Suggested for today's lesson",
+    tea_manual_makeup_date_absent: "Missed session",
+    tea_manual_makeup_date_upcoming: "Upcoming (advance make-up)",
+    tea_manual_makeup_date_custom_opt: "Pick another date...",
+    tea_manual_makeup_custom_date_label: "Custom home-class date",
+    tea_manual_makeup_status_legend: "Attendance status",
+    tea_manual_makeup_status_p: "Present (P)",
+    tea_manual_makeup_status_l: "Late (L)",
+    tea_manual_makeup_note_label: "Note (optional)",
+    tea_manual_makeup_note_placeholder: "e.g., Phone battery dead / GPS issue...",
+    tea_manual_makeup_save_btn: "Record Make-up",
+    tea_manual_makeup_need_lookup: "Please look up a valid student ID before saving.",
+    tea_manual_makeup_need_date: "Please choose the target home-class date.",
+    tea_manual_makeup_saved: "Recorded make-up ({status}) for {name} ({id}) -> {homeClassId} on {homeDate}.",
+    tea_manual_makeup_diff_group_tag: "different course group",
+    stu_wd_0: "Sun",
+    stu_wd_1: "Mon",
+    stu_wd_2: "Tue",
+    stu_wd_3: "Wed",
+    stu_wd_4: "Thu",
+    stu_wd_5: "Fri",
+    stu_wd_6: "Sat"
   }
 };
 
@@ -2094,6 +2314,16 @@ function getStudentProfiles() {
   return {};
 }
 
+function requestPersistentStudentStorage_() {
+  try {
+    if (window._ccsPersistRequested) return;
+    window._ccsPersistRequested = true;
+    if (navigator && navigator.storage && typeof navigator.storage.persist === 'function') {
+      navigator.storage.persist().catch(() => {});
+    }
+  } catch (e) {}
+}
+
 function saveStudentProfile(instId, profileObj) {
   if (profileObj && Array.isArray(profileObj.enrolledClasses)) {
     profileObj.enrolledClasses = profileObj.enrolledClasses.filter(
@@ -2112,6 +2342,7 @@ function saveStudentProfile(instId, profileObj) {
     cc_student_profiles: serialized,
     cc_active_inst: instId
   });
+  requestPersistentStudentStorage_();
 }
 
 function getTeacherAuth() {
@@ -2592,12 +2823,21 @@ function closeAppModal(force = false) {
   syncModalBackgroundInert_();
   restoreModalFocus_(appModalReturnFocusEl);
   appModalReturnFocusEl = null;
+  const bodyEl = document.getElementById('app-modal-body');
+  if (bodyEl) bodyEl.textContent = '';
+  const modalStatusEl = document.getElementById('app-modal-inline-status');
+  if (modalStatusEl) {
+    modalStatusEl.classList.add('hidden');
+    modalStatusEl.textContent = '';
+  }
+  if (typeof teaManualMakeupLookupState !== 'undefined') teaManualMakeupLookupState = null;
   const cardEl = document.getElementById('app-modal-card');
   if (cardEl) cardEl.classList.remove('modal-wide');
   const extraBtn = document.getElementById('app-modal-extra');
   if (extraBtn) {
     extraBtn.classList.add('hidden');
     extraBtn.disabled = false;
+    extraBtn.onclick = null;
   }
   const cancelBtn = document.getElementById('app-modal-cancel');
   if (cancelBtn) cancelBtn.disabled = false;
@@ -2606,6 +2846,7 @@ function closeAppModal(force = false) {
     confirmBtn.classList.remove('hidden');
     confirmBtn.disabled = false;
     confirmBtn.className = 'btn btn-primary';
+    confirmBtn.onclick = null;
   }
   if (typeof window !== 'undefined' && window._pendingReloadVersion && typeof maybeScheduleSilentVersionReload_ === 'function') {
     maybeScheduleSilentVersionReload_(window._pendingReloadVersion);
@@ -2672,10 +2913,15 @@ function closeConfirmModal(force = false) {
   syncModalBackgroundInert_();
   restoreModalFocus_(confirmModalReturnFocusEl);
   confirmModalReturnFocusEl = null;
+  const bodyEl = document.getElementById('confirm-modal-body');
+  if (bodyEl) bodyEl.textContent = '';
   const cancelBtn = document.getElementById('confirm-modal-cancel');
   if (cancelBtn) cancelBtn.disabled = false;
   const confirmBtn = document.getElementById('confirm-modal-ok');
-  if (confirmBtn) confirmBtn.disabled = false;
+  if (confirmBtn) {
+    confirmBtn.disabled = false;
+    confirmBtn.onclick = null;
+  }
   if (typeof window !== 'undefined' && window._pendingReloadVersion && typeof maybeScheduleSilentVersionReload_ === 'function') {
     maybeScheduleSilentVersionReload_(window._pendingReloadVersion);
   }
@@ -3160,6 +3406,9 @@ function toggleLanguage() {
   safeSetLocal('cc_lang', currentLang);
   applyLanguage();
   if (typeof renderStudentCourseSelectors === 'function') renderStudentCourseSelectors();
+  if (typeof renderStudentMakeupScheduleUI === 'function') renderStudentMakeupScheduleUI();
+  if (typeof renderStudentMakeupCheckInPanel_ === 'function') renderStudentMakeupCheckInPanel_();
+  if (typeof renderTeacherMakeupGuests === 'function') renderTeacherMakeupGuests();
   if (typeof onAdvStudentGpsToggle === 'function') onAdvStudentGpsToggle();
   if (typeof teacherState !== 'undefined' && teacherState && typeof applyTeacherState === 'function') {
     applyTeacherState(teacherState, false);

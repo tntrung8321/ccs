@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * LECTURER CONTROLLER (js/teacher.js — v3.15.2)
+ * LECTURER CONTROLLER (js/teacher.js — v3.16.0)
  *  - Sheet-Based Rotating 6-Digit Session Code & Master Key Authentication
  *  - Zero-Flicker Session & Class Restoration on Browser Refresh (F5)
  *  - Real-Time Class Auto-Selection (Google Calendar + Period Slots 123/456/789/10-12/13-15)
@@ -131,6 +131,10 @@ function stopAllTeacherTimers() {
   }
   stopTeacherPin10sProjectorLoop();
   teacherPin10sClockSyncedForSesId = '';
+  teaManualMakeupLookupState = null;
+  pendingManualMarks = {};
+  expandedP2DetailStudentIds = {};
+  if (centerModalState) closeCenterModal(true);
 }
 
 function stopTeacherPin10sProjectorLoop() {
@@ -628,6 +632,7 @@ async function applyTeacherState(state, isFromCache = false, legacyIsFromCache =
   setupTeacherCountdown(ses, Boolean(activeCfg));
   syncRosterVisibilityButtonUI();
   renderTeacherRoster();
+  renderTeacherMakeupGuests();
   renderAnchorAlert();
   updateCenterBtnPlacement();
   renderTeacherCourseProgressStrip(activeCfg, ses);
@@ -1193,6 +1198,9 @@ function openCenterModalForSelectedClass() {
 function openCenterModal(opts) {
   const modal = document.getElementById('center-modal');
   if (!modal) return;
+  if (centerModalState && centerModalState.map) {
+    try { centerModalState.map.remove(); } catch (e) {}
+  }
   centerModalState = {
     classId: opts.classId, first: Boolean(opts.first), onDone: opts.onDone || null,
     lat: null, lng: null, source: '', gps: null, map: null, marker: null, busy: false
@@ -2131,6 +2139,375 @@ async function copyPresentStudentsList() {
 
 function copyPresentStudentsToClipboard() {
   return copyPresentStudentsList();
+}
+
+function renderTeacherMakeupGuests() {
+  const box = document.getElementById('tea-makeup-guests-box');
+  if (!box) return;
+  const guests = (teacherState && Array.isArray(teacherState.makeupGuests)) ? teacherState.makeupGuests : [];
+  if (!selectedTeacherClassId || guests.length === 0) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  const rowsHtml = guests.map(g => {
+    const isRevoked = g.state === 'REVOKED_TEACHER';
+    const isRevertedP2 = g.state === 'REVERTED_P2';
+    const isFuture = g.state === 'PENDING_FUTURE';
+    let pillCls = 'pill-p';
+    let pillText = g.finalStatus || 'P';
+    if (isRevoked) {
+      pillCls = 'pill-off';
+      pillText = t('tea_makeup_guest_revoked');
+    } else if (isRevertedP2) {
+      pillCls = 'pill-off';
+      pillText = t('tea_makeup_guest_reverted');
+    } else if (g.p2Pending) {
+      pillCls = 'pill-wait';
+      pillText = t('tea_makeup_guest_p2_wait');
+    } else if (g.finalStatus === 'L') {
+      pillCls = 'pill-l';
+      pillText = 'L';
+    }
+    const futureBadge = (!isRevoked && !isRevertedP2 && isFuture)
+      ? `<span class="tea-makeup-pill pill-wait">${escapeHtml(t('tea_makeup_guest_future'))}</span>`
+      : '';
+    const lessonTag = g.lessonCode ? ` · ${escapeHtml(g.lessonCode)}` : '';
+    const dispHomeDate = typeof formatDisplayDateFromKey === 'function'
+      ? formatDisplayDateFromKey(g.homeDate || '')
+      : (g.homeDate || '');
+    const fromText = t('tea_makeup_guest_from', { homeClassId: g.homeClassId, homeDate: dispHomeDate });
+    const displayName = showRosterNames ? g.fullName : `***${String(g.studentId || '').slice(-3)}`;
+    const revokeBtnHtml = isRevoked
+      ? ''
+      : `<button type="button" class="btn btn-outline-danger btn-sm" onclick="promptTeacherRevokeMakeup('${escapeHtml(g.makeupId)}')">${escapeHtml(t('tea_makeup_revoke_btn'))}</button>`;
+
+    return `
+      <div class="tea-makeup-guest-row${isRevoked ? ' is-revoked' : ''}">
+        <div class="tea-makeup-guest-info">
+          <div class="tea-makeup-guest-name">${escapeHtml(displayName)} <span class="tea-makeup-guest-meta">(${escapeHtml(g.studentId)})</span></div>
+          <div class="tea-makeup-guest-meta">${escapeHtml(fromText)}${lessonTag}</div>
+        </div>
+        <div class="tea-makeup-guest-actions">
+          ${futureBadge}
+          <span class="tea-makeup-pill ${pillCls}">${escapeHtml(pillText)}</span>
+          ${revokeBtnHtml}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="tea-makeup-guests-header">${escapeHtml(t('tea_makeup_guests_title', { count: guests.length }))}</div>
+    <div class="tea-makeup-guests-list">${rowsHtml}</div>
+  `;
+  box.classList.remove('hidden');
+}
+
+function promptTeacherRevokeMakeup(makeupId) {
+  const guests = (teacherState && Array.isArray(teacherState.makeupGuests)) ? teacherState.makeupGuests : [];
+  const g = guests.find(item => item && item.makeupId === makeupId);
+  if (!g) return;
+  const dispHomeDate = typeof formatDisplayDateFromKey === 'function'
+    ? formatDisplayDateFromKey(g.homeDate || '')
+    : (g.homeDate || '');
+  openConfirmModal(
+    t('tea_makeup_revoke_confirm_title'),
+    t('tea_makeup_revoke_confirm_body', {
+      name: g.fullName,
+      id: g.studentId,
+      homeClassId: g.homeClassId,
+      homeDate: dispHomeDate
+    }),
+    t('tea_makeup_revoke_confirm_btn'),
+    async () => { await teacherRevokeMakeupGuest(makeupId, g.studentId); }
+  );
+}
+
+async function teacherRevokeMakeupGuest(makeupId, studentId) {
+  const auth = getTeacherAuth();
+  if (!auth || !selectedTeacherClassId || !makeupId) return;
+  const res = await callBackend(auth.apiUrl, {
+    action: 'TEACHER_REVOKE_MAKEUP',
+    teacherToken: auth.token,
+    classId: selectedTeacherClassId,
+    makeupId: makeupId,
+    requestId: 'MKP_REV_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)
+  }, 1);
+  if (res && res.ok) {
+    teacherState = res;
+    renderTeacherMakeupGuests();
+    showStatus(t('tea_makeup_revoke_done', { id: studentId || makeupId }), 'warn', 'tea-session-inline-status');
+  } else {
+    showStatus(formatServerMessage(res ? res.code : 'ERR_NETWORK', res ? res.params : {}, res ? res.message : ''), 'err', 'tea-session-inline-status');
+  }
+}
+
+let teaManualMakeupLookupState = null;
+
+function openTeacherManualMakeupModal() {
+  if (!selectedTeacherClassId) {
+    showStatus(t('tea_select_class_first'), 'warn', 'tea-session-inline-status');
+    return;
+  }
+  teaManualMakeupLookupState = null;
+  const htmlBody = `
+    <form id="form-tea-manual-makeup" class="manual-makeup-form" method="post" onsubmit="event.preventDefault();submitTeacherManualMakeupModal();">
+      <div class="manual-makeup-field">
+        <label for="inp-tea-makeup-sid">${escapeHtml(t('tea_manual_makeup_sid_label'))}</label>
+        <div class="manual-makeup-lookup-row">
+          <input type="text" id="inp-tea-makeup-sid" name="studentId" inputmode="numeric" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" placeholder="${escapeHtml(t('tea_manual_makeup_sid_placeholder'))}" oninput="onTeaManualMakeupSidInput()" onkeydown="onTeaManualMakeupSidKeydown(event)" />
+          <button type="button" id="btn-tea-makeup-lookup" class="btn btn-outline btn-sm" onclick="lookupTeacherManualMakeupStudent()">${escapeHtml(t('tea_manual_makeup_lookup_btn'))}</button>
+        </div>
+        <div id="tea-makeup-lookup-result" class="manual-makeup-found hidden" role="status" aria-live="polite"></div>
+      </div>
+
+      <div id="tea-makeup-details-fields" class="manual-makeup-details hidden">
+        <div class="manual-makeup-field">
+          <label for="sel-tea-makeup-home">${escapeHtml(t('tea_manual_makeup_home_label'))}</label>
+          <select id="sel-tea-makeup-home" name="homeClassId" onchange="onTeaManualMakeupHomeChange()"></select>
+        </div>
+
+        <div class="manual-makeup-field">
+          <label for="sel-tea-makeup-date">${escapeHtml(t('tea_manual_makeup_date_label'))}</label>
+          <select id="sel-tea-makeup-date" name="homeDate" onchange="onTeaManualMakeupDateChange()"></select>
+        </div>
+
+        <div id="tea-makeup-custom-date-wrap" class="manual-makeup-field hidden">
+          <label for="inp-tea-makeup-custom-date">${escapeHtml(t('tea_manual_makeup_custom_date_label'))}</label>
+          <input type="date" id="inp-tea-makeup-custom-date" name="customHomeDate" />
+        </div>
+
+        <fieldset class="manual-makeup-status-fieldset">
+          <legend>${escapeHtml(t('tea_manual_makeup_status_legend'))}</legend>
+          <div class="manual-makeup-radio-row">
+            <label class="manual-makeup-radio-opt" for="rad-tea-makeup-p">
+              <input type="radio" id="rad-tea-makeup-p" name="teaManualMakeupStatus" value="P" checked />
+              <span>${escapeHtml(t('tea_manual_makeup_status_p'))}</span>
+            </label>
+            <label class="manual-makeup-radio-opt" for="rad-tea-makeup-l">
+              <input type="radio" id="rad-tea-makeup-l" name="teaManualMakeupStatus" value="L" />
+              <span>${escapeHtml(t('tea_manual_makeup_status_l'))}</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="manual-makeup-field">
+          <label for="inp-tea-makeup-note">${escapeHtml(t('tea_manual_makeup_note_label'))}</label>
+          <input type="text" id="inp-tea-makeup-note" name="note" maxlength="80" placeholder="${escapeHtml(t('tea_manual_makeup_note_placeholder'))}" />
+        </div>
+      </div>
+    </form>
+  `;
+
+  openAppModal(
+    t('tea_manual_makeup_title'),
+    '',
+    t('tea_manual_makeup_save_btn'),
+    submitTeacherManualMakeupModal,
+    { htmlBody, keepOpenOnConfirm: true }
+  );
+  const sidEl = document.getElementById('inp-tea-makeup-sid');
+  if (sidEl && typeof sidEl.focus === 'function') {
+    setTimeout(() => { try { sidEl.focus(); } catch (e) {} }, 20);
+  }
+}
+
+function onTeaManualMakeupSidInput() {
+  const sidEl = document.getElementById('inp-tea-makeup-sid');
+  if (sidEl) sidEl.removeAttribute('aria-invalid');
+  const modalStatus = document.getElementById('app-modal-inline-status');
+  if (modalStatus) modalStatus.classList.add('hidden');
+  if (teaManualMakeupLookupState && sidEl && sidEl.value.trim().toUpperCase() !== teaManualMakeupLookupState.studentId) {
+    teaManualMakeupLookupState = null;
+    const det = document.getElementById('tea-makeup-details-fields');
+    const foundEl = document.getElementById('tea-makeup-lookup-result');
+    if (det) det.classList.add('hidden');
+    if (foundEl) foundEl.classList.add('hidden');
+  }
+}
+
+function onTeaManualMakeupSidKeydown(event) {
+  if (!event || event.key !== 'Enter') return;
+  event.preventDefault();
+  if (event.isComposing || event.keyCode === 229) return;
+  lookupTeacherManualMakeupStudent();
+}
+
+async function lookupTeacherManualMakeupStudent() {
+  const auth = getTeacherAuth();
+  const sidEl = document.getElementById('inp-tea-makeup-sid');
+  const btnLookup = document.getElementById('btn-tea-makeup-lookup');
+  const foundEl = document.getElementById('tea-makeup-lookup-result');
+  const detEl = document.getElementById('tea-makeup-details-fields');
+  if (!auth || !selectedTeacherClassId || !sidEl) return;
+
+  const sid = sidEl.value.trim().toUpperCase();
+  if (!sid) {
+    sidEl.setAttribute('aria-invalid', 'true');
+    sidEl.focus();
+    showStatus(t('tea_manual_makeup_need_lookup'), 'warn', 'app-modal-inline-status');
+    return;
+  }
+
+  if (btnLookup) btnLookup.disabled = true;
+  showStatus(t('tea_manual_makeup_searching'), 'warn', 'app-modal-inline-status');
+
+  try {
+    const res = await callBackend(auth.apiUrl, {
+      action: 'TEACHER_LOOKUP_MAKEUP_STUDENT',
+      teacherToken: auth.token,
+      hostClassId: selectedTeacherClassId,
+      studentId: sid
+    }, 1);
+
+    if (!res || !res.ok || !Array.isArray(res.homeClasses) || res.homeClasses.length === 0) {
+      teaManualMakeupLookupState = null;
+      sidEl.setAttribute('aria-invalid', 'true');
+      if (detEl) detEl.classList.add('hidden');
+      if (foundEl) foundEl.classList.add('hidden');
+      showStatus(formatServerMessage(res ? res.code : 'ERR_NETWORK', res ? res.params : {}, res ? res.message : ''), 'err', 'app-modal-inline-status');
+      return;
+    }
+
+    teaManualMakeupLookupState = res;
+    sidEl.removeAttribute('aria-invalid');
+    const modalStatus = document.getElementById('app-modal-inline-status');
+    if (modalStatus) modalStatus.classList.add('hidden');
+
+    if (foundEl) {
+      foundEl.textContent = t('tea_manual_makeup_found', { name: res.fullName, id: res.studentId });
+      foundEl.classList.remove('hidden');
+    }
+
+    const selHome = document.getElementById('sel-tea-makeup-home');
+    if (selHome) {
+      selHome.innerHTML = res.homeClasses.map(hc => {
+        const diffTag = hc.sameGroup ? '' : ` (${t('tea_manual_makeup_diff_group_tag')})`;
+        return `<option value="${escapeHtml(hc.classId)}">${escapeHtml(hc.classId + diffTag)}</option>`;
+      }).join('');
+    }
+    if (detEl) detEl.classList.remove('hidden');
+    onTeaManualMakeupHomeChange();
+  } finally {
+    if (btnLookup) btnLookup.disabled = false;
+  }
+}
+
+function onTeaManualMakeupHomeChange() {
+  if (!teaManualMakeupLookupState) return;
+  const selHome = document.getElementById('sel-tea-makeup-home');
+  const selDate = document.getElementById('sel-tea-makeup-date');
+  if (!selHome || !selDate) return;
+
+  const hc = (teaManualMakeupLookupState.homeClasses || []).find(c => c.classId === selHome.value) || teaManualMakeupLookupState.homeClasses[0];
+  if (!hc) return;
+
+  const opts = Array.isArray(hc.dateOptions) ? hc.dateOptions : [];
+  const kindLabel = (k) => {
+    if (k === 'AUTO' || k === 'AUTO_ABSENT') return t('tea_manual_makeup_date_auto');
+    if (k === 'ABSENT') return t('tea_manual_makeup_date_absent');
+    return t('tea_manual_makeup_date_upcoming');
+  };
+
+  selDate.innerHTML = opts.map(o => {
+    const dispD = typeof formatDisplayDateFromKey === 'function' ? formatDisplayDateFromKey(o.date) : o.date;
+    const lessonPart = o.lessonCode ? ` · ${o.lessonCode}` : '';
+    return `<option value="${escapeHtml(o.date)}">${escapeHtml(dispD + lessonPart + ' — ' + kindLabel(o.kind))}</option>`;
+  }).concat([
+    `<option value="__CUSTOM__">${escapeHtml(t('tea_manual_makeup_date_custom_opt'))}</option>`
+  ]).join('');
+
+  if (hc.suggestedDate && opts.some(o => o.date === hc.suggestedDate)) {
+    selDate.value = hc.suggestedDate;
+  } else if (opts.length > 0) {
+    selDate.value = opts[0].date;
+  } else {
+    selDate.value = '__CUSTOM__';
+  }
+  onTeaManualMakeupDateChange();
+}
+
+function onTeaManualMakeupDateChange() {
+  const selDate = document.getElementById('sel-tea-makeup-date');
+  const customWrap = document.getElementById('tea-makeup-custom-date-wrap');
+  const customInp = document.getElementById('inp-tea-makeup-custom-date');
+  if (!selDate || !customWrap) return;
+  const isCustom = selDate.value === '__CUSTOM__';
+  customWrap.classList.toggle('hidden', !isCustom);
+  if (isCustom && customInp && !customInp.value) {
+    customInp.value = (teaManualMakeupLookupState && teaManualMakeupLookupState.hostDate) || getTeacherClassroomToolDayKey_();
+  }
+}
+
+async function submitTeacherManualMakeupModal() {
+  const auth = getTeacherAuth();
+  if (!auth || !selectedTeacherClassId) return;
+
+  const sidEl = document.getElementById('inp-tea-makeup-sid');
+  if (!teaManualMakeupLookupState) {
+    if (sidEl && sidEl.value.trim()) {
+      await lookupTeacherManualMakeupStudent();
+    }
+    if (!teaManualMakeupLookupState) {
+      if (sidEl) {
+        sidEl.setAttribute('aria-invalid', 'true');
+        sidEl.focus();
+      }
+      showStatus(t('tea_manual_makeup_need_lookup'), 'warn', 'app-modal-inline-status');
+      return;
+    }
+  }
+
+  const selHome = document.getElementById('sel-tea-makeup-home');
+  const selDate = document.getElementById('sel-tea-makeup-date');
+  const customInp = document.getElementById('inp-tea-makeup-custom-date');
+  const noteInp = document.getElementById('inp-tea-makeup-note');
+  const statusRad = document.querySelector('input[name="teaManualMakeupStatus"]:checked');
+
+  const homeClassId = selHome ? selHome.value : '';
+  const homeDate = (selDate && selDate.value === '__CUSTOM__')
+    ? (customInp ? customInp.value.trim() : '')
+    : (selDate ? selDate.value.trim() : '');
+  const statusVal = statusRad ? statusRad.value : 'P';
+  const noteVal = noteInp ? noteInp.value.trim() : '';
+
+  if (!homeClassId || !/^\d{4}-\d{2}-\d{2}$/.test(homeDate)) {
+    showStatus(t('tea_manual_makeup_need_date'), 'warn', 'app-modal-inline-status');
+    if (selDate) selDate.focus();
+    return;
+  }
+
+  const studentId = teaManualMakeupLookupState.studentId;
+  const fullName = teaManualMakeupLookupState.fullName || studentId;
+  const res = await callBackend(auth.apiUrl, {
+    action: 'TEACHER_MANUAL_MAKEUP',
+    teacherToken: auth.token,
+    classId: selectedTeacherClassId,
+    studentId: studentId,
+    homeClassId: homeClassId,
+    homeDate: homeDate,
+    status: statusVal,
+    note: noteVal,
+    requestId: 'MKP_MAN_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)
+  }, 1);
+
+  if (res && res.ok) {
+    teacherState = res;
+    renderTeacherMakeupGuests();
+    closeAppModal(true);
+    const dispD = typeof formatDisplayDateFromKey === 'function' ? formatDisplayDateFromKey(homeDate) : homeDate;
+    showStatus(t('tea_manual_makeup_saved', {
+      status: statusVal,
+      name: fullName,
+      id: studentId,
+      homeClassId: homeClassId,
+      homeDate: dispD
+    }), 'success', 'tea-session-inline-status');
+  } else {
+    showStatus(formatServerMessage(res ? res.code : 'ERR_NETWORK', res ? res.params : {}, res ? res.message : ''), 'err', 'app-modal-inline-status');
+  }
 }
 
 function getTeacherClassroomToolDayKey_() {
@@ -3769,6 +4146,7 @@ function toggleRosterVisibility() {
   showRosterNames = !showRosterNames;
   syncRosterVisibilityButtonUI();
   renderTeacherRoster();
+  renderTeacherMakeupGuests();
 }
 
 function startTeacherPolling() {
