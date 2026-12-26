@@ -2,6 +2,14 @@
 
 ## ENGLISH VERSION
 
+### Version `v3.16.1` — *Sheet-Level Schedule Source Config Fallback & Real-Data Parser Hardening*
+* **Universal `Lesson_Schedule!K2:L10` Config Fallback (`code3.16.1.text`)**:
+  * Added `readLessonScheduleSheetConfig_(ss)` fallback in `readExternalRoomOverrides_` and `syncLessonScheduleFromSources_` (priority: `ScriptProperties` first, falling back to `Lesson_Schedule!K2:L10` `Config_Key | Config_Value`) so lecturers can inspect or edit `ROOM_SOURCE_SHEET_ID`, `ROOM_SOURCE_TAB`, and `LESSON_SOURCE_MAP_V1` transparently directly on the Master Sheet without losing configuration across menu syncs (columns `A:I` only cleared).
+* **Real-Sheet Parser Hardening (`code3.16.1.text`, `test-makeup-schedule.js`)**:
+  * Excluded holiday make-up notes (`bù nghỉ`) from triggering false `OFF` status on `FINAL REVIEW 3`, split `MIDTERM_REVIEW` from `MIDTERM`, and added header start-year + Dec-to-Jan rollover tracking in `parseClassFolderSheetRows_`.
+* **Version Bump (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.16.1.text`)**:
+  * Synchronized version to `3.16.1` (`?v=3.16.1`, `SYSTEM_VERSION = '3.16.1'`, `CLIENT_APP_VERSION = '3.16.1'`) and renamed `code3.16.0.text` -> `code3.16.1.text`.
+
 ### Version `v3.16.0` — *Class Room & Make-up Schedule Viewer, Session Anti-Disconnect & Cross-Class Make-up Attendance (Phase 1 + 1.5 + 2)*
 * **Universal Lesson & Room Schedule Backend (`code3.16.0.text`)**:
   * **New `Lesson_Schedule` System Tab**: Added `TAB_LESSON_SCHEDULE` (`Date | Class_ID | Course_Group | Slot | Room | Lesson_Code | Lesson_Title | Status | Note`) with `@` text formatting on `Date` and `Slot` columns, auto-initialized in `initializeAndVerifySystem` and cleanly backed up & cleared in `startNewSemesterWizard`.
@@ -710,6 +718,14 @@
 
 ## PHIÊN BẢN TIẾNG VIỆT
 
+### Version `v3.16.1` — *Dự Phòng Cấu Hình Nguồn Lịch Trên Tab Sheet & Gia Cố Parser Dữ Liệu Thật*
+* **Dự phòng cấu hình `Lesson_Schedule!K2:L10` (`code3.16.1.text`)**:
+  * Bổ sung hàm `readLessonScheduleSheetConfig_(ss)` trong `readExternalRoomOverrides_` và `syncLessonScheduleFromSources_` (ưu tiên `ScriptProperties`, dự phòng đọc bảng `Config_Key | Config_Value` tại `Lesson_Schedule!K2:L10`) giúp lưu và xem trực quan `ROOM_SOURCE_SHEET_ID`, `ROOM_SOURCE_TAB`, `LESSON_SOURCE_MAP_V1` ngay trên Master Sheet (tự động bảo toàn khi chạy đồng bộ cột `A:I`).
+* **Gia cố Parser Dữ liệu Thật (`code3.16.1.text`, `test-makeup-schedule.js`)**:
+  * Loại trừ cụm `"bù nghỉ"` trong ghi chú khỏi nhận diện nhầm `OFF` cho `FINAL REVIEW 3`, tách mã `MIDTERM_REVIEW` khỏi `MIDTERM`, và tự động chuyển năm Tháng 12 -> Tháng 1 theo `Ngày khai giảng` trong `parseClassFolderSheetRows_`.
+* **Nâng phiên bản (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.16.1.text`)**:
+  * Đồng bộ phiên bản `3.16.1` (`?v=3.16.1`, `SYSTEM_VERSION = '3.16.1'`, `CLIENT_APP_VERSION = '3.16.1'`) và đổi tên `code3.16.0.text` -> `code3.16.1.text`.
+
 ### Version `v3.16.0` — *Lịch Phòng/Bài Học, Chống Mất Phiên MSSV & Điểm Danh Học Bù Chéo Lớp Tự Động (Pha 1 + 1.5 + 2)*
 * **Backend Lịch Bài Học & Nạp Phòng Tự Động (`code3.16.0.text`)**:
   * **Tab hệ thống mới `Lesson_Schedule`**: Bổ sung `TAB_LESSON_SCHEDULE` (`Date | Class_ID | Course_Group | Slot | Room | Lesson_Code | Lesson_Title | Status | Note`), định dạng chữ `@` cho cột ngày và cột tiết (`10-12`, `13-15`), tự khởi tạo ở `initializeAndVerifySystem` và tự sao lưu/dọn sạch trong `startNewSemesterWizard`.
@@ -1399,11 +1415,11 @@
 ### Version `v2.1.0` — *Phiên Bản Nền Tảng Gốc (`ClassCheck QR`)*
 * **Nền tảng Điểm danh QR & Khóa thiết bị**: Điểm danh bằng QR tĩnh/xoay vòng 15 giây kết hợp kiểm tra bán kính GPS, khóa cứng `1 Trình duyệt = 1 MSSV` bằng mã băm SHA-256 (`Device_Registry`) và bảng điều khiển tự động `Setup_&_Dashboard`.
 
-## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.16.0`)
+## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.16.1`)
 
-| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.16.0` |
+| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.16.1` |
 | :--- | :--- | :--- |
-| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular Vanilla JS (`index.html`, `css/styles.css`, `js/attendance-rules.js`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.16.0` + `presets.json`) on `tntrung8321.github.io/ccs/` (Zero bundler, 541 symmetric `t()` I18N keys)** |
+| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular Vanilla JS (`index.html`, `css/styles.css`, `js/attendance-rules.js`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.16.1` + `presets.json`) on `tntrung8321.github.io/ccs/` (Zero bundler, 566 symmetric `t()` I18N keys)** |
 | **UI & Iconography / Giao diện** | Decorative emojis / Giao diện dùng emoji | **Desktop 2-Column Split-View (`>= 960px`), 100% Centered Floating Confirmation Popups (`#confirm-modal`), Zero UI Emojis, 5-Second Undo Bar (Immediate on Manual Marks), 6-Second Auto-Dismiss Success Notices, `role="dialog"` Focus-Trap & Topmost `Esc` Stack, Official Attendance Score & `CẤM THI`** |
 | **Daily Check-In / Điểm danh** | Camera QR Scan / Quét QR bắt buộc | **Round 1 (`1-Tap GPS`) + Round 2 Spot-Check (`1-Tap GPS` or `10s Rotating PIN` with `+600ms` Lead, `PIN_GRACE_MS = 2500`, `reqArrivalMs`, Mid-Bucket `-2..-6` Priority & Instant `0ms` 1-Tap Switch) + In-Place `L -> P` Upgrade** |
 | **Room Center / Tâm phòng học** | Static coordinates / Tọa độ phòng cố định | **Map / GPS / Coordinate Centre Picker + O(1) `ScriptProperties` `VERIFIED_PLACES_V1_<classId>` & `SES_VP_TRK_` Incremental Promotion + DUAL Anchor (`NEW_PLACE_PENDING`/`DUAL_PENDING`, x/3) + Fallback Cluster (`STUDENT_AVG_3`, `200m`)** |
@@ -1417,4 +1433,4 @@
 | **Weekly Report / Báo cáo tuần** | None / Không có | **Optional email attendance report (`6. Weekly Report`, off by default, fail-closed `assertReportAdmin_`, DST-safe 7-day window) with class-rule warnings** |
 | **Attendance Rules / Quy chế chuyên cần** | Fixed IUH formula / Công thức IUH cố định | **Per-class rules (`CLASS_RULES_V1`) with presets (`presets.json`), preview, JSON import/export, `OFF` mode, IEEE-754 `round2` & strict `ATTENDANCE_RULE_RANGES` validation (`ERR_INVALID_RULES`); Sync reads marks by configured custom symbols/colors incl. `CUSTOM` & Present bg** |
 | **Make-up & Room Schedule / Lịch phòng & Học bù** | None / Không có | **Tabs `Lesson_Schedule` + `Makeup_Log` + Zero-Lag Read-Only External Room Overlay (`ROOM_SOURCE_SHEET_ID`) + Class Folder Importer + Student Make-up Finder (`GET_MAKEUP_SCHEDULE`, offline cache & guest class picker) + Cross-Class Make-up Check-In (`APPLIED` / `PENDING_FUTURE`, GPS + Device Lock 1-1 + Host P2 `PIN_10S` auto-revert, 100% Host isolation, `Sync.gs` auto-push & Lecturer 1-tap `TEACHER_REVOKE_MAKEUP`)** |
-| **Client Cache & Verification / Bộ nhớ & Kiểm thử** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.16.0` + Semver-Guarded Silent `CLIENT_APP_VERSION` Auto-Reload) + `PING` Server Auto-Rehydrate & `storage.persist()` + Sub-95KB Split Stats Cache + Dynamic `cc_cached_schedules` (`CLASS_SCHEDULE = []`) + 25 Automated Test Suites (Shared Contended-Lock/100KB-Cache GAS Harness, 5,000-Trial Fuzzers, Chrome CDP 5-Viewport Audit, 10,800-Row Digital Twin + Red-Team + Make-up Schedule & Attendance Suites)** |
+| **Client Cache & Verification / Bộ nhớ & Kiểm thử** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.16.1` + Semver-Guarded Silent `CLIENT_APP_VERSION` Auto-Reload) + `PING` Server Auto-Rehydrate & `storage.persist()` + Sub-95KB Split Stats Cache + Dynamic `cc_cached_schedules` (`CLASS_SCHEDULE = []`) + 25 Automated Test Suites (Shared Contended-Lock/100KB-Cache GAS Harness, 5,000-Trial Fuzzers, Chrome CDP 5-Viewport Audit, 10,800-Row Digital Twin + Red-Team + Make-up Schedule & Attendance Suites)** |

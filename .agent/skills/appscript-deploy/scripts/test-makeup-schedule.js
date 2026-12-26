@@ -236,6 +236,19 @@ check('1.4: syncLessonScheduleFromSources_ preserves manual classes and imports 
   assert.ok(!rows.some(r => r[1] === 'C002' && r[4] === 'OLD'), 'Stale imported row replaced');
   assert.ok(rows.some(r => r[1] === 'C002' && r[5] === 'PE5'), 'Imported PE5 present');
   assert.ok(rows.some(r => r[1] === 'C002' && r[7] === 'OFF'), 'Holiday row present');
+
+  // Verify sheet-level K2:L10 fallback works when ScriptProperties are empty
+  rt.ctx.PropertiesService.getScriptProperties().deleteProperty('LESSON_SOURCE_MAP_V1');
+  const lsSheet = rt.ss.getSheetByName('Lesson_Schedule');
+  while (lsSheet.v[0].length < 12) lsSheet.v[0].push('');
+  lsSheet.v[0][10] = 'Config_Key';
+  lsSheet.v[0][11] = 'Config_Value';
+  while (lsSheet.v[1].length < 12) lsSheet.v[1].push('');
+  lsSheet.v[1][10] = 'LESSON_SOURCE_MAP_V1';
+  lsSheet.v[1][11] = JSON.stringify({ C002: 'FOLDER_SHEET_ID_999999' });
+  const resSheetCfg = rt.ctx.syncLessonScheduleFromSources_(rt.ss);
+  assert.strictEqual(resSheetCfg.ok, true);
+  assert.strictEqual(resSheetCfg.importedCount, 1, 'Sheet-level K2:L10 LESSON_SOURCE_MAP_V1 fallback imports cleanly');
 });
 
 check('1.5: Frontend renderStudentMakeupScheduleUI matches make-up sessions across offset classes & renders absent chips', () => {

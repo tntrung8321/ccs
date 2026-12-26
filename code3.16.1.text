@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.16.0)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.16.1)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.16.0';
+const SYSTEM_VERSION = '3.16.1';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -7058,7 +7058,25 @@ function parseExternalRoomSheetRows_(rows) {
   return out;
 }
 
-function readExternalRoomOverrides_(bypassCache) {
+function readLessonScheduleSheetConfig_(ss) {
+  const out = {};
+  try {
+    const activeSs = ss || (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp && typeof SpreadsheetApp.getActiveSpreadsheet === 'function' ? SpreadsheetApp.getActiveSpreadsheet() : null);
+    if (!activeSs) return out;
+    const sh = activeSs.getSheetByName(TAB_LESSON_SCHEDULE);
+    if (!sh || sh.getLastColumn() < 12 || sh.getLastRow() < 2) return out;
+    const numRows = Math.min(sh.getLastRow() - 1, 10);
+    const rows = sh.getRange(2, 11, numRows, 2).getValues();
+    rows.forEach(r => {
+      const k = String(r[0] === undefined || r[0] === null ? '' : r[0]).trim();
+      const v = String(r[1] === undefined || r[1] === null ? '' : r[1]).trim();
+      if (k && v) out[k] = v;
+    });
+  } catch (e) {}
+  return out;
+}
+
+function readExternalRoomOverrides_(bypassCache, ssOpt) {
   const empty = { configured: false, map: {}, updatedAt: '' };
   let roomSheetId = '';
   let roomTabName = 'Lịch theo ngày';
@@ -7068,6 +7086,11 @@ function readExternalRoomOverrides_(bypassCache) {
     const customTab = String(props.getProperty(ROOM_SOURCE_TAB_PROP_KEY) || '').trim();
     if (customTab) roomTabName = customTab;
   } catch (e) {}
+  if (!roomSheetId) {
+    const shCfg = readLessonScheduleSheetConfig_(ssOpt);
+    roomSheetId = extractDriveSpreadsheetId_(shCfg[ROOM_SOURCE_SHEET_PROP_KEY] || '');
+    if (shCfg[ROOM_SOURCE_TAB_PROP_KEY]) roomTabName = shCfg[ROOM_SOURCE_TAB_PROP_KEY];
+  }
   if (!roomSheetId) return empty;
 
   const cache = CacheService.getScriptCache();
@@ -7222,8 +7245,15 @@ function syncLessonScheduleFromSources_(ss) {
     const parsed = raw ? JSON.parse(raw) : {};
     if (parsed && typeof parsed === 'object') sourceMap = parsed;
   } catch (e) {}
+  if (Object.keys(sourceMap).length === 0) {
+    try {
+      const shCfg = readLessonScheduleSheetConfig_(ss);
+      const parsed = shCfg[LESSON_SOURCE_MAP_PROP_KEY] ? JSON.parse(shCfg[LESSON_SOURCE_MAP_PROP_KEY]) : {};
+      if (parsed && typeof parsed === 'object') sourceMap = parsed;
+    } catch (e) {}
+  }
 
-  const roomOverrides = readExternalRoomOverrides_(true);
+  const roomOverrides = readExternalRoomOverrides_(true, ss);
   const importedClassIds = Object.keys(sourceMap).filter(cid => extractDriveSpreadsheetId_(sourceMap[cid]));
   const preservedRows = [];
   if (sheet.getLastRow() > 1) {
@@ -7405,7 +7435,7 @@ function getMakeupScheduleData_(ss, bypassCache) {
     } catch (e) {}
   }
 
-  const roomOverrides = readExternalRoomOverrides_(Boolean(bypassCache));
+  const roomOverrides = readExternalRoomOverrides_(Boolean(bypassCache), ss);
   const seenKeys = {};
   const classSummaryMap = {};
 
