@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.16.1)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.16.2)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.16.1';
+const SYSTEM_VERSION = '3.16.2';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -888,6 +888,14 @@ function handlePing(ss, body) {
   const nowPingMs = Date.now();
   const todayPingKey = Utilities.formatDate(new Date(nowPingMs), TIMEZONE, 'yyyy-MM-dd');
   const makeupMeta = getMakeupScheduleIndexForPing_(ss, todayPingKey);
+  const todayMakeupReceipts = authed ? getStudentTodayMakeupReceipts_(ss, studentId, todayPingKey) : [];
+  const activeMakeupHostIds = {};
+  todayMakeupReceipts.forEach(r => {
+    if (!r || !r.hostClassId) return;
+    if (r.state === 'REVOKED_TEACHER' || r.state === 'REVERTED_P2') return;
+    const st = String(r.finalStatus || r.p1Status || '').trim().toUpperCase();
+    if (st === 'P' || st === 'L') activeMakeupHostIds[r.hostClassId] = true;
+  });
   const enrolledClassIds = [];
   const publicClasses = Object.values(classes).map(c => {
     const ses = allLatestSes[c.classId];
@@ -912,6 +920,9 @@ function handlePing(ss, body) {
     if (authed && getClassRosterMap(ss, c.classId, false)[studentId]) {
       enrolledClassIds.push(c.classId);
       pub.activeGroupSplit = getActiveGroupSplitForClass_(c.classId) || null;
+    } else if (authed && activeMakeupHostIds[c.classId]) {
+      const hostSplit = getActiveGroupSplitForClass_(c.classId);
+      if (hostSplit) pub.activeGroupSplit = hostSplit;
     }
     return pub;
   });
@@ -934,7 +945,7 @@ function handlePing(ss, body) {
   if (authed) {
     if (recoveredStudent) resp.recoveredStudent = recoveredStudent;
     resp.enrolledClassIds = enrolledClassIds;
-    resp.todayMakeupReceipts = getStudentTodayMakeupReceipts_(ss, studentId, todayPingKey);
+    resp.todayMakeupReceipts = todayMakeupReceipts;
     resp.pendingMakeupReceipts = getStudentPendingMakeupReceipts_(ss, studentId, todayPingKey);
     const rulesMap = getClassRulesMap_();
     const statsOut = getStudentAttendanceStatsMap(ss, studentId, enrolledClassIds, false);
@@ -3382,10 +3393,18 @@ function handleTeacherPublishGroups(ss, body) {
       const gn = Number(g && g.groupNumber);
       return {
         groupNumber: Number.isFinite(gn) && gn > 0 ? gn : (idx + 1),
-        members: (g && Array.isArray(g.members)) ? g.members.map(m => ({
-          studentId: normalizeId(m && m.studentId),
-          fullName: String((m && m.fullName) || '').trim()
-        })) : []
+        members: (g && Array.isArray(g.members)) ? g.members.map(m => {
+          const outM = {
+            studentId: normalizeId(m && m.studentId),
+            fullName: String((m && m.fullName) || '').trim()
+          };
+          if (m && m.isMakeupGuest) {
+            outM.isMakeupGuest = true;
+            const hcid = String(m.homeClassId || '').trim();
+            if (hcid) outM.homeClassId = hcid;
+          }
+          return outM;
+        }) : []
       };
     })
   };

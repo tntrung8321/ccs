@@ -21,9 +21,21 @@ const ROOT = path.resolve(__dirname, '../../../..');
 let passed = 0;
 let failed = 0;
 
+const pendingChecks = [];
+
 function check(name, fn) {
   try {
-    fn();
+    const ret = fn();
+    if (ret && typeof ret.then === 'function') {
+      pendingChecks.push(ret.then(() => {
+        passed++;
+        console.log('  PASS ' + name);
+      }).catch(e => {
+        failed++;
+        console.log('  FAIL ' + name + '\n       ' + String(e.stack || e.message).split('\n').slice(0, 8).join('\n       '));
+      }));
+      return;
+    }
     passed++;
     console.log('  PASS ' + name);
   } catch (e) {
@@ -1131,5 +1143,254 @@ check('2.10: PING pendingMakeupReceipts persistence across days + Student pendin
   assert.deepStrictEqual(pingAfterMaterialize.pendingMakeupReceipts, [], 'Pending receipt clears once materialized to APPLIED');
 });
 
-console.log('\nRESULT: ' + passed + ' passed, ' + failed + ' failed');
-process.exit(failed > 0 ? 1 : 0);
+check('2.13: Host TEACHER_PUBLISH_GROUPS reaches active make-up student via PING and renderStudentGroupCard', () => {
+  const baseMs = Date.parse('2026-12-26T04:00:00Z');
+  const rt = makeBaseRuntime(baseMs);
+  const credA = 'CRED_GRP_MAKEUP_22001001_ABCDEF';
+  bindDevice(rt, '22001001', 'Nguyen Van A', credA, new Date(baseMs).toISOString());
+
+  const ls = rt.ctx.ensureLessonScheduleTab(rt.ss);
+  ls.appendRow(['2026-12-26', 'COURSE004', 'COURSE', '10-12', 'A4.09', 'U10AB', 'UNIT 10', 'OK', '']);
+  ls.appendRow(['2026-12-28', 'COURSE002', 'COURSE', '10-12', 'C3.01', 'U10AB', 'UNIT 10', 'OK', '']);
+
+  openSession(rt, 'COURSE004', { lat: 10.8230, lng: 106.6880 });
+  rt.advanceMs(30000);
+  const mk = rt.callDoPost({
+    action: 'STUDENT_CHECKIN', makeupMode: true, homeClassId: 'COURSE002', hostClassId: 'COURSE004',
+    classId: 'COURSE004', studentId: '22001001', credential: credA, qrPayload: 'BUTTON_GPS_CHECKIN',
+    lat: 10.8230, lng: 106.6880, accuracy: 10, requestId: 'REQ_MKP_GRP_1'
+  });
+  assert.strictEqual(mk.ok, true);
+
+  // Lecturer publishes groups on Host Class COURSE004 including make-up guest 22001001
+  const pubRes = rt.callDoPost({
+    action: 'TEACHER_PUBLISH_GROUPS',
+    authMode: 'MASTER',
+    teacherToken: rt.teacherKey,
+    classId: 'COURSE004',
+    groupSize: 2,
+    groups: [{
+      groupNumber: 1,
+      members: [
+        { studentId: '22001002', fullName: 'Tran Thi B' },
+        { studentId: '22001001', fullName: 'Nguyen Van A', isMakeupGuest: true, homeClassId: 'COURSE002' }
+      ]
+    }]
+  });
+  assert.strictEqual(pubRes.ok, true);
+  assert.strictEqual(pubRes.activeGroupSplit.groups[0].members[1].isMakeupGuest, true);
+  assert.strictEqual(pubRes.activeGroupSplit.groups[0].members[1].homeClassId, 'COURSE002');
+  assert.strictEqual(pubRes.activeGroupSplit.groups[0].members[0].isMakeupGuest, undefined);
+
+  // Student 22001001 (enrolled only in COURSE002) receives COURSE004's activeGroupSplit via PING
+  const ping = rt.callDoPost({ action: 'PING', studentId: '22001001', credential: credA });
+  assert.strictEqual(ping.studentAuth, true);
+  const hostPub = ping.classes.find(c => c.classId === 'COURSE004');
+  assert.ok(hostPub && hostPub.activeGroupSplit, 'Host class activeGroupSplit exposed to active make-up student');
+  assert.strictEqual(hostPub.activeGroupSplit.groups[0].groupNumber, 1);
+
+  // Frontend renderStudentGroupCard renders the host class group card for 22001001
+  const rulesJs = fs.readFileSync(path.join(ROOT, 'js/attendance-rules.js'), 'utf8');
+  const scheduleJs = fs.readFileSync(path.join(ROOT, 'js/schedule-config.js'), 'utf8');
+  const studentJs = fs.readFileSync(path.join(ROOT, 'js/student.js'), 'utf8');
+  const cardCls = new Set(['hidden']);
+  const cardEl = {
+    innerHTML: '',
+    classList: {
+      add: (...a) => a.forEach(x => cardCls.add(x)),
+      remove: (...a) => a.forEach(x => cardCls.delete(x)),
+      contains: x => cardCls.has(x)
+    }
+  };
+  const ctx = vm.createContext({
+    console, Date, Math, JSON, Set, Map, Array, Object, Number, String, Boolean, RegExp, Promise,
+    setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    navigator: { userAgent: 'Mozilla/5.0' },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: {
+      cookie: '', hidden: false, activeElement: null,
+      body: { classList: { add: () => {}, remove: () => {} } },
+      addEventListener: () => {},
+      getElementById: id => (id === 'stu-group-card' ? cardEl : null),
+      querySelectorAll: () => []
+    },
+    window: { addEventListener: () => {}, location: { search: '', href: 'http://localhost/' } }
+  });
+  ctx.window.document = ctx.document;
+  vm.runInContext(rulesJs + '\n' + scheduleJs + '\n' + studentJs, ctx);
+  // Align frontend getTodayDateKey with test date 2026-12-26
+  vm.runInContext('getTodayDateKey = () => "2026-12-26";', ctx);
+  vm.runInContext('stuLivePublicClasses = ' + JSON.stringify(ping.classes) + ';', ctx);
+  vm.runInContext('stuTodayMakeupReceipts = ' + JSON.stringify(ping.todayMakeupReceipts) + ';', ctx);
+  ctx.renderStudentGroupCard('22001001', { classId: 'COURSE002', activeGroupSplit: null });
+  assert.strictEqual(cardEl.classList.contains('hidden'), false, 'Group card visible for make-up guest');
+  assert.ok(cardEl.innerHTML.includes('COURSE004'), 'Host class ID shown in group card header');
+  assert.ok(cardEl.innerHTML.includes('Tran Thi B'), 'Host class teammate shown in group card');
+  assert.ok(cardEl.innerHTML.includes('Nguyen Van A'), 'Make-up student highlighted in group card');
+
+  // Once lecturer clears groups -> PING no longer returns host activeGroupSplit
+  const clr = rt.callDoPost({
+    action: 'TEACHER_PUBLISH_GROUPS', authMode: 'MASTER', teacherToken: rt.teacherKey,
+    classId: 'COURSE004', clear: true
+  });
+  assert.strictEqual(clr.ok, true);
+  const pingAfterClear = rt.callDoPost({ action: 'PING', studentId: '22001001', credential: credA });
+  const hostAfterClear = pingAfterClear.classes.find(c => c.classId === 'COURSE004');
+  assert.strictEqual(hostAfterClear.activeGroupSplit, undefined);
+});
+
+check('2.14: Lecturer classroom tools include active make-up guests and honor score-preserving left-early toggle', async () => {
+  const rulesJs = fs.readFileSync(path.join(ROOT, 'js/attendance-rules.js'), 'utf8');
+  const scheduleJs = fs.readFileSync(path.join(ROOT, 'js/schedule-config.js'), 'utf8');
+  const teacherJs = fs.readFileSync(path.join(ROOT, 'js/teacher.js'), 'utf8');
+
+  const storage = {};
+  const els = {};
+  const makeEl = (id, initHidden = false) => {
+    const cls = new Set(initHidden ? ['hidden'] : []);
+    const el = {
+      id, value: '', textContent: '', innerHTML: '', disabled: false, style: {},
+      classList: {
+        add: (...a) => a.forEach(x => cls.add(x)),
+        remove: (...a) => a.forEach(x => cls.delete(x)),
+        toggle: (x, f) => (f ? cls.add(x) : cls.delete(x)),
+        contains: x => cls.has(x)
+      },
+      setAttribute: () => {},
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+    els[id] = el;
+    return el;
+  };
+  ['tea-roster-container', 'tea-suspect-banner', 'tea-makeup-guests-box',
+    'tab-filter-all', 'tab-filter-present', 'tab-filter-absent', 'tab-filter-suspect',
+    'app-modal-body', 'status-banner', 'tea-session-inline-status'].forEach(id => makeEl(id));
+
+  let lastModalHtml = '';
+  let lastCopiedText = '';
+  let backendCalls = [];
+  const ctx = vm.createContext({
+    console, Date, Math, JSON, Set, Map, Array, Object, Number, String, Boolean, RegExp, Promise,
+    setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    navigator: {
+      userAgent: 'Mozilla/5.0',
+      clipboard: { writeText: async (txt) => { lastCopiedText = txt; } }
+    },
+    localStorage: {
+      getItem: k => (Object.prototype.hasOwnProperty.call(storage, k) ? storage[k] : null),
+      setItem: (k, v) => { storage[k] = String(v); },
+      removeItem: k => { delete storage[k]; }
+    },
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: {
+      cookie: '', hidden: false, activeElement: null,
+      body: { classList: { add: () => {}, remove: () => {} } },
+      addEventListener: () => {},
+      getElementById: id => els[id] || null,
+      querySelectorAll: () => []
+    },
+    window: { addEventListener: () => {}, location: { search: '', href: 'http://localhost/' } }
+  });
+  ctx.window.document = ctx.document;
+  vm.runInContext(rulesJs + '\n' + scheduleJs + '\n' + teacherJs, ctx);
+  ctx.openAppModal = (title, body, confirmLbl, onConfirm, opts) => { lastModalHtml = (opts && opts.htmlBody) || body || ''; };
+  ctx.closeAppModal = () => {};
+  ctx.showStatus = () => {};
+  ctx.getTeacherAuth = () => ({ apiUrl: 'https://example.test/exec', token: 'TOK' });
+  ctx.callBackend = async (url, payload) => {
+    backendCalls.push(payload);
+    if (payload.action === 'TEACHER_REVOKE_MAKEUP') {
+      const st = vm.runInContext('teacherState', ctx);
+      return {
+        ok: true,
+        roster: st.roster,
+        round2OpenedToday: false,
+        makeupGuests: st.makeupGuests.map(g =>
+          g.makeupId === payload.makeupId ? Object.assign({}, g, { state: 'REVOKED_TEACHER', finalStatus: '-' }) : g
+        )
+      };
+    }
+    return { ok: true };
+  };
+
+  vm.runInContext(`
+    selectedTeacherClassId = 'COURSE004';
+    showRosterNames = true;
+    teacherState = {
+      round2OpenedToday: false,
+      activeSession: { sessionId: 'SES_1', classId: 'COURSE004', isOpen: true },
+      roster: [
+        { studentId: '22001002', fullName: 'Tran Thi B', status: 'P', p1Status: 'P', time: '07:31', deviceBound: true },
+        { studentId: '22001005', fullName: 'Do Van E', status: 'L', p1Status: 'L', time: '07:45', deviceBound: true },
+        { studentId: '22001006', fullName: 'Bui Thi F', status: '-', p1Status: '-', time: '', deviceBound: true }
+      ],
+      makeupGuests: [
+        { makeupId: 'MKP_1', studentId: '22001001', fullName: 'Nguyen Van A', homeClassId: 'COURSE002', homeDate: '2026-12-25', finalStatus: 'P', p1Status: 'P', state: 'APPLIED', recordedAt: '2026-12-26T07:33:00+07:00' },
+        { makeupId: 'MKP_2', studentId: '22001099', fullName: 'Le Van C', homeClassId: 'COURSE002', homeDate: '2026-12-25', finalStatus: '-', p1Status: 'P', state: 'REVOKED_TEACHER', recordedAt: '2026-12-26T07:35:00+07:00' }
+      ]
+    };
+  `, ctx);
+
+  // 1. Unified pool includes active P/L roster + active make-up guest, excludes absent & revoked guest
+  const pool0 = ctx.getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: true });
+  assert.deepStrictEqual(Array.from(pool0.map(s => s.studentId)).sort(), ['22001001', '22001002', '22001005']);
+
+  // 2. Roster renders compact ic-leave icon ONLY on P/L rows (not on '-')
+  ctx.renderTeacherRoster();
+  const rosterHtml = els['tea-roster-container'].innerHTML;
+  const leaveBtns = rosterHtml.match(/btn-left-early/g) || [];
+  assert.strictEqual(leaveBtns.length, 2, 'Leave icon rendered only for 2 present/late roster rows');
+  assert.ok(!rosterHtml.includes("toggleStudentLeftEarlyToday('22001006')"), 'Absent student has no leave button');
+
+  // 3. Make-up guests box renders ic-leave icon ONLY for active guest (not revoked)
+  ctx.renderTeacherMakeupGuests();
+  const guestsHtml = els['tea-makeup-guests-box'].innerHTML;
+  assert.ok(guestsHtml.includes("toggleStudentLeftEarlyToday('22001001')"), 'Active make-up guest has leave icon');
+  assert.ok(!guestsHtml.includes("toggleStudentLeftEarlyToday('22001099')"), 'Revoked guest has no leave icon');
+
+  // 4. Mark 22001002 left early -> keeps status 'P', excludes from Random Call & Group Maker, STILL in Copy Present List
+  ctx.toggleStudentLeftEarlyToday('22001002');
+  assert.strictEqual(vm.runInContext('teacherState.roster[0].status', ctx), 'P', 'Attendance status stays P when marked left early');
+  const poolAfterLeft = ctx.getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: true });
+  assert.deepStrictEqual(Array.from(poolAfterLeft.map(s => s.studentId)).sort(), ['22001001', '22001005']);
+  assert.ok(els['tea-roster-container'].innerHTML.includes('roster-left-tag'), 'Left badge shown on roster row');
+
+  const grpHtml = ctx.renderGroupMakerModalContent(2, true);
+  assert.ok(!grpHtml.includes('Tran Thi B'), 'Left-early student excluded from Group Maker');
+  assert.ok(grpHtml.includes('Nguyen Van A'), 'Active make-up guest included in Group Maker');
+  assert.ok(grpHtml.includes('group-member-guest'), 'Make-up guest badge rendered in Group Maker');
+
+  // Copy Present List STILL includes Tran Thi B (P kept) + active make-up guest Nguyen Van A
+  await ctx.copyPresentStudentsList();
+  assert.ok(lastCopiedText.includes('22001002 - Tran Thi B (P)'), 'Excused left-early student still in copied present list');
+  assert.ok(lastCopiedText.includes('22001001 - Nguyen Van A (P) ['), 'Active make-up guest included in copied present list');
+  assert.ok(lastCopiedText.includes('COURSE002'), 'Make-up guest home class noted in copied list');
+
+  // 5. Random Call shows 'Đã về' button & markCurrentSpotStudentLeftEarly skips without mutating status
+  ctx.triggerRandomSpotCheck('RESET');
+  assert.ok(lastModalHtml.includes('btn-spot-left'), 'Spot check modal includes compact Left Early button');
+  assert.ok(lastModalHtml.includes('btn-spot-revoke'), 'Spot check modal keeps Revoke button');
+
+  ctx.saveClassSpotState_('COURSE004', '22001005', ['22001005', '22001001'], 0);
+  ctx.markCurrentSpotStudentLeftEarly();
+  assert.strictEqual(vm.runInContext('teacherState.roster[1].status', ctx), 'L', 'Spot-check Left Early keeps L status untouched');
+  const poolAfterSpotLeft = ctx.getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: true });
+  assert.deepStrictEqual(Array.from(poolAfterSpotLeft.map(s => s.studentId)), ['22001001'], 'Only guest remains after both roster students marked left early');
+  assert.ok(lastModalHtml.includes('spot-call-guest-tag'), 'Spot check renders make-up guest tag when calling guest');
+
+  // Unmark 22001005 -> immediately returns to pool
+  ctx.toggleStudentLeftEarlyToday('22001005');
+  assert.deepStrictEqual(Array.from(ctx.getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: true }).map(s => s.studentId)).sort(), ['22001001', '22001005']);
+
+  // Force spot state to guest 22001001 and test revokeCurrentSpotStudent routes to TEACHER_REVOKE_MAKEUP
+  ctx.saveClassSpotState_('COURSE004', '22001001', ['22001001', '22001005'], 0);
+  await ctx.revokeCurrentSpotStudent();
+  assert.ok(backendCalls.some(c => c.action === 'TEACHER_REVOKE_MAKEUP' && c.makeupId === 'MKP_1'), 'Spot-check revoke routes guest to TEACHER_REVOKE_MAKEUP');
+});
+
+Promise.all(pendingChecks).then(() => {
+  console.log('\nRESULT: ' + passed + ' passed, ' + failed + ' failed');
+  process.exit(failed > 0 ? 1 : 0);
+});

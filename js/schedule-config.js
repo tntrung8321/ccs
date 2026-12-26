@@ -1,9 +1,9 @@
 /**
  * ============================================================================
- * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.16.1)
+ * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.16.2)
  * ============================================================================
  */
-const CLIENT_APP_VERSION = '3.16.1';
+const CLIENT_APP_VERSION = '3.16.2';
 const DEFAULT_LECTURER_API = 'https://script.google.com/macros/s/AKfycbyzXVAiaDpcvV4e8upgie6-yM_p7GOgjF5RhP3wmii6Hnx4s5xQZaPweZiPtbBYpO8q/exec';
 const LEGACY_LECTURER_APIS = [
   'https://script.google.com/macros/s/AKfycbzZjnmd3XzGpdccZLPKzxRy84V9KTE8rdI3Y7oSFbZTfv_Fo9sfGbMDHmoG7_4itfmX/exec',
@@ -850,6 +850,7 @@ const I18N = {
     stu_hint_selected: "Lớp đang chọn: {classId}",
     stu_group_you: "Bạn",
     stu_group_header: "Nhóm thảo luận trên lớp: Nhóm {num}",
+    stu_group_header_makeup: "Nhóm thảo luận ({classId}): Nhóm {num}",
     stu_group_members_unit: "thành viên",
     stu_att_ban_manual: "Đã xử lý cấm thi trên danh sách lớp (Điểm CC: {score}/{base}đ • Vắng quy đổi: {equiv} buổi)",
     stu_att_ban_rule: "Điểm chuyên cần: {score}/{base}đ • Vắng quy đổi: {equiv}{limit} buổi (Vượt mức quy định)",
@@ -1027,6 +1028,12 @@ const I18N = {
     tea_spot_revoked_msg: "Đã hủy điểm danh và khóa nộp lại trong phiên này đối với {name}.",
     tea_spot_revoke_busy: "Đã xác nhận — Đang hủy điểm danh...",
     tea_spot_next_btn: "Gọi tiếp",
+    tea_left_tag: "Về",
+    tea_left_mark_title: "Đánh dấu đã về sớm (giữ nguyên điểm, chỉ bỏ khỏi gọi tên và chia nhóm hôm nay)",
+    tea_left_unmark_title: "Bỏ đánh dấu đã về sớm",
+    tea_spot_left_btn: "Đã về",
+    tea_spot_left_msg: "Đã bỏ {name} khỏi gọi tên và chia nhóm hôm nay (giữ nguyên điểm).",
+    tea_spot_guest_tag: "Học bù · {homeClassId}",
     tea_progress_title: "Tiến độ học phần:",
     tea_progress_unit: "buổi",
     tea_hist_search_placeholder: "Tìm họ tên hoặc MSSV...",
@@ -1056,6 +1063,8 @@ const I18N = {
     tea_grp_size_pending_note: "Đã chọn {size} SV/nhóm — nhấn Chia lại để áp dụng",
     tea_grp_note_full: "Chưa có SV điểm danh phiên này — Đang chia theo danh sách lớp ({count} SV)",
     tea_grp_note_present: "Đang chia {count} sinh viên có mặt thành {groups} nhóm",
+    tea_grp_guest_badge: "Học bù",
+    tea_grp_none_remaining: "Các sinh viên đã điểm danh đều đã đánh dấu về sớm.",
     tea_grp_clear_btn: "Thu hồi nhóm",
     tea_grp_clear_title: "Thu hồi danh sách chia nhóm",
     tea_grp_clear_body: "Thu hồi danh sách nhóm thảo luận đã gửi trên màn hình điện thoại sinh viên?",
@@ -1419,6 +1428,7 @@ const I18N = {
     stu_hint_selected: "Selected class: {classId}",
     stu_group_you: "You",
     stu_group_header: "Assigned Discussion Group: Group #{num}",
+    stu_group_header_makeup: "Discussion Group ({classId}): Group #{num}",
     stu_group_members_unit: "members",
     stu_att_ban_manual: "Marked ineligible for exam on official class sheet (Score: {score}/{base} • Equiv. absences: {equiv}x)",
     stu_att_ban_rule: "Score: {score}/{base} • Equivalent absences: {equiv}{limit} sessions (Exceeds permitted limit)",
@@ -1596,6 +1606,12 @@ const I18N = {
     tea_spot_revoked_msg: "Revoked attendance and locked re-submission in this session for {name}.",
     tea_spot_revoke_busy: "Confirmed — Revoking...",
     tea_spot_next_btn: "Call Next",
+    tea_left_tag: "Left",
+    tea_left_mark_title: "Mark left early (keeps attendance score, excludes from today's call & groups)",
+    tea_left_unmark_title: "Clear left-early mark",
+    tea_spot_left_btn: "Left Early",
+    tea_spot_left_msg: "Excluded {name} from today's call and groups (score kept).",
+    tea_spot_guest_tag: "Make-up · {homeClassId}",
     tea_progress_title: "Course Progress:",
     tea_progress_unit: "sessions",
     tea_hist_search_placeholder: "Search student name or ID...",
@@ -1625,6 +1641,8 @@ const I18N = {
     tea_grp_size_pending_note: "Selected {size} per group — press Split Again to apply",
     tea_grp_note_full: "No active check-ins yet — splitting all {count} students on roster",
     tea_grp_note_present: "Splitting {count} present students into {groups} groups",
+    tea_grp_guest_badge: "Make-up",
+    tea_grp_none_remaining: "All checked-in students are marked as left early.",
     tea_grp_clear_btn: "Clear Sent Groups",
     tea_grp_clear_title: "Clear Sent Classroom Groups",
     tea_grp_clear_body: "Remove the published discussion groups from student phones?",

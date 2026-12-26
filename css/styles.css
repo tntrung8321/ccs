@@ -1393,6 +1393,21 @@ select.unselected-warning {
   border-top: 1px dashed var(--border);
   display: flex;
   justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.spot-call-guest-tag {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-subtle);
+  border: 1px solid #ccfbf1;
+  color: var(--accent-hover);
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-family: var(--font-mono);
 }
 
 .hist-controls-stack {
@@ -3802,6 +3817,45 @@ select.unselected-warning {
   height: 18px;
   margin: 0;
   accent-color: var(--accent);
+}
+
+.btn-left-early {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  padding-inline: 6px;
+}
+
+.btn-left-early:hover {
+  color: var(--text);
+  border-color: #94a3b8;
+}
+
+.btn-left-early.is-active {
+  background: #e2e8f0;
+  color: #334155;
+  border-color: #94a3b8;
+}
+
+.roster-left-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  color: #475569;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 1.3;
+  vertical-align: middle;
+}
+
+.group-member-guest {
+  color: var(--accent-hover);
+  font-size: 0.76rem;
+  font-weight: 600;
 }
 
 @media (max-width: 380px) {

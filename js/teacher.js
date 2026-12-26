@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * LECTURER CONTROLLER (js/teacher.js — v3.16.1)
+ * LECTURER CONTROLLER (js/teacher.js — v3.16.2)
  *  - Sheet-Based Rotating 6-Digit Session Code & Master Key Authentication
  *  - Zero-Flicker Session & Class Restoration on Browser Refresh (F5)
  *  - Real-Time Class Auto-Selection (Google Calendar + Period Slots 123/456/789/10-12/13-15)
@@ -1946,6 +1946,10 @@ function renderTeacherRoster() {
   const unlockTitle = escapeHtml(t('tea_unlock_title'));
   const unlockUnboundTitle = escapeHtml(t('tea_unlock_unbound_title'));
   const unlockLbl = escapeHtml(t('tea_unlock_btn'));
+  const leftEarlySet = loadClassLeftEarlySet_(selectedTeacherClassId || 'DEFAULT');
+  const leftTagText = escapeHtml(t('tea_left_tag'));
+  const leftMarkTitle = escapeHtml(t('tea_left_mark_title'));
+  const leftUnmarkTitle = escapeHtml(t('tea_left_unmark_title'));
 
   container.innerHTML = filtered.map(st => {
     const suspectNote = suspectMap[st.studentId];
@@ -1953,6 +1957,12 @@ function renderTeacherRoster() {
     const maskedTail = isDuplicateName && st.studentId ? ` (***${String(st.studentId).slice(-3)})` : '';
 
     const rowSt = getStudentStatusForRoundView(st, viewMode, p2Opened);
+    const effectiveFinalSt = typeof getStudentEffectiveFinalStatus === 'function'
+      ? getStudentEffectiveFinalStatus(st, p2Opened)
+      : rowSt;
+    const isPresentNow = effectiveFinalSt === 'P' || effectiveFinalSt === 'L';
+    const normSid = String(st.studentId || '').trim().toUpperCase();
+    const isLeftEarly = isPresentNow && leftEarlySet.has(normSid);
     let cleanTime = '';
     let badgeText = '';
     let inlineP2DetailHtml = '';
@@ -2005,11 +2015,15 @@ function renderTeacherRoster() {
     const unlockBtnClass = isDeviceUnbound ? ' btn-unlock-disabled' : (hasPendingUnlock ? ' btn-unlock-alert' : '');
     const unlockBtnDisabled = isDeviceUnbound ? 'disabled' : '';
     const unlockBtnTitle = isDeviceUnbound ? unlockUnboundTitle : unlockTitle;
+    const leftBtnHtml = isPresentNow
+      ? `<button type="button" class="btn btn-outline btn-sm btn-left-early${isLeftEarly ? ' is-active' : ''}" aria-pressed="${isLeftEarly ? 'true' : 'false'}" aria-label="${isLeftEarly ? leftUnmarkTitle : leftMarkTitle}" title="${isLeftEarly ? leftUnmarkTitle : leftMarkTitle}" onclick="toggleStudentLeftEarlyToday('${jsSid}')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-leave"></use></svg></button>`
+      : '';
 
     return `
       <div class="roster-item ${suspectNote ? 'suspect-row' : ''}">
         <div class="roster-student-info ${p2Opened ? 'roster-info-clickable' : ''}" ${p2Opened ? `role="button" tabindex="0" aria-expanded="${expandedP2DetailStudentIds[st.studentId] ? 'true' : 'false'}" data-roster-sid="${safeSid}" onclick="toggleStudentRowP2Detail('${jsSid}')" onkeydown="handleRosterRowKeydown(event, '${jsSid}')"` : ''}>
           <strong title="MSSV: ${safeSid}">${escapeHtml(st.fullName)}${escapeHtml(maskedTail)}</strong>
+          ${isLeftEarly ? `<span class="roster-left-tag">${leftTagText}</span>` : ''}
           ${cleanTime ? `<span class="roster-meta-time">${escapeHtml(cleanTime)}</span>` : ''}
           ${badgeText ? `<span class="roster-meta-badge">${escapeHtml(badgeText)}</span>` : ''}
           ${inlineP2DetailHtml}
@@ -2020,6 +2034,7 @@ function renderTeacherRoster() {
           <button type="button" class="btn btn-outline btn-sm ${rowSt === 'L' ? 'btn-mark-active-L' : ''} ${readOnlyClass} ${pulseL}" ${disabledAttr} title="${titleL}" onclick="teacherManualMark('${jsSid}','L','${targetRoundArg}')">L</button>
           <button type="button" class="btn btn-outline btn-sm ${rowSt === 'E' ? 'btn-mark-active-E' : ''} ${readOnlyClass} ${pulseE}" ${disabledAttr} title="${titleE}" onclick="teacherManualMark('${jsSid}','E','${targetRoundArg}')">E</button>
           <button type="button" class="btn btn-outline btn-sm ${rowSt === '-' && isFinalReadOnly ? 'btn-mark-active--' : ''} ${readOnlyClass} ${pulseDash}" ${disabledAttr} title="${titleDash}" onclick="teacherManualMark('${jsSid}','-','${targetRoundArg}')">-</button>
+          ${leftBtnHtml}
           <button type="button" id="btn-unlock-${safeSid}" class="btn btn-outline btn-sm${unlockBtnClass}" ${unlockBtnDisabled} title="${unlockBtnTitle}" onclick="teacherResetStudentDevice('${jsSid}', this)">${unlockLbl}</button>
         </div>
       </div>
@@ -2065,22 +2080,25 @@ function formatProjectorDisplayName(studentObj, fullRoster) {
 }
 
 async function copyPresentStudentsList() {
-  const list = (teacherState && teacherState.roster) || [];
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
-  const presentPool = typeof getFinalPresentStudentsPool === 'function'
-    ? getFinalPresentStudentsPool(list, p2Opened)
-    : list.filter(s => s.status === 'P' || s.status === 'L');
+  const presentPool = getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: false });
 
   if (presentPool.length === 0) {
     showStatus(t('tea_copy_none'), 'warn', 'tea-session-inline-status');
     return '';
   }
 
+  const guestBadge = t('tea_grp_guest_badge');
   const lines = presentPool.map((st, idx) => {
-    const finalSt = typeof getStudentEffectiveFinalStatus === 'function'
-      ? getStudentEffectiveFinalStatus(st, p2Opened)
-      : (st.status || 'P');
-    return `${idx + 1}. ${st.studentId} - ${st.fullName} (${finalSt})`;
+    const finalSt = st.isMakeupGuest
+      ? (st.status || 'P')
+      : (typeof getStudentEffectiveFinalStatus === 'function'
+          ? getStudentEffectiveFinalStatus(st, p2Opened)
+          : (st.status || 'P'));
+    const guestNote = st.isMakeupGuest
+      ? ` [${guestBadge}${st.homeClassId ? ' · ' + st.homeClassId : ''}]`
+      : '';
+    return `${idx + 1}. ${st.studentId} - ${st.fullName} (${finalSt})${guestNote}`;
   });
   const textOut = lines.join('\n');
 
@@ -2151,6 +2169,11 @@ function renderTeacherMakeupGuests() {
     return;
   }
 
+  const leftEarlySet = loadClassLeftEarlySet_(selectedTeacherClassId || 'DEFAULT');
+  const leftTagText = escapeHtml(t('tea_left_tag'));
+  const leftMarkTitle = escapeHtml(t('tea_left_mark_title'));
+  const leftUnmarkTitle = escapeHtml(t('tea_left_unmark_title'));
+
   const rowsHtml = guests.map(g => {
     const isRevoked = g.state === 'REVOKED_TEACHER';
     const isRevertedP2 = g.state === 'REVERTED_P2';
@@ -2179,6 +2202,14 @@ function renderTeacherMakeupGuests() {
       : (g.homeDate || '');
     const fromText = t('tea_makeup_guest_from', { homeClassId: g.homeClassId, homeDate: dispHomeDate });
     const displayName = showRosterNames ? g.fullName : `***${String(g.studentId || '').slice(-3)}`;
+    const liveStatus = String(g.finalStatus || g.p1Status || '').trim().toUpperCase();
+    const isPresentGuest = !isRevoked && !isRevertedP2 && (liveStatus === 'P' || liveStatus === 'L');
+    const normSid = String(g.studentId || '').trim().toUpperCase();
+    const isLeftEarly = isPresentGuest && leftEarlySet.has(normSid);
+    const jsSid = escapeJsArg(g.studentId);
+    const leftBtnHtml = isPresentGuest
+      ? `<button type="button" class="btn btn-outline btn-sm btn-left-early${isLeftEarly ? ' is-active' : ''}" aria-pressed="${isLeftEarly ? 'true' : 'false'}" aria-label="${isLeftEarly ? leftUnmarkTitle : leftMarkTitle}" title="${isLeftEarly ? leftUnmarkTitle : leftMarkTitle}" onclick="toggleStudentLeftEarlyToday('${jsSid}')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-leave"></use></svg></button>`
+      : '';
     const revokeBtnHtml = isRevoked
       ? ''
       : `<button type="button" class="btn btn-outline-danger btn-sm" onclick="promptTeacherRevokeMakeup('${escapeHtml(g.makeupId)}')">${escapeHtml(t('tea_makeup_revoke_btn'))}</button>`;
@@ -2186,12 +2217,13 @@ function renderTeacherMakeupGuests() {
     return `
       <div class="tea-makeup-guest-row${isRevoked ? ' is-revoked' : ''}">
         <div class="tea-makeup-guest-info">
-          <div class="tea-makeup-guest-name">${escapeHtml(displayName)} <span class="tea-makeup-guest-meta">(${escapeHtml(g.studentId)})</span></div>
+          <div class="tea-makeup-guest-name">${escapeHtml(displayName)} <span class="tea-makeup-guest-meta">(${escapeHtml(g.studentId)})</span>${isLeftEarly ? ` <span class="roster-left-tag">${leftTagText}</span>` : ''}</div>
           <div class="tea-makeup-guest-meta">${escapeHtml(fromText)}${lessonTag}</div>
         </div>
         <div class="tea-makeup-guest-actions">
           ${futureBadge}
           <span class="tea-makeup-pill ${pillCls}">${escapeHtml(pillText)}</span>
+          ${leftBtnHtml}
           ${revokeBtnHtml}
         </div>
       </div>
@@ -2227,7 +2259,7 @@ function promptTeacherRevokeMakeup(makeupId) {
 
 async function teacherRevokeMakeupGuest(makeupId, studentId) {
   const auth = getTeacherAuth();
-  if (!auth || !selectedTeacherClassId || !makeupId) return;
+  if (!auth || !selectedTeacherClassId || !makeupId) return false;
   const res = await callBackend(auth.apiUrl, {
     action: 'TEACHER_REVOKE_MAKEUP',
     teacherToken: auth.token,
@@ -2239,8 +2271,10 @@ async function teacherRevokeMakeupGuest(makeupId, studentId) {
     teacherState = res;
     renderTeacherMakeupGuests();
     showStatus(t('tea_makeup_revoke_done', { id: studentId || makeupId }), 'warn', 'tea-session-inline-status');
+    return true;
   } else {
     showStatus(formatServerMessage(res ? res.code : 'ERR_NETWORK', res ? res.params : {}, res ? res.message : ''), 'err', 'tea-session-inline-status');
+    return false;
   }
 }
 
@@ -2591,8 +2625,156 @@ function clearClassGroupDraft_(classKey) {
   safeRemoveLocal('cc_tea_grp_' + String(classKey || 'DEFAULT'));
 }
 
+function loadClassLeftEarlySet_(classKey) {
+  const key = 'cc_tea_left_' + String(classKey || 'DEFAULT');
+  const today = getTeacherClassroomToolDayKey_();
+  try {
+    const raw = safeGetLocal(key, '');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.dayKey === today && Array.isArray(parsed.ids)) {
+        return new Set(parsed.ids.map(id => String(id || '').trim().toUpperCase()).filter(Boolean));
+      }
+    }
+  } catch (e) {}
+  return new Set();
+}
+
+function saveClassLeftEarlySet_(classKey, idSet) {
+  const key = 'cc_tea_left_' + String(classKey || 'DEFAULT');
+  const arr = Array.from(idSet || []).map(id => String(id || '').trim().toUpperCase()).filter(Boolean);
+  if (arr.length === 0) {
+    safeRemoveLocal(key);
+    return;
+  }
+  safeSetLocal(key, JSON.stringify({
+    dayKey: getTeacherClassroomToolDayKey_(),
+    ids: arr
+  }));
+}
+
+function toggleStudentLeftEarlyToday(studentId) {
+  const sid = String(studentId || '').trim().toUpperCase();
+  if (!sid) return false;
+  const classKey = selectedTeacherClassId || 'DEFAULT';
+  const set = loadClassLeftEarlySet_(classKey);
+  let nowLeft = false;
+  if (set.has(sid)) {
+    set.delete(sid);
+    nowLeft = false;
+  } else {
+    set.add(sid);
+    nowLeft = true;
+  }
+  saveClassLeftEarlySet_(classKey, set);
+  renderTeacherRoster();
+  renderTeacherMakeupGuests();
+  return nowLeft;
+}
+
+function cleanMakeupTimeStr_(rawVal) {
+  const s = String(rawVal || '').trim();
+  if (!s) return '';
+  const m = s.match(/(?:T|\s|^)(\d{1,2}):(\d{2})(?::\d{2})?/);
+  if (m) return `${m[1].padStart(2, '0')}:${m[2]}`;
+  return '';
+}
+
+function getActivePresentMakeupGuests_(state) {
+  const guests = (state && Array.isArray(state.makeupGuests)) ? state.makeupGuests : [];
+  const out = [];
+  const seen = new Set();
+  guests.forEach(g => {
+    if (!g || !g.studentId) return;
+    if (g.state === 'REVOKED_TEACHER' || g.state === 'REVERTED_P2') return;
+    const st = String(g.finalStatus || g.p1Status || '').trim().toUpperCase();
+    if (st !== 'P' && st !== 'L') return;
+    const sid = String(g.studentId).trim();
+    const norm = sid.toUpperCase();
+    if (!norm || seen.has(norm)) return;
+    seen.add(norm);
+    out.push({
+      studentId: sid,
+      fullName: String(g.fullName || sid).trim(),
+      status: st,
+      p1Status: g.p1Status || st,
+      p2Status: g.p2Status || '',
+      time: cleanMakeupTimeStr_(g.recordedAt),
+      isMakeupGuest: true,
+      makeupId: String(g.makeupId || ''),
+      homeClassId: String(g.homeClassId || ''),
+      homeDate: String(g.homeDate || ''),
+      lessonCode: String(g.lessonCode || '')
+    });
+  });
+  return out;
+}
+
+function getTeacherPresentParticipantsPool_(opts = {}) {
+  const includeGuests = opts.includeGuests !== false;
+  const excludeLeftEarly = opts.excludeLeftEarly !== false;
+  const list = (teacherState && teacherState.roster) || [];
+  const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
+  const basePresent = typeof getFinalPresentStudentsPool === 'function'
+    ? getFinalPresentStudentsPool(list, p2Opened)
+    : list.filter(s => s.status === 'P' || s.status === 'L');
+  const combined = basePresent.slice();
+  const seen = new Set(combined.map(s => String(s.studentId || '').trim().toUpperCase()));
+  if (includeGuests) {
+    getActivePresentMakeupGuests_(teacherState).forEach(g => {
+      const norm = String(g.studentId || '').trim().toUpperCase();
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        combined.push(g);
+      }
+    });
+  }
+  if (!excludeLeftEarly) return combined;
+  const leftSet = loadClassLeftEarlySet_(selectedTeacherClassId || 'DEFAULT');
+  if (leftSet.size === 0) return combined;
+  return combined.filter(s => !leftSet.has(String(s.studentId || '').trim().toUpperCase()));
+}
+
 function resetRandomSpotCheck() {
   triggerRandomSpotCheck('RESET');
+}
+
+function markCurrentSpotStudentLeftEarly() {
+  const classKey = selectedTeacherClassId || 'DEFAULT';
+  const saved = loadClassSpotState_(classKey);
+  if (!saved || !saved.currentId) return;
+  const leftId = String(saved.currentId);
+  const normLeftId = leftId.trim().toUpperCase();
+  const list = (teacherState && teacherState.roster) || [];
+  const guests = getActivePresentMakeupGuests_(teacherState);
+  const allKnown = list.concat(guests);
+  const st = allKnown.find(s => String(s.studentId || '').trim().toUpperCase() === normLeftId);
+  const displayName = st ? formatProjectorDisplayName(st, allKnown) : leftId;
+
+  const leftSet = loadClassLeftEarlySet_(classKey);
+  leftSet.add(normLeftId);
+  saveClassLeftEarlySet_(classKey, leftSet);
+  renderTeacherRoster();
+  renderTeacherMakeupGuests();
+
+  const updatedPresent = getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: true });
+  const presentSet = new Set(updatedPresent.map(s => String(s.studentId)));
+  const oldIdx = saved.queueIds.indexOf(leftId);
+  const nextQueue = saved.queueIds.filter(id => String(id).trim().toUpperCase() !== normLeftId && presentSet.has(String(id)));
+  if (updatedPresent.length === 0) {
+    saveClassSpotState_(classKey, '', [], -1);
+    closeAppModal(true);
+  } else {
+    const baseIdx = oldIdx >= 0 ? oldIdx : Math.max(0, saved.cursor);
+    const finalQueue = nextQueue.length > 0
+      ? nextQueue
+      : shuffleIdsFisherYates_(updatedPresent.map(s => String(s.studentId)));
+    const nextCursor = baseIdx < finalQueue.length ? baseIdx : 0;
+    const nextId = finalQueue[nextCursor];
+    saveClassSpotState_(classKey, nextId, finalQueue, nextCursor);
+    triggerRandomSpotCheck('VIEW');
+  }
+  showStatus(t('tea_spot_left_msg', { name: displayName }), 'warn');
 }
 
 async function revokeCurrentSpotStudent() {
@@ -2600,21 +2782,30 @@ async function revokeCurrentSpotStudent() {
   const saved = loadClassSpotState_(classKey);
   if (!saved || !saved.currentId) return;
   const revokedId = String(saved.currentId);
+  const normRevokedId = revokedId.trim().toUpperCase();
   const list = (teacherState && teacherState.roster) || [];
+  const guests = getActivePresentMakeupGuests_(teacherState);
+  const allKnown = list.concat(guests);
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
-  const st = list.find(s => String(s.studentId) === revokedId);
-  const displayName = st ? formatProjectorDisplayName(st, list) : revokedId;
+  const guestMatch = guests.find(g => String(g.studentId || '').trim().toUpperCase() === normRevokedId);
+  const st = guestMatch || list.find(s => String(s.studentId || '').trim().toUpperCase() === normRevokedId);
+  const displayName = st ? formatProjectorDisplayName(st, allKnown) : revokedId;
   const revBtn = document.getElementById('btn-spot-revoke');
   if (revBtn) {
     revBtn.disabled = true;
     revBtn.textContent = stripRemainingEmojis(t('tea_spot_revoke_busy'));
   }
   try {
-    await teacherManualMark(revokedId, '-', p2Opened ? 'P2' : 'P1');
-    const updatedList = (teacherState && teacherState.roster) || [];
-    const updatedPresent = typeof getFinalPresentStudentsPool === 'function'
-      ? getFinalPresentStudentsPool(updatedList, p2Opened)
-      : updatedList.filter(s => s.status === 'P' || s.status === 'L');
+    if (guestMatch && guestMatch.makeupId) {
+      const ok = await teacherRevokeMakeupGuest(guestMatch.makeupId, guestMatch.studentId);
+      if (!ok) {
+        if (revBtn) revBtn.textContent = stripRemainingEmojis(t('tea_spot_revoke_btn'));
+        return;
+      }
+    } else {
+      await teacherManualMark(revokedId, '-', p2Opened ? 'P2' : 'P1');
+    }
+    const updatedPresent = getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: true });
     const presentSet = new Set(updatedPresent.map(s => String(s.studentId)));
     if (presentSet.has(revokedId)) {
       if (revBtn) revBtn.textContent = stripRemainingEmojis(t('tea_spot_revoke_btn'));
@@ -2635,7 +2826,9 @@ async function revokeCurrentSpotStudent() {
       saveClassSpotState_(classKey, nextId, finalQueue, nextCursor);
       triggerRandomSpotCheck('VIEW');
     }
-    showStatus(t('tea_spot_revoked_msg', { name: displayName }), 'warn');
+    if (!guestMatch) {
+      showStatus(t('tea_spot_revoked_msg', { name: displayName }), 'warn');
+    }
   } finally {
     if (revBtn) revBtn.disabled = false;
   }
@@ -2643,12 +2836,13 @@ async function revokeCurrentSpotStudent() {
 
 function triggerRandomSpotCheck(actionMode = 'VIEW') {
   const list = (teacherState && teacherState.roster) || [];
+  const guests = getActivePresentMakeupGuests_(teacherState);
+  const allKnown = list.concat(guests);
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
-  const checkedIn = typeof getFinalPresentStudentsPool === 'function'
-    ? getFinalPresentStudentsPool(list, p2Opened)
-    : list.filter(s => s.status === 'P' || s.status === 'L');
+  const checkedIn = getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: true });
   if (checkedIn.length === 0) {
-    showStatus(t('tea_spot_none'), 'warn');
+    const anyPresentBeforeLeft = getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: false });
+    showStatus(t(anyPresentBeforeLeft.length > 0 ? 'tea_grp_none_remaining' : 'tea_spot_none'), 'warn');
     return;
   }
 
@@ -2695,13 +2889,20 @@ function triggerRandomSpotCheck(actionMode = 'VIEW') {
   const pick = presentMap[pickedId] || checkedIn[0];
   saveClassSpotState_(classKey, String(pick.studentId), queueIds, cursor);
 
-  const displayName = formatProjectorDisplayName(pick, list);
+  const displayName = formatProjectorDisplayName(pick, allKnown);
   const totalPresent = presentIds.length;
   const calledCount = Math.min(totalPresent, Math.max(1, cursor + 1));
-  const effectiveStatus = typeof getStudentEffectiveFinalStatus === 'function'
-    ? getStudentEffectiveFinalStatus(pick, p2Opened)
-    : pick.status;
-  const displayTime = p2Opened ? (pick.p2Time || pick.p1Time || pick.time || 'N/A') : (pick.time || 'N/A');
+  const effectiveStatus = pick.isMakeupGuest
+    ? (pick.status || 'P')
+    : (typeof getStudentEffectiveFinalStatus === 'function'
+        ? getStudentEffectiveFinalStatus(pick, p2Opened)
+        : pick.status);
+  const displayTime = pick.isMakeupGuest
+    ? (pick.time || 'N/A')
+    : (p2Opened ? (pick.p2Time || pick.p1Time || pick.time || 'N/A') : (pick.time || 'N/A'));
+  const guestTagHtml = pick.isMakeupGuest
+    ? `<div class="spot-call-guest-tag">${escapeHtml(t('tea_spot_guest_tag', { homeClassId: pick.homeClassId || '' }))}</div>`
+    : '';
 
   const htmlBody = `
     <div class="spot-call-card">
@@ -2710,8 +2911,12 @@ function triggerRandomSpotCheck(actionMode = 'VIEW') {
         <span class="status-pill st-${escapeHtml(effectiveStatus)}">${escapeHtml(effectiveStatus)}</span>
       </div>
       <div class="spot-call-name">${escapeHtml(displayName)}</div>
+      ${guestTagHtml}
       <div class="spot-call-meta">${escapeHtml(t('tea_spot_meta', { status: effectiveStatus, time: displayTime }))}</div>
       <div class="spot-call-revoke-row">
+        <button type="button" id="btn-spot-left" class="btn btn-outline btn-sm" onclick="markCurrentSpotStudentLeftEarly()">
+          ${escapeHtml(t('tea_spot_left_btn'))}
+        </button>
         <button type="button" id="btn-spot-revoke" class="btn btn-outline-danger btn-sm" onclick="revokeCurrentSpotStudent()">
           ${escapeHtml(t('tea_spot_revoke_btn'))}
         </button>
@@ -3486,17 +3691,18 @@ function buildShuffledGroups(pool, groupSize) {
 
 function renderGroupMakerModalContent(groupSize, reshuffle = false) {
   const list = (teacherState && teacherState.roster) || [];
-  const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
-  const presentStudents = typeof getFinalPresentStudentsPool === 'function'
-    ? getFinalPresentStudentsPool(list, p2Opened)
-    : list.filter(s => s.status === 'P' || s.status === 'L');
-  const pool = presentStudents.length > 0 ? presentStudents : list;
-  const usingFullRoster = presentStudents.length === 0;
+  const activeGuests = getActivePresentMakeupGuests_(teacherState);
+  const allKnown = list.concat(activeGuests);
+  const presentStudents = getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: true });
+  const anyPresentBeforeLeft = getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: false });
+  const allCheckedInLeft = anyPresentBeforeLeft.length > 0 && presentStudents.length === 0;
+  const usingFullRoster = anyPresentBeforeLeft.length === 0;
+  const pool = usingFullRoster ? list : presentStudents;
   const classKey = selectedTeacherClassId || 'DEFAULT';
 
   if (groupSize) currentDraftGroupSize = Number(groupSize);
   if (reshuffle) {
-    currentDraftGroups = buildShuffledGroups(pool, currentDraftGroupSize);
+    currentDraftGroups = pool.length > 0 ? buildShuffledGroups(pool, currentDraftGroupSize) : [];
     currentAppliedGroupSize = currentDraftGroupSize;
     saveClassGroupDraft_(classKey, currentDraftGroups, currentDraftGroupSize, currentAppliedGroupSize);
   }
@@ -3518,19 +3724,26 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
     : '';
 
   if (currentDraftGroups.length === 0) {
+    const idleMsg = allCheckedInLeft
+      ? t('tea_grp_none_remaining')
+      : t('tea_grp_idle_hint', { count: pool.length });
     return `
       <div class="group-maker-toolbar">
-        <div class="group-maker-note">${escapeHtml(t('tea_grp_idle_hint', { count: pool.length }))}</div>
+        <div class="${allCheckedInLeft ? 'group-maker-note-warn' : 'group-maker-note'}">${escapeHtml(idleMsg)}</div>
         <div class="group-maker-actions">${sizeOptionsHtml}${clearGroupsBtnHtml}</div>
       </div>
     `;
   }
 
+  const guestBadge = t('tea_grp_guest_badge');
   const groupsGridHtml = currentDraftGroups.map(g => {
     const members = Array.isArray(g.members) ? g.members : [];
-    const membersHtml = members.map((m, idx) =>
-      `<div class="group-box-member">${idx + 1}. ${escapeHtml(formatProjectorDisplayName(m, list))}</div>`
-    ).join('');
+    const membersHtml = members.map((m, idx) => {
+      const guestTag = m && m.isMakeupGuest
+        ? ` <span class="group-member-guest">(${escapeHtml(guestBadge)})</span>`
+        : '';
+      return `<div class="group-box-member">${idx + 1}. ${escapeHtml(formatProjectorDisplayName(m, allKnown))}${guestTag}</div>`;
+    }).join('');
     return `
       <div class="group-box">
         <div class="group-box-title">${escapeHtml(t('tea_grp_box_title', { num: g.groupNumber }))} (${members.length})</div>
@@ -3539,9 +3752,10 @@ function renderGroupMakerModalContent(groupSize, reshuffle = false) {
     `;
   }).join('');
 
+  const memberTotal = currentDraftGroups.reduce((sum, g) => sum + ((g && Array.isArray(g.members)) ? g.members.length : 0), 0);
   const baseNote = usingFullRoster
-    ? t('tea_grp_note_full', { count: pool.length })
-    : t('tea_grp_note_present', { count: pool.length, groups: currentDraftGroups.length });
+    ? t('tea_grp_note_full', { count: memberTotal })
+    : t('tea_grp_note_present', { count: memberTotal, groups: currentDraftGroups.length });
   const pendingSizeNote = currentDraftGroupSize !== currentAppliedGroupSize
     ? ' • ' + t('tea_grp_size_pending_note', { size: currentDraftGroupSize })
     : '';
@@ -3668,10 +3882,17 @@ async function publishClassroomGroupsToStudents(clearGroups = false, explicitCla
       groupSize: currentDraftGroupSize,
       groups: clearGroups ? [] : currentDraftGroups.map(g => ({
         groupNumber: g.groupNumber,
-        members: (g.members || []).map(m => ({
-          studentId: m.studentId,
-          fullName: m.fullName
-        }))
+        members: (g.members || []).map(m => {
+          const outM = {
+            studentId: m.studentId,
+            fullName: m.fullName
+          };
+          if (m && m.isMakeupGuest) {
+            outM.isMakeupGuest = true;
+            if (m.homeClassId) outM.homeClassId = m.homeClassId;
+          }
+          return outM;
+        })
       }))
     });
   } catch (err) {

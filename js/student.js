@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * STUDENT CONTROLLER (js/student.js — v3.16.1)
+ * STUDENT CONTROLLER (js/student.js — v3.16.2)
  *  - Course & Lecturer Selector with Real-Time Period / Calendar Auto-Select
  *  - Official Attendance Score (Base 10.0), Same-Day Session Merging, Near-Limit Warning & Exam Ban (CẤM THI)
  *  - Live Classroom Group Assignment Card (#stu-group-card)
@@ -889,22 +889,62 @@ function renderStudentGroupCard(studentId, classObj) {
   const card = document.getElementById('stu-group-card');
   if (!card) return;
   const sid = String(studentId || '').trim().toUpperCase();
-  const split = classObj && classObj.activeGroupSplit ? classObj.activeGroupSplit : null;
-  const splitDayKey = split && split.publishedAt ? String(split.publishedAt).slice(0, 10) : '';
-  if (!sid || !split || !Array.isArray(split.groups) || split.groups.length === 0 || (splitDayKey && splitDayKey !== getTodayDateKey())) {
+  const todayKey = getTodayDateKey();
+  if (!sid) {
     card.classList.add('hidden');
     card.innerHTML = '';
     return;
   }
 
-  const myGroup = split.groups.find(g =>
-    g && Array.isArray(g.members) && g.members.some(m => String(m.studentId || '').trim().toUpperCase() === sid)
-  );
-  if (!myGroup) {
+  const candidates = [];
+  const tryPushSplit = (split, splitClassId, isMakeupHost) => {
+    if (!split || !Array.isArray(split.groups) || split.groups.length === 0) return;
+    const splitDayKey = split.publishedAt ? String(split.publishedAt).slice(0, 10) : '';
+    if (splitDayKey && splitDayKey !== todayKey) return;
+    const found = split.groups.find(g =>
+      g && Array.isArray(g.members) && g.members.some(m => String(m.studentId || '').trim().toUpperCase() === sid)
+    );
+    if (!found) return;
+    candidates.push({
+      group: found,
+      classId: String(splitClassId || split.classId || '').trim(),
+      publishedAt: String(split.publishedAt || ''),
+      isMakeupHost: Boolean(isMakeupHost)
+    });
+  };
+
+  if (classObj && classObj.activeGroupSplit) {
+    tryPushSplit(classObj.activeGroupSplit, classObj.classId || '', false);
+  }
+  if (Array.isArray(stuTodayMakeupReceipts) && stuTodayMakeupReceipts.length > 0 && Array.isArray(stuLivePublicClasses)) {
+    const seenHost = {};
+    stuTodayMakeupReceipts.forEach(r => {
+      if (!r || !r.hostClassId || seenHost[r.hostClassId]) return;
+      if (r.state === 'REVOKED_TEACHER' || r.state === 'REVERTED_P2') return;
+      seenHost[r.hostClassId] = true;
+      const hostCls = stuLivePublicClasses.find(c => c && c.classId === r.hostClassId);
+      if (hostCls && hostCls.activeGroupSplit) {
+        tryPushSplit(hostCls.activeGroupSplit, hostCls.classId, true);
+      }
+    });
+  }
+
+  if (candidates.length === 0) {
     card.classList.add('hidden');
     card.innerHTML = '';
     return;
   }
+
+  candidates.sort((a, b) => {
+    const cmp = b.publishedAt.localeCompare(a.publishedAt);
+    if (cmp !== 0) return cmp;
+    return (b.isMakeupHost ? 1 : 0) - (a.isMakeupHost ? 1 : 0);
+  });
+  const best = candidates[0];
+  const myGroup = best.group;
+  const headerText = (best.isMakeupHost && best.classId)
+    ? t('stu_group_header_makeup', { num: String(myGroup.groupNumber), classId: best.classId })
+    : t('stu_group_header', { num: String(myGroup.groupNumber) });
 
   const memberNames = (myGroup.members || []).map(m => {
     const isMe = String(m.studentId || '').trim().toUpperCase() === sid;
@@ -913,7 +953,7 @@ function renderStudentGroupCard(studentId, classObj) {
 
   card.innerHTML = `
     <div class="stu-group-header">
-      <span>${escapeHtml(t('stu_group_header', { num: String(myGroup.groupNumber) }))}</span>
+      <span>${escapeHtml(headerText)}</span>
       <span>${(myGroup.members || []).length} ${escapeHtml(t('stu_group_members_unit'))}</span>
     </div>
     <div class="stu-group-members">${memberNames}</div>
