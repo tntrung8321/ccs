@@ -434,13 +434,12 @@ check('3.1: currentLang / isEn only appear in allowed core/VM-compat locations',
   // student.js: 0 allowed
   checkLines(studentJs, 'js/student.js', () => false);
 
-  // schedule-config.js: only getUiLang_, let currentLang, toggleLanguage, and ERR_SERVER_BUSY VM-compat guard
+  // schedule-config.js: only getUiLang_, initCurrentLang_, setUiLang_, and ERR_SERVER_BUSY VM-compat guard
   checkLines(scheduleJs, 'js/schedule-config.js', (line) =>
     line.includes("function getUiLang_") ||
-    line.includes("currentLang === 'en'") && line.includes("return (typeof currentLang") ||
-    line.includes("let currentLang = safeGetLocal") ||
-    line.includes("currentLang = currentLang === 'en'") ||
-    line.includes("safeSetLocal('cc_lang', currentLang)") ||
+    (line.includes("currentLang === 'en'") && line.includes("return (typeof currentLang")) ||
+    line.includes("let currentLang = ") ||
+    line.includes("currentLang = norm;") ||
     line.includes("I18N[currentLang].ERR_SERVER_BUSY")
   );
 
@@ -846,6 +845,60 @@ check('7.2: Sticky Group Maker & Random Spot Check only shuffle on explicit Shuf
   assert.strictEqual((indexHtml.match(/\sstyle="/g) || []).length, 0, 'Zero inline style attributes in index.html');
   assert.strictEqual((studentJs.match(/\sstyle="/g) || []).length, 0, 'Zero inline style attributes in js/student.js');
   assert.strictEqual((teacherJs.match(/\sstyle="/g) || []).length, 0, 'Zero inline style attributes in js/teacher.js');
+});
+
+check('7.3: Language preference persists across localStorage/Cookie/storage-sync, disables browser auto-translate & preserves live GPS readout', () => {
+  assert.ok(indexHtml.includes('<html lang="vi" translate="no">'), 'html element must set translate="no"');
+  assert.ok(indexHtml.includes('<meta name="google" content="notranslate"'), 'head must include google notranslate meta');
+
+  // Toggle VI -> EN writes both localStorage and Cookie
+  const listeners = {};
+  const gpsEl = makeFakeElement('gps-readout', false);
+  gpsEl.getAttribute = attr => (attr === 'data-i18n' ? 'stu_gps_readout_idle' : '');
+  const langBtn = makeFakeElement('btn-lang', false);
+  const { ctx, win, doc, ls } = buildScheduleContext({
+    domMap: { 'gps-readout': gpsEl, 'btn-lang': langBtn }
+  });
+  win.addEventListener = (ev, fn) => { listeners[ev] = fn; };
+  doc.querySelectorAll = sel => (sel === '[data-i18n]' ? [gpsEl] : []);
+  win._stuGpsReadoutState = { key: 'stu_gps_ready_readout', params: { acc: 15 } };
+
+  ctx.toggleLanguage();
+  assert.strictEqual(ls.getItem('cc_lang'), 'en', 'toggleLanguage must write cc_lang=en to localStorage');
+  assert.ok(doc.cookie.includes('cc_lang=en'), 'toggleLanguage must mirror cc_lang=en to Cookie');
+  assert.strictEqual(doc.documentElement.lang, 'en', 'html lang must switch to en');
+  assert.ok(gpsEl.textContent.includes('15m'), 'applyLanguage must preserve and re-translate live GPS readout instead of resetting to idle');
+
+  // Simulate iOS Safari 7-day localStorage wipe while Cookie survives -> fresh page load restores EN from Cookie
+  const { ctx: ctxCookie, ls: lsCookie } = buildScheduleContext({ localInit: {} });
+  ctxCookie.document.cookie = 'cc_lang=en';
+  assert.strictEqual(ctxCookie.readPersistedUiLang_(), 'en', 'readPersistedUiLang_ must recover en from Cookie when localStorage is empty');
+  assert.strictEqual(lsCookie.getItem('cc_lang'), 'en', 'Recovered Cookie language must heal localStorage');
+
+  // Cross-tab storage event syncs language from VI -> EN
+  const storageHandlers = [];
+  const winSync = {
+    location: { search: '', href: 'http://127.0.0.1/', reload: () => {} },
+    addEventListener: (ev, fn) => { if (ev === 'storage') storageHandlers.push(fn); },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' })
+  };
+  const docSync = {
+    cookie: '', hidden: false, activeElement: null, documentElement: { lang: 'vi' }, title: '',
+    getElementById: id => (id === 'btn-lang' ? makeFakeElement('btn-lang', false) : null),
+    querySelectorAll: () => [], addEventListener: () => {}
+  };
+  const lsSync = makeMockStorage({});
+  const ctxSync = vm.createContext({
+    window: winSync, document: docSync, localStorage: lsSync, sessionStorage: makeMockStorage({}),
+    navigator: { userAgent: 'Mozilla/5.0' }, URLSearchParams, Intl, Math, Date, Set, Array, Object, JSON,
+    Number, String, Boolean, RegExp, Promise, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {}
+  });
+  winSync.window = winSync;
+  vm.runInContext(scheduleJs, ctxSync);
+  assert.strictEqual(ctxSync.getUiLang_(), 'vi');
+  storageHandlers.forEach(fn => fn({ key: 'cc_lang', newValue: 'en' }));
+  assert.strictEqual(ctxSync.getUiLang_(), 'en', 'storage event must sync cc_lang=en across open tabs');
+  assert.strictEqual(docSync.documentElement.lang, 'en');
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed.`);

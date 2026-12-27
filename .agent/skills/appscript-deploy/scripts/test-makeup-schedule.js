@@ -274,15 +274,15 @@ check('1.5: Frontend renderStudentMakeupScheduleUI matches make-up sessions acro
       scrollIntoView: () => {}
     };
     els[id] = el;
+    el.removeAttribute = () => {};
     return el;
   };
   [
     'stu-makeup-details', 'stu-makeup-updated', 'btn-makeup-refresh',
     'tab-makeup-find', 'tab-makeup-all', 'panel-makeup-find', 'panel-makeup-all',
-    'stu-makeup-absent-box', 'sel-makeup-lesson', 'stu-makeup-matches',
-    'sel-makeup-range', 'sel-makeup-class', 'stu-makeup-all-list',
+    'stu-makeup-matches', 'sel-makeup-class', 'stu-makeup-calendar', 'stu-makeup-all-list',
     'sel-student-class', 'stu-attendance-summary'
-  ].forEach(id => mkEl(id, id === 'sel-makeup-range' ? 'UPCOMING' : ''));
+  ].forEach(id => mkEl(id, ''));
 
   const localStore = {
     cc_active_inst: 'INST_TEST',
@@ -331,6 +331,8 @@ check('1.5: Frontend renderStudentMakeupScheduleUI matches make-up sessions acro
       { classId: 'CLS_004', className: 'CLS_004', courseGroup: 'CLS' }
     ],
     items: [
+      { date: '2026-10-26', classId: 'CLS_002', className: 'CLS_002', courseGroup: 'CLS', slot: '10-12', room: 'C3.01', roomChanged: false, lessonCode: 'U2A', lessonTitle: 'UNIT 2 • - 2A. Are you on holiday?', status: 'OK', note: '' },
+      { date: '2026-12-18', classId: 'CLS_002', className: 'CLS_002', courseGroup: 'CLS', slot: '10-12', room: 'C3.01', roomChanged: false, lessonCode: 'U8AB', lessonTitle: 'UNIT 8 (8A & 8B) • - 8A. Can I park here?', status: 'OK', note: '' },
       { date: '2026-12-25', classId: 'CLS_002', className: 'CLS_002', courseGroup: 'CLS', slot: '10-12', room: 'C3.01', roomChanged: false, lessonCode: 'U9AB', lessonTitle: 'UNIT 9 (9A & 9B)', status: 'OK', note: '' },
       { date: '2026-12-29', classId: 'CLS_004', className: 'CLS_004', courseGroup: 'CLS', slot: '10-12', room: 'C3.02', roomChanged: true, lessonCode: 'U9AB', lessonTitle: 'UNIT 9 (9A & 9B)', status: 'OK', note: '' },
       { date: '2027-01-01', classId: 'CLS_002', className: 'CLS_002', courseGroup: 'CLS', slot: '10-12', room: '—', roomChanged: false, lessonCode: '', lessonTitle: 'NGHỈ TẾT DƯƠNG LỊCH', status: 'OFF', note: 'Nghỉ lễ' }
@@ -339,18 +341,44 @@ check('1.5: Frontend renderStudentMakeupScheduleUI matches make-up sessions acro
 
   ctx.renderStudentMakeupScheduleUI();
   assert.strictEqual(makeupState.selectedLessonCode, 'U9AB', 'Should auto-select absent lesson that has an upcoming make-up session');
-  assert.ok(!els['stu-makeup-absent-box'].classList.contains('hidden'), 'Absent chips box must be visible');
-  assert.ok(els['stu-makeup-absent-box'].innerHTML.includes('25/12/2026'), 'Absent chip shows missed date');
-  assert.ok(els['stu-makeup-matches'].innerHTML.includes('CLS_004'), 'Make-up match shows CLS_004');
-  assert.ok(els['stu-makeup-matches'].innerHTML.includes('C3.02'), 'Make-up match shows updated room C3.02');
-  assert.ok(els['stu-makeup-matches'].innerHTML.includes('is-makeup-choice'), 'Make-up option card highlighted');
+  const matchesHtml = els['stu-makeup-matches'].innerHTML;
+  assert.ok(matchesHtml.includes('makeup-step-val') && matchesHtml.includes('CLS_002'), 'Step 1 auto-displays logged-in main class CLS_002');
+  assert.ok(matchesHtml.includes('makeup-step-sess-btn is-absent is-selected'), 'Step 2 highlights and auto-selects missed session U9AB');
+  assert.ok(matchesHtml.includes('25/12'), 'Step 2 displays short own-class date 25/12');
+  assert.ok(matchesHtml.includes('makeup-step-result-box') && matchesHtml.includes('CLS_004'), 'Step 3 result shows CLS_004 make-up option');
+  assert.ok(matchesHtml.includes('C3.02'), 'Step 3 shows updated room C3.02');
+  assert.ok(matchesHtml.includes('is-makeup-choice'), 'Make-up option row highlighted');
+  assert.ok(!matchesHtml.includes('Are you on holiday'), 'Stale lesson older than 14 days (Oct 26) must be omitted from Step 2');
+  assert.ok(!matchesHtml.includes('Can I park here'), 'Non-absent past lesson with 0 upcoming make-up options omitted from Step 2');
 
-  // Switch to ALL tab via keyboard & verify OFF row rendered
+  // Verify formatMakeupLessonDisplay_ prevents duplicate UNIT 2 headings
+  const d2a = ctx.formatMakeupLessonDisplay_('U2A', 'UNIT 2 • - 2A. Are you on holiday?');
+  const d2b = ctx.formatMakeupLessonDisplay_('U2B', 'UNIT 2 • - 2B. What number is the bus?');
+  assert.strictEqual(d2a.title, 'Unit 2A');
+  assert.strictEqual(d2b.title, 'Unit 2B');
+  const dpe = ctx.formatMakeupLessonDisplay_('PE5', 'UNIT 9 - PRACTICAL ENGLISH 5 • - Episode 5: Would you like to come?');
+  assert.strictEqual(dpe.title, 'PE5 · Practical English 5');
+
+  // Switch to ALL tab via keyboard & verify Monthly Calendar + Selected-Day Agenda (Dec -> Jan OFF day)
   ctx.onMakeupTablistKeydown({ key: 'ArrowRight', preventDefault: () => {} });
   assert.strictEqual(makeupState.activeTab, 'ALL');
   assert.strictEqual(els['panel-makeup-find'].hidden, true);
   assert.strictEqual(els['panel-makeup-all'].hidden, false);
-  assert.ok(els['stu-makeup-all-list'].innerHTML.includes('NGHỈ TẾT DƯƠNG LỊCH'));
+  assert.ok(els['stu-makeup-calendar'].innerHTML.includes('makeup-cal-grid'), 'Monthly calendar grid rendered');
+  assert.strictEqual(makeupState.calSelectedDate, '2026-12-29', 'Auto-selects nearest upcoming session day in Dec');
+  assert.ok(els['stu-makeup-all-list'].innerHTML.includes('CLS_004'), 'Dec 29 agenda shows CLS_004');
+  ctx.changeMakeupCalendarMonth(1);
+  assert.strictEqual(makeupState.calSelectedDate, '2027-01-01', 'Next month auto-selects Jan 1 holiday');
+  assert.ok(els['stu-makeup-calendar'].innerHTML.includes('dot-off'), 'Calendar marks holiday with red dot');
+  assert.ok(els['stu-makeup-all-list'].innerHTML.includes('NGHỈ TẾT DƯƠNG LỊCH'), 'Jan 1 agenda shows holiday title');
+
+  // Verify formatMakeupNoteForDisplay_ hides redundant Vietnamese auto-notes in EN mode while preserving custom notes
+  assert.strictEqual(ctx.formatMakeupNoteForDisplay_({ status: 'PENDING_ROOM', note: 'Trung tâm đang tìm phòng khác' }), 'Trung tâm đang tìm phòng khác');
+  vm.runInContext("currentLang = 'en'", ctx);
+  assert.strictEqual(ctx.formatMakeupNoteForDisplay_({ status: 'PENDING_ROOM', note: 'Trung tâm đang tìm phòng khác' }), '', 'Redundant VI pending note hidden under EN Pending room badge');
+  assert.strictEqual(ctx.formatMakeupNoteForDisplay_({ status: 'ONLINE', note: 'Tuần học online' }), '', 'Redundant VI online note hidden under EN Online badge');
+  assert.strictEqual(ctx.formatMakeupNoteForDisplay_({ status: 'OK', note: 'Lab H5.1' }), 'Lab H5.1', 'Custom notes remain visible in EN mode');
+  vm.runInContext("currentLang = 'vi'", ctx);
 
   // Verify attendance history drawer renders inline make-up link for absent ('A' or '-') rows
   localStore.cc_student_profiles = JSON.stringify({

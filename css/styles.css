@@ -3151,27 +3151,54 @@ select.unselected-warning {
   border-top: 1px solid var(--border-subtle);
 }
 
-.makeup-meta-bar {
+.makeup-top-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 0 8px;
   flex-wrap: wrap;
+  gap: 4px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  margin: 4px 0 10px;
+}
+
+.makeup-sync-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  margin-left: auto;
 }
 
 .makeup-updated-text {
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   color: var(--muted);
   font-family: var(--font-mono);
 }
 
+.makeup-refresh-link {
+  background: transparent;
+  border: 0;
+  padding: 4px 2px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.makeup-refresh-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.makeup-refresh-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .makeup-tablist {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 12px;
 }
 
 .makeup-tab {
@@ -3179,7 +3206,7 @@ select.unselected-warning {
   flex: none;
   background: transparent;
   border: 0;
-  padding: 8px 12px;
+  padding: 9px 10px;
   font-size: 0.86rem;
   font-weight: 600;
   color: var(--muted);
@@ -3197,7 +3224,7 @@ select.unselected-warning {
   left: 0;
   right: 0;
   bottom: 0;
-  border-bottom: 2.5px solid var(--primary);
+  border-bottom: 2px solid var(--primary);
 }
 
 .makeup-panel-inner {
@@ -3213,61 +3240,625 @@ select.unselected-warning {
   margin: 0;
 }
 
-.makeup-absent-box {
-  background: var(--err-bg);
-  border: 0;
-  border-left: 3px solid var(--danger);
-  border-radius: var(--radius-sm);
-  padding: 10px 12px;
-}
-
-.makeup-absent-title {
-  font-size: 0.78rem;
-  font-weight: 700;
-  color: var(--err-text);
-  margin-bottom: 6px;
-}
-
-.makeup-absent-chips {
+/* Step-by-Step 1 -> 2 -> 3 Make-up Finder (v3.16.3) */
+.makeup-step-flow {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.makeup-step-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.makeup-step-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.79rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.makeup-step-num {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  background: var(--primary-subtle);
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.makeup-step-num.is-done {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.makeup-step-num.is-result {
+  background: var(--accent-subtle);
+  color: var(--accent);
+}
+
+.makeup-step-val {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--primary);
+  margin-left: auto;
+  font-size: 0.8rem;
+}
+
+.makeup-step-meta {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 0.74rem;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.makeup-step-cls-pills {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(94px, 1fr));
   gap: 6px;
 }
 
-.makeup-absent-chip {
+.makeup-step-cls-pills.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.makeup-step-cls-pills.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.makeup-step-cls-pill {
+  padding: 7px 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
   background: #ffffff;
-  color: var(--err-text);
-  border: 1px solid var(--err-border);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.makeup-step-cls-pill:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.makeup-step-cls-pill.is-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.makeup-step-sess-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.makeup-step-sess-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.makeup-step-sess-btn:hover {
+  border-color: var(--primary);
+}
+
+.makeup-step-sess-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 4px;
+}
+
+.makeup-step-sess-date {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.makeup-step-abs-tag {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 1px 6px;
   border-radius: 999px;
-  padding: 4px 10px;
+  background: var(--err-bg);
+  color: var(--err-text);
+  white-space: nowrap;
+}
+
+.makeup-step-sess-name {
+  font-size: 0.81rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.makeup-step-sess-btn.is-absent {
+  border-color: var(--err-border);
+  background: #fffafb;
+}
+
+.makeup-step-sess-btn.is-absent .makeup-step-sess-date {
+  color: var(--danger);
+}
+
+.makeup-step-sess-btn.is-selected {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+.makeup-step-sess-btn.is-selected .makeup-step-sess-date {
+  color: #dbeafe;
+}
+
+.makeup-step-sess-btn.is-selected .makeup-step-sess-name {
+  color: #ffffff;
+}
+
+.makeup-step-sess-btn.is-selected .makeup-step-abs-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.makeup-step-more-btn {
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
   font-size: 0.76rem;
   font-weight: 600;
+  color: var(--primary);
   cursor: pointer;
-  max-width: 100%;
   text-align: left;
+  align-self: flex-start;
 }
 
-.makeup-absent-chip.active {
-  background: var(--danger);
-  color: #ffffff;
-  border-color: var(--danger);
+.makeup-step-more-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
-.makeup-filter-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+.makeup-step-result-box {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 12px 6px;
 }
 
-.makeup-filter-row select {
+.makeup-step-result-topic {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  line-height: 1.38;
+}
+
+.makeup-step-result-topic strong {
+  color: var(--text);
+}
+
+.makeup-acc-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.makeup-acc-option:first-child,
+.makeup-step-result-topic + .makeup-acc-option {
+  border-top: 0;
+}
+
+.makeup-acc-opt-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
+}
+
+.makeup-acc-opt-when {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.makeup-acc-opt-sub {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.makeup-acc-opt-cls {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.makeup-acc-opt-note {
+  font-size: 0.72rem;
+  color: var(--warn-text);
+}
+
+.makeup-acc-room {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 9px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.makeup-acc-room.is-changed {
+  background: var(--warn-bg);
+  border-color: #f59e0b;
+  color: var(--warn-text);
+}
+
+.makeup-acc-room.is-pending {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+.makeup-acc-room.is-online {
+  background: var(--primary-subtle);
+  border-color: #bfdbfe;
+  color: var(--primary);
+}
+
+.makeup-acc-room.is-off {
+  background: var(--err-bg);
+  border-color: var(--err-border);
+  color: var(--err-text);
+}
+
+.makeup-acc-empty-opt {
+  font-size: 0.78rem;
+  color: var(--muted);
+  padding: 8px 0 4px;
+}
+
+@media (max-width: 340px) {
+  .makeup-step-sess-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Tab 2: Monthly Calendar + Selected-Day Agenda (v3.16.3) */
+.makeup-cal-filter-bar select {
+  width: 100%;
   margin-bottom: 0;
 }
 
-.makeup-list {
+.makeup-cal-box {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 10px 8px;
+}
+
+.makeup-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.makeup-cal-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.makeup-cal-nav-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.makeup-cal-nav-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.makeup-cal-month {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+  min-width: 118px;
+  text-align: center;
+}
+
+.makeup-cal-today-btn {
+  background: transparent;
+  border: 0;
+  padding: 4px 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.makeup-cal-today-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.makeup-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  margin-bottom: 4px;
+}
+
+.makeup-cal-weekdays span {
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 2px 0;
+}
+
+.makeup-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 3px;
+}
+
+.makeup-cal-pad {
+  display: block;
+}
+
+.makeup-cal-cell {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 38px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.makeup-cal-cell.has-events {
+  color: var(--text);
+  font-weight: 700;
+  background: #ffffff;
+}
+
+.makeup-cal-cell:hover {
+  background: var(--primary-subtle);
+  color: var(--primary);
+}
+
+.makeup-cal-cell.is-today {
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.makeup-cal-cell.is-selected {
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.makeup-cal-num {
+  line-height: 1;
+}
+
+.makeup-cal-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 5px;
+}
+
+.makeup-cal-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.makeup-cal-dot.dot-own {
+  background: var(--primary);
+}
+
+.makeup-cal-dot.dot-other {
+  background: var(--accent);
+}
+
+.makeup-cal-dot.dot-off {
+  background: var(--danger);
+}
+
+.makeup-cal-cell.is-selected .makeup-cal-dot.dot-own {
+  background: #ffffff;
+}
+
+.makeup-cal-cell.is-selected .makeup-cal-dot.dot-other {
+  background: #99f6e4;
+}
+
+.makeup-cal-cell.is-selected .makeup-cal-dot.dot-off {
+  background: #fecaca;
+}
+
+.makeup-cal-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.makeup-cal-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.makeup-cal-agenda {
+  display: flex;
+  flex-direction: column;
+}
+
+.makeup-cal-agenda-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 8px;
+  padding: 2px 2px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.makeup-cal-agenda-date {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.makeup-cal-agenda-count {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.makeup-cal-agenda-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.makeup-cal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.makeup-cal-row:last-child {
+  border-bottom: 0;
+}
+
+.makeup-cal-row-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.makeup-cal-row-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.76rem;
+}
+
+.makeup-cal-row-time {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.makeup-cal-own-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--primary);
+  background: var(--primary-subtle);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.makeup-cal-row-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.32;
+}
+
+.makeup-cal-row.is-off .makeup-cal-row-title {
+  color: var(--err-text);
+}
+
+.makeup-cal-row-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.32;
+}
+
+.makeup-cal-agenda-empty {
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-align: center;
+  padding: 14px 8px;
 }
 
 .makeup-empty {
@@ -3278,179 +3869,6 @@ select.unselected-warning {
   background: var(--surface);
   border: 1px dashed var(--border);
   border-radius: var(--radius-md);
-}
-
-.makeup-item-card {
-  background: #ffffff;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.makeup-item-card.is-makeup-choice {
-  background: #ffffff;
-  border-color: var(--border);
-  border-left: 3px solid var(--accent);
-}
-
-.makeup-item-card.is-own-class {
-  background: var(--surface);
-  border-color: var(--border);
-  border-left: 3px solid var(--primary);
-}
-
-.makeup-item-card.is-off {
-  background: #ffffff;
-  border-color: var(--border);
-  border-left: 3px solid var(--danger);
-  opacity: 0.86;
-}
-
-.makeup-item-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.makeup-item-date-wrap {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.makeup-item-date {
-  font-size: 0.88rem;
-  font-weight: 700;
-  color: var(--text);
-  font-family: var(--font-mono);
-}
-
-.makeup-item-slot {
-  font-size: 0.76rem;
-  color: var(--muted);
-}
-
-.makeup-item-badges {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.makeup-room-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
-
-.makeup-room-pill.pill-ok {
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-}
-
-.makeup-room-pill.pill-changed {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  border: 1px solid #f59e0b;
-}
-
-.makeup-room-pill.pill-pending {
-  background: var(--warn-bg);
-  color: var(--warn-text);
-  border: 1px solid var(--warn-border);
-}
-
-.makeup-room-pill.pill-online {
-  background: var(--primary-subtle);
-  color: var(--primary);
-}
-
-.makeup-room-pill.pill-off {
-  background: var(--err-bg);
-  color: var(--err-text);
-}
-
-.makeup-item-mid {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.makeup-item-class {
-  font-size: 0.8rem;
-  font-weight: 700;
-  color: var(--primary);
-  font-family: var(--font-mono);
-}
-
-.makeup-item-tags {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.makeup-tag {
-  font-size: 0.7rem;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  white-space: nowrap;
-}
-
-.makeup-tag.tag-own {
-  background: var(--primary-subtle);
-  color: var(--primary);
-}
-
-.makeup-tag.tag-can {
-  background: var(--accent-subtle);
-  color: var(--accent);
-}
-
-.makeup-tag.tag-today {
-  background: #dcfce7;
-  color: #166534;
-}
-
-.makeup-tag.tag-upcoming {
-  background: var(--surface-muted);
-  color: var(--text-secondary);
-}
-
-.makeup-tag.tag-past {
-  background: var(--surface-muted);
-  color: var(--muted);
-}
-
-.makeup-item-lesson {
-  font-size: 0.82rem;
-  color: var(--text);
-  line-height: 1.38;
-}
-
-.makeup-item-card.is-off .makeup-item-lesson {
-  color: var(--err-text);
-  font-weight: 600;
-}
-
-.makeup-item-note {
-  font-size: 0.74rem;
-  color: var(--muted);
 }
 
 .att-history-row-wrap {
@@ -3530,20 +3948,6 @@ select.unselected-warning {
   color: var(--warn-text);
   font-size: 0.76rem;
   line-height: 1.38;
-}
-
-.makeup-guest-own {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.makeup-guest-own select {
-  margin-bottom: 0;
-}
-
-.makeup-item-card.is-past {
-  opacity: 0.72;
 }
 
 .stu-makeup-checkin-banner {
@@ -3856,10 +4260,4 @@ select.unselected-warning {
   color: var(--accent-hover);
   font-size: 0.76rem;
   font-weight: 600;
-}
-
-@media (max-width: 380px) {
-  .makeup-filter-row {
-    grid-template-columns: 1fr;
-  }
 }

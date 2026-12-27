@@ -1,9 +1,9 @@
 /**
  * ============================================================================
- * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.16.2)
+ * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.16.3)
  * ============================================================================
  */
-const CLIENT_APP_VERSION = '3.16.2';
+const CLIENT_APP_VERSION = '3.16.3';
 const DEFAULT_LECTURER_API = 'https://script.google.com/macros/s/AKfycbyzXVAiaDpcvV4e8upgie6-yM_p7GOgjF5RhP3wmii6Hnx4s5xQZaPweZiPtbBYpO8q/exec';
 const LEGACY_LECTURER_APIS = [
   'https://script.google.com/macros/s/AKfycbzZjnmd3XzGpdccZLPKzxRy84V9KTE8rdI3Y7oSFbZTfv_Fo9sfGbMDHmoG7_4itfmX/exec',
@@ -1148,16 +1148,28 @@ const I18N = {
     stu_makeup_tab_find: "Tìm buổi bù",
     stu_makeup_tab_all: "Lịch các lớp",
     aria_makeup_tablist: "Chế độ xem lịch học bù",
-    aria_makeup_lesson: "Chọn bài học cần học bù",
-    aria_makeup_range: "Lọc thời gian lịch học",
     aria_makeup_class: "Lọc theo lớp học phần",
-    stu_makeup_absent_label: "Buổi bạn đang vắng (bấm để tìm lớp bù):",
-    stu_makeup_lesson_label: "Chọn bài học cần xem lịch bù:",
-    stu_makeup_lesson_opt_empty: "-- Chọn bài học --",
-    stu_makeup_range_week: "Tuần này",
-    stu_makeup_range_next: "Tuần tới",
-    stu_makeup_range_upcoming: "Sắp tới",
-    stu_makeup_range_all: "Tất cả",
+    stu_makeup_acc_absent_badge: "Vắng",
+    stu_makeup_acc_none_left: "Hết lịch bù",
+    stu_makeup_acc_none_detail: "Hiện không còn lớp khác mở buổi này.",
+    stu_makeup_acc_no_upcoming: "Chưa có buổi học bù nào trong thời gian tới.",
+    stu_makeup_step1_own: "Lớp chính của bạn",
+    stu_makeup_step1_pick: "Chọn lớp chính của bạn",
+    stu_makeup_step2_pick: "Chọn buổi bạn nghỉ hoặc sắp bận",
+    stu_makeup_step2_more: "Xem thêm {count} buổi cuối kỳ",
+    stu_makeup_step2_less: "Thu gọn danh sách buổi",
+    stu_makeup_step3_title: "Lớp khác để đi học bù",
+    stu_makeup_step3_count: "{count} buổi phù hợp",
+    stu_makeup_step3_count_one: "1 buổi phù hợp",
+    stu_makeup_cal_prev: "Tháng trước",
+    stu_makeup_cal_next: "Tháng sau",
+    stu_makeup_cal_today: "Hôm nay",
+    stu_makeup_cal_legend_own: "Lớp bạn",
+    stu_makeup_cal_legend_other: "Lớp khác",
+    stu_makeup_cal_legend_off: "Nghỉ",
+    stu_makeup_cal_day_count: "{count} buổi",
+    stu_makeup_cal_day_count_one: "1 buổi",
+    stu_makeup_cal_day_empty: "Không có buổi học nào trong ngày này.",
     stu_makeup_class_all: "Tất cả các lớp",
     stu_makeup_loading: "Đang tải lịch phòng và bài học...",
     stu_makeup_empty: "Chưa có dữ liệu lịch học bù từ giảng viên.",
@@ -1165,15 +1177,11 @@ const I18N = {
     stu_makeup_no_match: "Không có buổi học nào khớp bộ lọc hiện tại.",
     stu_makeup_updated_at: "Cập nhật phòng: {time}",
     stu_makeup_badge_own: "Lớp của bạn",
-    stu_makeup_badge_can_makeup: "Đi bù được",
     stu_makeup_badge_today: "Hôm nay",
-    stu_makeup_badge_upcoming: "Sắp tới",
-    stu_makeup_badge_past: "Đã học",
     stu_makeup_status_off: "Nghỉ",
     stu_makeup_status_pending: "Chờ phòng",
     stu_makeup_status_online: "Học online",
     stu_makeup_status_changed: "Đổi phòng: {room}",
-    stu_makeup_room_label: "Phòng {room}",
     stu_makeup_room_tba: "Đang xếp phòng",
     stu_makeup_slot_label: "Tiết {slot}",
     stu_makeup_view_btn: "Xem lịch bù",
@@ -1181,9 +1189,6 @@ const I18N = {
     stu_session_warn_mismatch: "Phiên thiết bị cần xác nhận lại khi lớp mở điểm danh. Hãy dùng đúng trình duyệt đã liên kết ban đầu.",
     stu_ios_homescreen_tip: "iPhone: Bấm Chia sẻ -> Thêm vào MH chính để không bị mất liên kết sau 7 ngày nghỉ.",
     stu_ios_homescreen_dismiss: "Đã hiểu",
-    stu_makeup_guest_own_label: "Đánh dấu lớp của bạn (không cần đăng nhập):",
-    stu_makeup_guest_own_none: "-- Chọn lớp của bạn (tùy chọn) --",
-    aria_makeup_guest_own: "Chọn lớp của bạn để đánh dấu",
     stu_makeup_offline_cached: "Đang xem bản lưu offline (chưa kết nối được máy chủ).",
     stu_makeup_room_src_err: "Chưa đọc được bảng phòng học ngoài; đang hiện phòng theo lịch gốc.",
     stu_makeup_open_badge: "Lớp cùng môn đang mở phiên",
@@ -1726,16 +1731,28 @@ const I18N = {
     stu_makeup_tab_find: "Find Make-up",
     stu_makeup_tab_all: "All Classes",
     aria_makeup_tablist: "Make-up schedule views",
-    aria_makeup_lesson: "Select lesson to make up",
-    aria_makeup_range: "Filter schedule range",
     aria_makeup_class: "Filter by class section",
-    stu_makeup_absent_label: "Your missed sessions (tap to find make-up):",
-    stu_makeup_lesson_label: "Choose a lesson to find make-up sessions:",
-    stu_makeup_lesson_opt_empty: "-- Select a lesson --",
-    stu_makeup_range_week: "This week",
-    stu_makeup_range_next: "Next week",
-    stu_makeup_range_upcoming: "Upcoming",
-    stu_makeup_range_all: "All dates",
+    stu_makeup_acc_absent_badge: "Absent",
+    stu_makeup_acc_none_left: "No make-up left",
+    stu_makeup_acc_none_detail: "No other classes have an upcoming session for this lesson.",
+    stu_makeup_acc_no_upcoming: "No upcoming make-up sessions scheduled.",
+    stu_makeup_step1_own: "Your main class",
+    stu_makeup_step1_pick: "Choose your main class",
+    stu_makeup_step2_pick: "Pick the session you missed or will miss",
+    stu_makeup_step2_more: "Show {count} more upcoming sessions",
+    stu_makeup_step2_less: "Show fewer sessions",
+    stu_makeup_step3_title: "Make-up classes available",
+    stu_makeup_step3_count: "{count} options",
+    stu_makeup_step3_count_one: "1 option",
+    stu_makeup_cal_prev: "Previous month",
+    stu_makeup_cal_next: "Next month",
+    stu_makeup_cal_today: "Today",
+    stu_makeup_cal_legend_own: "Your class",
+    stu_makeup_cal_legend_other: "Other classes",
+    stu_makeup_cal_legend_off: "No class",
+    stu_makeup_cal_day_count: "{count} sessions",
+    stu_makeup_cal_day_count_one: "1 session",
+    stu_makeup_cal_day_empty: "No classes scheduled on this day.",
     stu_makeup_class_all: "All classes",
     stu_makeup_loading: "Loading rooms and lesson schedule...",
     stu_makeup_empty: "No make-up schedule published yet.",
@@ -1743,15 +1760,11 @@ const I18N = {
     stu_makeup_no_match: "No sessions match the current filter.",
     stu_makeup_updated_at: "Rooms updated: {time}",
     stu_makeup_badge_own: "Your class",
-    stu_makeup_badge_can_makeup: "Make-up option",
     stu_makeup_badge_today: "Today",
-    stu_makeup_badge_upcoming: "Upcoming",
-    stu_makeup_badge_past: "Past",
     stu_makeup_status_off: "No class",
     stu_makeup_status_pending: "Room TBA",
     stu_makeup_status_online: "Online",
     stu_makeup_status_changed: "Room changed: {room}",
-    stu_makeup_room_label: "Room {room}",
     stu_makeup_room_tba: "Room TBA",
     stu_makeup_slot_label: "Periods {slot}",
     stu_makeup_view_btn: "Find make-up",
@@ -1759,9 +1772,6 @@ const I18N = {
     stu_session_warn_mismatch: "Device session needs re-verification on next open check-in. Keep using your original browser.",
     stu_ios_homescreen_tip: "iPhone: Tap Share -> Add to Home Screen so Safari keeps your link after a 7-day break.",
     stu_ios_homescreen_dismiss: "Got it",
-    stu_makeup_guest_own_label: "Highlight your class (no sign-in required):",
-    stu_makeup_guest_own_none: "-- Choose your class (optional) --",
-    aria_makeup_guest_own: "Select your class to highlight",
     stu_makeup_offline_cached: "Showing cached offline schedule (server unreachable).",
     stu_makeup_room_src_err: "External room feed unavailable; showing base schedule rooms.",
     stu_makeup_open_badge: "Sibling class session open",
@@ -1995,7 +2005,7 @@ async function readCcsIdbVault_() {
       const tx = db.transaction(CCS_IDB_STORE, 'readonly');
       const store = tx.objectStore(CCS_IDB_STORE);
       const out = {};
-      const keys = ['cc_device_cred', 'cc_student_profiles', 'cc_active_inst'];
+      const keys = ['cc_device_cred', 'cc_student_profiles', 'cc_active_inst', 'cc_lang'];
       let pending = keys.length;
       tx.oncomplete = () => finish(out);
       tx.onerror = () => finish(null);
@@ -2170,6 +2180,19 @@ function ensureDeviceVaultReady() {
           cc_active_inst: actInst
         }), CCS_IDB_TIMEOUT_MS, false);
       }
+
+      // Cross-heal UI language preference between localStorage, Cookie, and IndexedDB
+      if (!timedOut) {
+        const idbLang = (idbData.cc_lang === 'en' || idbData.cc_lang === 'vi') ? idbData.cc_lang : '';
+        const storedLang = readPersistedUiLang_();
+        const langTouched = Boolean(typeof window !== 'undefined' && window._ccsLangTouchedThisSession);
+        if (!storedLang && idbLang && !langTouched) {
+          setUiLang_(idbLang, { persist: true, writeIdb: false, markTouched: false });
+        } else if (storedLang && storedLang !== idbLang) {
+          safeSetCookie('cc_lang', storedLang, 365);
+          await withIdbTimeout_(writeCcsIdbVault_({ cc_lang: storedLang }), CCS_IDB_TIMEOUT_MS, false);
+        }
+      }
     } catch (e) {
       if (ccsVaultReadyPromise === currentPromise) ccsVaultReadyPromise = null;
       return false;
@@ -2262,7 +2285,34 @@ function migrateStoredUrls() {
   } catch (e) {}
 }
 
-let currentLang = safeGetLocal('cc_lang', 'vi');
+function readPersistedUiLang_() {
+  const ls = String(safeGetLocal('cc_lang', '') || '').trim().toLowerCase();
+  if (ls === 'en' || ls === 'vi') return ls;
+  const ck = String(safeGetCookie('cc_lang', '') || '').trim().toLowerCase();
+  if (ck === 'en' || ck === 'vi') {
+    safeSetLocal('cc_lang', ck);
+    return ck;
+  }
+  return '';
+}
+
+function persistUiLang_(lang, writeIdb = true) {
+  const norm = lang === 'en' ? 'en' : 'vi';
+  safeSetLocal('cc_lang', norm);
+  safeSetCookie('cc_lang', norm, 365);
+  if (writeIdb && typeof writeCcsIdbVault_ === 'function') {
+    try { writeCcsIdbVault_({ cc_lang: norm }); } catch (e) {}
+  }
+}
+
+let currentLang = (function initCurrentLang_() {
+  const saved = readPersistedUiLang_();
+  if (saved) {
+    safeSetCookie('cc_lang', saved, 365);
+    return saved;
+  }
+  return 'vi';
+})();
 let currentMode = 'STUDENT';
 
 function getOrCreateDeviceCredential() {
@@ -3419,9 +3469,7 @@ function switchMode(mode) {
   syncStudentViewportScrollLock();
 }
 
-function toggleLanguage() {
-  currentLang = currentLang === 'en' ? 'vi' : 'en';
-  safeSetLocal('cc_lang', currentLang);
+function syncAllUiAfterLangChange_() {
   applyLanguage();
   if (typeof renderStudentCourseSelectors === 'function') renderStudentCourseSelectors();
   if (typeof renderStudentMakeupScheduleUI === 'function') renderStudentMakeupScheduleUI();
@@ -3433,6 +3481,25 @@ function toggleLanguage() {
   }
 }
 
+function setUiLang_(nextLang, opts = {}) {
+  const norm = nextLang === 'en' ? 'en' : 'vi';
+  if (opts.markTouched !== false && typeof window !== 'undefined') {
+    window._ccsLangTouchedThisSession = true;
+  }
+  currentLang = norm;
+  if (opts.persist !== false) {
+    persistUiLang_(norm, opts.writeIdb !== false);
+  }
+  if (opts.syncUi !== false) {
+    syncAllUiAfterLangChange_();
+  }
+}
+
+function toggleLanguage() {
+  const cur = getUiLang_();
+  setUiLang_(cur === 'en' ? 'vi' : 'en', { persist: true, writeIdb: true, markTouched: true, syncUi: true });
+}
+
 function applyLanguage() {
   const lang = getUiLang_();
   document.documentElement.lang = lang;
@@ -3441,6 +3508,10 @@ function applyLanguage() {
   if (langBtn) langBtn.textContent = lang === 'en' ? 'EN / VI' : 'VI / EN';
   document.querySelectorAll('[data-i18n]').forEach(el => {
     const key = el.getAttribute('data-i18n');
+    if (el.id === 'gps-readout' && typeof window !== 'undefined' && window._stuGpsReadoutState && window._stuGpsReadoutState.key) {
+      el.textContent = t(window._stuGpsReadoutState.key, window._stuGpsReadoutState.params || {});
+      return;
+    }
     if (I18N[lang][key] !== undefined) {
       el.textContent = t(key);
     }
@@ -3600,6 +3671,19 @@ function handleUrlDeepLinks() {
       }
     } catch (e) {}
   }
+}
+
+function formatMakeupNoteForDisplay_(item) {
+  const note = String((item && item.note) || '').trim();
+  if (!note) return '';
+  const lang = getUiLang_();
+  if (lang === 'en') {
+    const st = String((item && item.status) || '').toUpperCase();
+    const folded = typeof foldSearchText === 'function' ? foldSearchText(note) : note.toLowerCase();
+    if (st === 'PENDING_ROOM' && /trung tam dang tim phong|dang tim phong|cho phong/.test(folded)) return '';
+    if (st === 'ONLINE' && /^tuan hoc online$|^hoc online$/.test(folded)) return '';
+  }
+  return note;
 }
 
 function formatServerMessage(code, params = {}, fallback = '') {
@@ -3775,3 +3859,16 @@ function updateOfflineBar_() {
 window.addEventListener('online', updateOfflineBar_);
 window.addEventListener('offline', updateOfflineBar_);
 document.addEventListener('DOMContentLoaded', updateOfflineBar_);
+window.addEventListener('storage', (e) => {
+  if (!e || e.key !== 'cc_lang') return;
+  const next = String(e.newValue || '').trim().toLowerCase();
+  if ((next === 'en' || next === 'vi') && next !== getUiLang_()) {
+    setUiLang_(next, { persist: true, writeIdb: false, markTouched: false, syncUi: true });
+  }
+});
+window.addEventListener('pageshow', () => {
+  const saved = readPersistedUiLang_();
+  if (saved && saved !== getUiLang_()) {
+    setUiLang_(saved, { persist: false, writeIdb: false, markTouched: false, syncUi: true });
+  }
+});

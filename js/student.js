@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * STUDENT CONTROLLER (js/student.js — v3.16.2)
+ * STUDENT CONTROLLER (js/student.js — v3.16.3)
  *  - Course & Lecturer Selector with Real-Time Period / Calendar Auto-Select
  *  - Official Attendance Score (Base 10.0), Same-Day Session Merging, Near-Limit Warning & Exam Ban (CẤM THI)
  *  - Live Classroom Group Assignment Card (#stu-group-card)
@@ -497,6 +497,7 @@ function renderStudentCourseSelectors() {
       btnSubmit.classList.remove('hidden');
     }
     renderStudentAttendanceSummary('', '');
+    syncStudentCheckInButtonState('', false);
     return;
   }
 
@@ -1114,7 +1115,7 @@ function renderStudentAttendanceSummary(instId, classId) {
           ? findCachedMakeupItemByClassDate_(targetClassId, itemDayKey)
           : null;
         const makeupLinkHtml = (schedMatch && schedMatch.lessonCode)
-          ? `<div class="att-history-makeup-row"><span class="att-history-lesson">${escapeHtml((schedMatch.lessonTitle || schedMatch.lessonCode).split('•')[0].trim())}</span><button type="button" class="btn-link-inline" onclick="event.stopPropagation();openMakeupForLesson('${escapeHtml(schedMatch.lessonCode)}')">${escapeHtml(t('stu_makeup_view_btn'))}</button></div>`
+          ? `<div class="att-history-makeup-row"><span class="att-history-lesson">${escapeHtml(formatMakeupLessonDisplay_(schedMatch.lessonCode, schedMatch.lessonTitle).title)}</span><button type="button" class="btn-link-inline" onclick="event.stopPropagation();openMakeupForLesson('${escapeHtml(schedMatch.lessonCode)}')">${escapeHtml(t('stu_makeup_view_btn'))}</button></div>`
           : '';
         return `
           <div class="att-history-row-wrap">
@@ -1159,12 +1160,21 @@ function renderStudentAttendanceSummary(instId, classId) {
  *  - Checks browser environment and warns if Precise Location (Vị trí chính xác) is off (`accuracy > 100m`).
  * ============================================================================
  */
+function setStudentGpsReadout_(key, params = {}) {
+  if (typeof window !== 'undefined') {
+    window._stuGpsReadoutState = key ? { key: key, params: params || {} } : null;
+  }
+  const readout = document.getElementById('gps-readout');
+  if (readout && key) {
+    readout.textContent = t(key, params || {});
+  }
+}
+
 async function handleStudentPreCheckGps() {
   if (isCheckingGps) return;
   isCheckingGps = true;
 
   const dot = document.getElementById('gps-dot');
-  const readout = document.getElementById('gps-readout');
   const btn = document.getElementById('btn-check-gps');
 
   const check = evaluateStudentAntiCheat();
@@ -1173,9 +1183,7 @@ async function handleStudentPreCheckGps() {
     checkIosStandaloneNotice();
     if (dot) dot.className = 'status-dot dot-err';
     const isAppleQr = check.webViewType === 'APPLE_CODE_SCANNER';
-    if (readout) {
-      readout.textContent = t(isAppleQr ? 'stu_gps_apple_scanner_readout' : 'stu_gps_inapp_readout');
-    }
+    setStudentGpsReadout_(isAppleQr ? 'stu_gps_apple_scanner_readout' : 'stu_gps_inapp_readout');
     showStatus(
       t(isAppleQr ? 'stu_gps_apple_scanner_err' : 'stu_gps_inapp_err'),
       'err',
@@ -1186,9 +1194,7 @@ async function handleStudentPreCheckGps() {
 
   if (btn) btn.disabled = true;
   if (dot) dot.className = 'status-dot dot-busy';
-  if (readout) {
-    readout.textContent = t('stu_gps_checking');
-  }
+  setStudentGpsReadout_('stu_gps_checking');
 
   try {
     const pos = await getAccuratePosition();
@@ -1196,16 +1202,12 @@ async function handleStudentPreCheckGps() {
 
     if (spoofCheck.hardBlock) {
       if (dot) dot.className = 'status-dot dot-err';
-      if (readout) {
-        readout.textContent = t('stu_gps_invalid_readout');
-      }
+      setStudentGpsReadout_('stu_gps_invalid_readout');
     } else {
       const accVal = Math.round(pos.coords.accuracy);
       if (accVal > 100) {
         if (dot) dot.className = 'status-dot dot-busy';
-        if (readout) {
-          readout.textContent = t('stu_gps_low_acc_readout', { acc: accVal });
-        }
+        setStudentGpsReadout_('stu_gps_low_acc_readout', { acc: accVal });
         showStatus(
           t('stu_gps_low_acc_warn', { acc: accVal }),
           'warn',
@@ -1222,9 +1224,7 @@ async function handleStudentPreCheckGps() {
       } else {
         window.lastVerifiedLiveGps = { pos: pos, verifiedAtMs: Date.now() };
         if (dot) dot.className = 'status-dot dot-ok';
-        if (readout) {
-          readout.textContent = t('stu_gps_ready_readout', { acc: accVal });
-        }
+        setStudentGpsReadout_('stu_gps_ready_readout', { acc: accVal });
         hideStatus('checkin-inline-status');
         if (typeof pulseButtonConfirm === 'function') {
           pulseButtonConfirm(
@@ -1239,17 +1239,13 @@ async function handleStudentPreCheckGps() {
   } catch (err) {
     if (dot) dot.className = 'status-dot dot-err';
     if (err && err.code === 1) {
-      if (readout) {
-        readout.textContent = t('stu_gps_perm_blocked');
-      }
+      setStudentGpsReadout_('stu_gps_perm_blocked');
       if (typeof showGpsPermissionGuideBox === 'function') {
         showGpsPermissionGuideBox();
       }
       hideStatus('checkin-inline-status');
     } else {
-      if (readout) {
-        readout.textContent = t('stu_gps_weak_signal');
-      }
+      setStudentGpsReadout_('stu_gps_weak_signal');
       if (typeof formatGpsErrorGuide === 'function') {
         showStatus(formatGpsErrorGuide(err), 'err', 'checkin-inline-status');
       }
@@ -1663,13 +1659,10 @@ async function handleOneTapGpsCheckIn() {
   ) {
     // Step 1: Lock live GPS before opening 4-digit PIN pad so submitting the 4th digit has 0ms GPS delay
     const dot = document.getElementById('gps-dot');
-    const readout = document.getElementById('gps-readout');
     const btn = document.getElementById('btn-start-checkin');
     if (btn) btn.disabled = true;
     if (dot) dot.className = 'status-dot dot-busy';
-    if (readout) {
-      readout.textContent = t('stu_pin_locking_gps');
-    }
+    setStudentGpsReadout_('stu_pin_locking_gps');
     try {
       if (typeof ensureDeviceVaultReady === 'function') {
         try { ensureDeviceVaultReady(); } catch (e) {}
@@ -1686,9 +1679,7 @@ async function handleOneTapGpsCheckIn() {
       }
       const accVal = Math.round(pos.coords.accuracy);
       if (dot) dot.className = 'status-dot dot-ok';
-      if (readout) {
-        readout.textContent = t('stu_pin_gps_locked_readout', { acc: accVal });
-      }
+      setStudentGpsReadout_('stu_pin_gps_locked_readout', { acc: accVal });
       hideStatus('checkin-inline-status');
       if (classId && selClassEl) {
         const hasOpt = Array.from(selClassEl.options || []).some(o => o.value === classId);
@@ -1772,7 +1763,6 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
     const btn = document.getElementById('btn-start-checkin');
     const btnLabel = document.getElementById('btn-start-checkin-label');
     const dot = document.getElementById('gps-dot');
-    const readout = document.getElementById('gps-readout');
 
     if (btn) {
       btn.disabled = true;
@@ -1784,9 +1774,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
     }
 
     if (dot) dot.className = 'status-dot dot-busy';
-    if (readout) {
-      readout.textContent = t('stu_checkin_verifying_gps_readout');
-    }
+    setStudentGpsReadout_('stu_checkin_verifying_gps_readout');
     showStatus(t('stu_checkin_submitting_status'), 'warn', 'checkin-inline-status');
 
     // Always acquire fresh live GPS on check-in (or use the just-locked Round 2 GPS fix during 10s PIN entry)
@@ -1800,17 +1788,13 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
     } catch (gpsErr) {
       if (dot) dot.className = 'status-dot dot-err';
       if (gpsErr && gpsErr.code === 1) {
-        if (readout) {
-          readout.textContent = t('stu_gps_perm_blocked');
-        }
+        setStudentGpsReadout_('stu_gps_perm_blocked');
         if (typeof showGpsPermissionGuideBox === 'function') {
           showGpsPermissionGuideBox();
         }
         hideStatus('checkin-inline-status');
       } else {
-        if (readout) {
-          readout.textContent = t('stu_gps_weak_signal');
-        }
+        setStudentGpsReadout_('stu_gps_weak_signal');
         const errMsg = typeof formatGpsErrorGuide === 'function'
           ? formatGpsErrorGuide(gpsErr)
           : t('ERR_GPS_UNAVAILABLE');
@@ -1832,9 +1816,7 @@ async function executeStudentCheckIn(qrString, preLockedGpsPos = null, pinTiming
 
     const accVal = Math.round(pos.coords.accuracy);
     if (dot) dot.className = 'status-dot dot-ok';
-    if (readout) {
-      readout.textContent = t('stu_checkin_gps_ready_readout', { acc: accVal });
-    }
+    setStudentGpsReadout_('stu_checkin_gps_ready_readout', { acc: accVal });
 
     if (!isPin10Attempt) {
       if (typeof ensureDeviceVaultReady === 'function') {
@@ -2103,7 +2085,7 @@ function resetCheckInButtonImmediate() {
   if (btn) {
     btn.disabled = false;
     btn.classList.remove('btn-pulse-success', 'btn-pulse-warn', 'btn-pulse-danger', 'btn-pulse-neutral', 'btn-checkin-done-P', 'btn-checkin-done-L');
-    btn.innerHTML = `<svg class="icon icon-lg"><use href="#ic-check"></use></svg><span id="btn-start-checkin-label">${escapeHtml(defaultText)}</span>`;
+    btn.innerHTML = `<svg class="icon icon-lg"><use href="#ic-check"></use></svg><span id="btn-start-checkin-label" data-i18n="stu_one_tap_checkin_btn">${escapeHtml(defaultText)}</span>`;
   }
 }
 
@@ -2339,7 +2321,12 @@ let stuMakeupState = {
   error: false,
   fetchedAtMs: 0,
   activeTab: 'FIND',
+  selectedOwnClassId: '',
   selectedLessonCode: '',
+  showAllUpcoming: false,
+  calYear: 0,
+  calMonth: -1,
+  calSelectedDate: '',
   data: null
 };
 
@@ -2395,16 +2382,6 @@ function formatMakeupSlotDisplay_(slotStr) {
   const meta = (typeof PERIOD_SLOTS_MAP !== 'undefined' && PERIOD_SLOTS_MAP[s]) ? PERIOD_SLOTS_MAP[s] : null;
   const base = t('stu_makeup_slot_label', { slot: s });
   return meta ? `${base} (${meta.startTime} - ${meta.endTime})` : base;
-}
-
-function getWeekMondayKey_(dayKey) {
-  const m = String(dayKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return '';
-  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  if (isNaN(dt.getTime())) return '';
-  const diff = (dt.getDay() + 6) % 7;
-  dt.setDate(dt.getDate() - diff);
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
 function addDaysToKey_(dayKey, deltaDays) {
@@ -2503,8 +2480,25 @@ async function loadStudentMakeupSchedule(forceRefresh = false) {
   }
 }
 
-function onMakeupGuestOwnClassChange(val) {
-  safeSetLocal('cc_makeup_guest_class', String(val || '').trim());
+function selectMakeupStepOwnClass(classId) {
+  const cid = String(classId || '').trim();
+  if (!cid) return;
+  stuMakeupState.selectedOwnClassId = cid;
+  stuMakeupState.selectedLessonCode = '';
+  stuMakeupState.showAllUpcoming = false;
+  safeSetLocal('cc_makeup_guest_class', cid);
+  renderStudentMakeupScheduleUI();
+}
+
+function selectMakeupStepLesson(lessonCode) {
+  const code = String(lessonCode || '').trim();
+  if (!code) return;
+  stuMakeupState.selectedLessonCode = code;
+  renderStudentMakeupScheduleUI();
+}
+
+function toggleMakeupStepShowMore() {
+  stuMakeupState.showAllUpcoming = !stuMakeupState.showAllUpcoming;
   renderStudentMakeupScheduleUI();
 }
 
@@ -2542,12 +2536,6 @@ function onMakeupTablistKeydown(event) {
   if (el && typeof el.focus === 'function') el.focus();
 }
 
-function onMakeupLessonFilterChange() {
-  const sel = document.getElementById('sel-makeup-lesson');
-  stuMakeupState.selectedLessonCode = sel ? sel.value : '';
-  renderStudentMakeupScheduleUI();
-}
-
 function openMakeupForLesson(lessonCode) {
   const code = String(lessonCode || '').trim();
   if (code) stuMakeupState.selectedLessonCode = code;
@@ -2563,73 +2551,450 @@ function openMakeupForLesson(lessonCode) {
   }
 }
 
-function buildMakeupRoomPillHtml_(item) {
+function formatShortDayMonth_(dayKey) {
+  const m = String(dayKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}` : String(dayKey || '');
+}
+
+function formatMakeupSlotTimeRange_(slotStr) {
+  const s = String(slotStr || '').trim();
+  if (!s) return '';
+  const meta = (typeof PERIOD_SLOTS_MAP !== 'undefined' && PERIOD_SLOTS_MAP[s]) ? PERIOD_SLOTS_MAP[s] : null;
+  return meta ? `${meta.startTime}–${meta.endTime}` : '';
+}
+
+function toReadableLessonHeading_(str) {
+  const clean = String(str || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  // Only normalize ALL-CAPS ASCII English syllabus headings (keep mixed-case / Vietnamese titles intact)
+  if (!/[a-zà-ỹ]/.test(clean) && /[A-Z]{3,}/.test(clean)) {
+    return clean.toLowerCase().replace(/(^|[\s\-(/])([a-z])/g, (m, p1, p2) => p1 + p2.toUpperCase())
+      .replace(/\b(\d+[a-d])\b/gi, m => m.toUpperCase())
+      .replace(/\b(USA|UK|PE\d+|PT\d+)\b/gi, m => m.toUpperCase());
+  }
+  return clean;
+}
+
+function formatMakeupLessonDisplay_(lessonCode, rawTitle) {
+  const code = String(lessonCode || '').trim().toUpperCase();
+  const raw = String(rawTitle || '').trim();
+  const parts = raw
+    .split('•')
+    .map(p => p.replace(/^[\s\-–—]+/, '').trim())
+    .filter(Boolean);
+  if (parts.length === 0) {
+    return { title: code || t('stu_makeup_no_lesson_tag'), sub: '' };
+  }
+
+  let head = parts[0];
+  let rest = parts.slice(1);
+
+  // Merge "UNIT 2" + "2A. Are you on holiday?" -> title: "Unit 2A", sub: "Are you on holiday?"
+  if (/^UNIT\s+\d+$/i.test(head) && rest.length > 0) {
+    const mSub = rest[0].match(/^(\d+[A-D])[\.\s:\-–]+(.+)$/i);
+    if (mSub) {
+      head = `Unit ${mSub[1].toUpperCase()}`;
+      rest[0] = mSub[2].trim();
+    }
+  }
+
+  // Friendly Practical English & Progress Test headings
+  const peMatch = code.match(/^PE(\d+)$/);
+  if (peMatch) {
+    const ep = rest.find(p => /episode\s*\d/i.test(p)) || rest.find(p => !/^UNIT\s+\d+$/i.test(p)) || '';
+    const hasUnitPart = rest.find(p => /^\d+[A-D][\.\s]/i.test(p));
+    const unitTag = hasUnitPart ? `Unit ${hasUnitPart.match(/^(\d+[A-D])/i)[1].toUpperCase()} & ` : '';
+    return {
+      title: `PE${peMatch[1]} · ${unitTag}Practical English ${peMatch[1]}`,
+      sub: ep.replace(/^Practical English:\s*/i, '').trim()
+    };
+  }
+
+  const ptPart = rest.find(p => /PROGRESS\s+TEST/i.test(p));
+  if (/^REVIEW\s+UNIT/i.test(head) && ptPart) {
+    const nums = head.replace(/^REVIEW\s+UNIT\s*/i, '').replace(/\s*\+\s*/g, '+').trim();
+    const ptClean = toReadableLessonHeading_(ptPart);
+    const subParts = rest
+      .filter(p => p !== ptPart && !/^\(?GRAMMAR\s*\+\s*VOCABULARY\)?$/i.test(p))
+      .map(p => p.replace(/^\((.+)\)$/, '$1').trim());
+    return {
+      title: `Review ${nums} & ${ptClean}`,
+      sub: subParts.join(' · ')
+    };
+  }
+
+  const title = toReadableLessonHeading_(head)
+    .replace(/^Review Unit\s+(\d+)\s*\+\s*(\d+)/i, 'Review Unit $1+$2');
+  const cleanSub = rest
+    .filter(p => !/^UNIT\s+\d+$/i.test(p))
+    .map(p => p.replace(/^\((.+)\)$/, '$1').trim())
+    .map(p => toReadableLessonHeading_(p))
+    .join(' · ');
+  return { title, sub: cleanSub };
+}
+
+function buildMakeupCompactRoomBadgeHtml_(item) {
   if (!item) return '';
   const st = String(item.status || 'OK').toUpperCase();
   if (st === 'OFF') {
-    return `<span class="makeup-room-pill pill-off">${escapeHtml(t('stu_makeup_status_off'))}</span>`;
+    return `<span class="makeup-acc-room is-off">${escapeHtml(t('stu_makeup_status_off'))}</span>`;
   }
   if (st === 'PENDING_ROOM') {
-    return `<span class="makeup-room-pill pill-pending">${escapeHtml(t('stu_makeup_status_pending'))}</span>`;
+    return `<span class="makeup-acc-room is-pending">${escapeHtml(t('stu_makeup_status_pending'))}</span>`;
   }
   if (st === 'ONLINE') {
-    return `<span class="makeup-room-pill pill-online">${escapeHtml(t('stu_makeup_status_online'))}</span>`;
+    return `<span class="makeup-acc-room is-online">${escapeHtml(t('stu_makeup_status_online'))}</span>`;
   }
   const room = String(item.room || '').trim();
   if (!room || room === '—' || room === '-') {
-    return `<span class="makeup-room-pill pill-pending">${escapeHtml(t('stu_makeup_room_tba'))}</span>`;
+    return `<span class="makeup-acc-room is-pending">${escapeHtml(t('stu_makeup_room_tba'))}</span>`;
   }
   if (item.roomChanged) {
-    return `<span class="makeup-room-pill pill-changed">${escapeHtml(t('stu_makeup_status_changed', { room }))}</span>`;
+    return `<span class="makeup-acc-room is-changed" title="${escapeHtml(t('stu_makeup_status_changed', { room }))}">${escapeHtml(room)}</span>`;
   }
-  return `<span class="makeup-room-pill pill-ok">${escapeHtml(t('stu_makeup_room_label', { room }))}</span>`;
+  return `<span class="makeup-acc-room">${escapeHtml(room)}</span>`;
 }
 
-function buildMakeupItemCardHtml_(item, todayKey, ownClassIds, highlightMakeupOption) {
-  const isOwn = ownClassIds.indexOf(item.classId) >= 0;
-  const isOff = item.status === 'OFF';
+function buildMakeupAccordionOptionHtml_(item, todayKey) {
+  const isToday = item.date === todayKey;
   const wd = getWeekdayShortLabel_(item.date);
-  const dispDate = formatDisplayDateFromKey(item.date);
-  const slotDisp = formatMakeupSlotDisplay_(item.slot);
-  const timeTag = item.date === todayKey
-    ? `<span class="makeup-tag tag-today">${escapeHtml(t('stu_makeup_badge_today'))}</span>`
-    : (item.date > todayKey
-        ? `<span class="makeup-tag tag-upcoming">${escapeHtml(t('stu_makeup_badge_upcoming'))}</span>`
-        : `<span class="makeup-tag tag-past">${escapeHtml(t('stu_makeup_badge_past'))}</span>`);
+  const shortDate = formatShortDayMonth_(item.date);
+  const dateHead = isToday
+    ? `${t('stu_makeup_badge_today')}, ${shortDate}`
+    : (wd ? `${wd}, ${shortDate}` : shortDate);
+  const timeRange = formatMakeupSlotTimeRange_(item.slot);
+  const whenText = timeRange ? `${dateHead} · ${timeRange}` : dateHead;
+  const slotPart = item.slot ? ` · ${t('stu_makeup_slot_label', { slot: item.slot })}` : '';
+  const displayNote = formatMakeupNoteForDisplay_(item);
+  const noteHtml = displayNote ? `<span class="makeup-acc-opt-note">${escapeHtml(displayNote)}</span>` : '';
+  const highlightCls = item.date >= todayKey ? ' is-makeup-choice' : '';
+  return `
+    <div class="makeup-acc-option${highlightCls}">
+      <div class="makeup-acc-opt-left">
+        <span class="makeup-acc-opt-when">${escapeHtml(whenText)}</span>
+        <span class="makeup-acc-opt-sub"><span class="makeup-acc-opt-cls">${escapeHtml(item.classId)}</span>${escapeHtml(slotPart)}</span>
+        ${noteHtml}
+      </div>
+      ${buildMakeupCompactRoomBadgeHtml_(item)}
+    </div>
+  `;
+}
 
-  let roleTag = '';
-  if (isOwn) {
-    roleTag = `<span class="makeup-tag tag-own">${escapeHtml(t('stu_makeup_badge_own'))}</span>`;
-  } else if (highlightMakeupOption && !isOff && item.date >= todayKey) {
-    roleTag = `<span class="makeup-tag tag-can">${escapeHtml(t('stu_makeup_badge_can_makeup'))}</span>`;
+function buildMakeupStepFinderHtml_(stepOwnChoices, activeOwnClassId, isSingleAuthedOwn, primaryLessons, selectedEntry, todayKey) {
+  // Step 1: Own class (auto-completed 1 line if logged in with 1 class; 1-tap pill row otherwise)
+  let step1Html = '';
+  if (isSingleAuthedOwn && activeOwnClassId) {
+    step1Html = `
+      <div class="makeup-step-block">
+        <div class="makeup-step-head">
+          <span class="makeup-step-num is-done">1</span>
+          <span>${escapeHtml(t('stu_makeup_step1_own'))}</span>
+          <span class="makeup-step-val">${escapeHtml(activeOwnClassId)}</span>
+        </div>
+      </div>
+    `;
+  } else if (stepOwnChoices.length > 0) {
+    const colCls = stepOwnChoices.length === 2 ? ' cols-2' : (stepOwnChoices.length === 3 ? ' cols-3' : '');
+    const pillsHtml = stepOwnChoices.map(cid => {
+      const act = cid === activeOwnClassId;
+      return `<button type="button" class="makeup-step-cls-pill${act ? ' is-active' : ''}" aria-pressed="${act ? 'true' : 'false'}" onclick="selectMakeupStepOwnClass('${escapeJsArg(cid)}')">${escapeHtml(cid)}</button>`;
+    }).join('');
+    step1Html = `
+      <div class="makeup-step-block">
+        <div class="makeup-step-head">
+          <span class="makeup-step-num">1</span>
+          <span>${escapeHtml(t('stu_makeup_step1_pick'))}</span>
+        </div>
+        <div class="makeup-step-cls-pills${colCls}">${pillsHtml}</div>
+      </div>
+    `;
   }
 
-  const titleText = item.lessonTitle || item.lessonCode || t('stu_makeup_no_lesson_tag');
-  const noteHtml = item.note ? `<div class="makeup-item-note">${escapeHtml(item.note)}</div>` : '';
-  const extraCls = [
-    'makeup-item-card',
-    isOff ? 'is-off' : '',
-    (!isOwn && highlightMakeupOption && !isOff && item.date >= todayKey) ? 'is-makeup-choice' : '',
-    isOwn ? 'is-own-class' : '',
-    (!isOff && item.date < todayKey) ? 'is-past' : ''
-  ].filter(Boolean).join(' ');
+  // Step 2: Compact 2-column grid of your class sessions (auto-shows up to 6 + subtle toggle)
+  const STEP2_LIMIT = 6;
+  const selIdx = selectedEntry ? primaryLessons.findIndex(e => e.code === selectedEntry.code) : -1;
+  const expanded = Boolean(stuMakeupState.showAllUpcoming || selIdx >= STEP2_LIMIT);
+  const visibleLessons = expanded ? primaryLessons : primaryLessons.slice(0, STEP2_LIMIT);
+  const hiddenCount = Math.max(0, primaryLessons.length - STEP2_LIMIT);
 
-  return `
-    <div class="${extraCls}">
-      <div class="makeup-item-top">
-        <div class="makeup-item-date-wrap">
-          <span class="makeup-item-date">${escapeHtml(wd ? (wd + ', ' + dispDate) : dispDate)}</span>
-          ${slotDisp ? `<span class="makeup-item-slot">${escapeHtml(slotDisp)}</span>` : ''}
-        </div>
-        <div class="makeup-item-badges">${buildMakeupRoomPillHtml_(item)}</div>
+  const cardsHtml = visibleLessons.map(en => {
+    const wd = getWeekdayShortLabel_(en.displayDate);
+    const shortD = formatShortDayMonth_(en.displayDate);
+    const dateLbl = wd ? `${wd} ${shortD}` : shortD;
+    const isSel = Boolean(selectedEntry && en.code === selectedEntry.code);
+    const cls = [
+      'makeup-step-sess-btn',
+      en.isAbsent ? 'is-absent' : '',
+      isSel ? 'is-selected' : ''
+    ].filter(Boolean).join(' ');
+    const absTag = en.isAbsent
+      ? `<span class="makeup-step-abs-tag">${escapeHtml(t('stu_makeup_acc_absent_badge'))}</span>`
+      : '';
+    return `
+      <button type="button" class="${cls}" data-lesson-code="${escapeHtml(en.code)}" aria-pressed="${isSel ? 'true' : 'false'}" onclick="selectMakeupStepLesson('${escapeJsArg(en.code)}')">
+        <span class="makeup-step-sess-top">
+          <span class="makeup-step-sess-date">${escapeHtml(dateLbl)}</span>
+          ${absTag}
+        </span>
+        <span class="makeup-step-sess-name">${escapeHtml(en.title)}</span>
+      </button>
+    `;
+  }).join('');
+
+  const moreBtnHtml = hiddenCount > 0
+    ? `<button type="button" class="makeup-step-more-btn" onclick="toggleMakeupStepShowMore()">${escapeHtml(expanded ? t('stu_makeup_step2_less') : t('stu_makeup_step2_more', { count: hiddenCount }))}</button>`
+    : '';
+
+  const step2Html = `
+    <div class="makeup-step-block">
+      <div class="makeup-step-head">
+        <span class="makeup-step-num">2</span>
+        <span>${escapeHtml(t('stu_makeup_step2_pick'))}</span>
       </div>
-      <div class="makeup-item-mid">
-        <span class="makeup-item-class">${escapeHtml(item.classId)}</span>
-        <span class="makeup-item-tags">${roleTag}${timeTag}</span>
-      </div>
-      <div class="makeup-item-lesson">${escapeHtml(titleText)}</div>
-      ${noteHtml}
+      <div class="makeup-step-sess-grid">${cardsHtml}</div>
+      ${moreBtnHtml}
     </div>
+  `;
+
+  // Step 3: Clean result box showing ONLY other classes available for make-up
+  let step3Html = '';
+  if (selectedEntry) {
+    const opts = selectedEntry.makeupOptions;
+    const metaTxt = opts.length === 0
+      ? t('stu_makeup_acc_none_left')
+      : (opts.length === 1 ? t('stu_makeup_step3_count_one') : t('stu_makeup_step3_count', { count: opts.length }));
+    const topicLine = selectedEntry.sub
+      ? `<strong>${escapeHtml(selectedEntry.title)}</strong> · ${escapeHtml(selectedEntry.sub)}`
+      : `<strong>${escapeHtml(selectedEntry.title)}</strong>`;
+    const listHtml = opts.length > 0
+      ? opts.map(it => buildMakeupAccordionOptionHtml_(it, todayKey)).join('')
+      : `<div class="makeup-acc-empty-opt">${escapeHtml(t('stu_makeup_acc_none_detail'))}</div>`;
+    step3Html = `
+      <div class="makeup-step-block">
+        <div class="makeup-step-head">
+          <span class="makeup-step-num is-result">3</span>
+          <span>${escapeHtml(t('stu_makeup_step3_title'))}</span>
+          <span class="makeup-step-meta">${escapeHtml(metaTxt)}</span>
+        </div>
+        <div class="makeup-step-result-box">
+          <div class="makeup-step-result-topic">${topicLine}</div>
+          ${listHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  return step1Html + step2Html + step3Html;
+}
+
+function changeMakeupCalendarMonth(delta) {
+  const data = getEffectiveMakeupScheduleData_();
+  const todayKey = (data && data.todayKey) ? data.todayKey : getTodayDateKey();
+  const baseY = stuMakeupState.calYear || Number(String(todayKey).slice(0, 4)) || new Date().getFullYear();
+  const baseM = stuMakeupState.calMonth >= 0 ? stuMakeupState.calMonth : (Number(String(todayKey).slice(5, 7)) - 1);
+  const dt = new Date(baseY, baseM + Number(delta || 0), 1);
+  stuMakeupState.calYear = dt.getFullYear();
+  stuMakeupState.calMonth = dt.getMonth();
+  stuMakeupState.calSelectedDate = '';
+  renderStudentMakeupScheduleUI();
+}
+
+function jumpMakeupCalendarToday() {
+  const data = getEffectiveMakeupScheduleData_();
+  const todayKey = (data && data.todayKey) ? data.todayKey : getTodayDateKey();
+  const m = String(todayKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    stuMakeupState.calYear = Number(m[1]);
+    stuMakeupState.calMonth = Number(m[2]) - 1;
+    stuMakeupState.calSelectedDate = todayKey;
+  }
+  renderStudentMakeupScheduleUI();
+}
+
+function selectMakeupCalendarDay(dayKey) {
+  const dk = String(dayKey || '').trim();
+  if (!dk) return;
+  stuMakeupState.calSelectedDate = dk;
+  const m = dk.match(/^(\d{4})-(\d{2})-\d{2}$/);
+  if (m) {
+    stuMakeupState.calYear = Number(m[1]);
+    stuMakeupState.calMonth = Number(m[2]) - 1;
+  }
+  renderStudentMakeupScheduleUI();
+}
+
+function onMakeupCalendarClassChange() {
+  stuMakeupState.calSelectedDate = '';
+  renderStudentMakeupScheduleUI();
+}
+
+function buildMakeupCalendarAgendaRowHtml_(item, ownClassIds) {
+  const isOwn = ownClassIds.indexOf(item.classId) >= 0;
+  const isOff = String(item.status || '').toUpperCase() === 'OFF';
+  const timeRange = formatMakeupSlotTimeRange_(item.slot);
+  const slotLabel = item.slot ? t('stu_makeup_slot_label', { slot: item.slot }) : '';
+  const timePart = timeRange ? `${timeRange}` : slotLabel;
+  const disp = formatMakeupLessonDisplay_(item.lessonCode, item.lessonTitle);
+  const ownTag = isOwn ? `<span class="makeup-cal-own-pill">${escapeHtml(t('stu_makeup_badge_own'))}</span>` : '';
+  const subHtml = (!isOff && disp.sub) ? `<span class="makeup-cal-row-sub">${escapeHtml(disp.sub)}</span>` : '';
+  const displayNote = formatMakeupNoteForDisplay_(item);
+  const noteHtml = displayNote ? `<span class="makeup-acc-opt-note">${escapeHtml(displayNote)}</span>` : '';
+  const rowCls = ['makeup-cal-row', isOwn ? 'is-own' : '', isOff ? 'is-off' : ''].filter(Boolean).join(' ');
+  return `
+    <div class="${rowCls}">
+      <div class="makeup-cal-row-left">
+        <div class="makeup-cal-row-meta">
+          ${timePart ? `<span class="makeup-cal-row-time">${escapeHtml(timePart)}</span>` : ''}
+          <span class="makeup-acc-opt-cls">${escapeHtml(item.classId)}</span>
+          ${ownTag}
+        </div>
+        <span class="makeup-cal-row-title">${escapeHtml(disp.title)}</span>
+        ${subHtml}
+        ${noteHtml}
+      </div>
+      ${buildMakeupCompactRoomBadgeHtml_(item)}
+    </div>
+  `;
+}
+
+function renderStudentMakeupCalendar_(calBoxEl, agendaEl, items, todayKey, ownClassIds) {
+  if (!agendaEl) return;
+  const todayMatch = String(todayKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const todayY = todayMatch ? Number(todayMatch[1]) : new Date().getFullYear();
+  const todayM = todayMatch ? (Number(todayMatch[2]) - 1) : new Date().getMonth();
+
+  if (!stuMakeupState.calYear || stuMakeupState.calMonth < 0) {
+    stuMakeupState.calYear = todayY;
+    stuMakeupState.calMonth = todayM;
+  }
+  const year = stuMakeupState.calYear;
+  const month = stuMakeupState.calMonth;
+  const monthPrefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
+
+  const byDate = {};
+  const monthDates = [];
+  let monthHasOff = false;
+  let monthHasOwn = false;
+  let monthHasOther = false;
+  (items || []).forEach(it => {
+    if (!it || !it.date) return;
+    if (!byDate[it.date]) byDate[it.date] = [];
+    byDate[it.date].push(it);
+    if (it.date.startsWith(monthPrefix)) {
+      if (monthDates.indexOf(it.date) === -1) monthDates.push(it.date);
+      const isOff = String(it.status || '').toUpperCase() === 'OFF';
+      const isOwn = ownClassIds.indexOf(it.classId) >= 0;
+      if (isOff) monthHasOff = true;
+      else if (isOwn) monthHasOwn = true;
+      else monthHasOther = true;
+    }
+  });
+  monthDates.sort();
+
+  const sortDayItems = (a, b) => {
+    const aOwn = ownClassIds.indexOf(a.classId) >= 0 ? 0 : 1;
+    const bOwn = ownClassIds.indexOf(b.classId) >= 0 ? 0 : 1;
+    if (aOwn !== bOwn) return aOwn - bOwn;
+    return String(a.slot || '').localeCompare(String(b.slot || '')) || String(a.classId || '').localeCompare(String(b.classId || ''));
+  };
+
+  // Pick a helpful default selected date in the displayed month
+  let selDate = stuMakeupState.calSelectedDate;
+  if (!selDate || !selDate.startsWith(monthPrefix)) {
+    if (year === todayY && month === todayM) {
+      if (byDate[todayKey] && byDate[todayKey].length > 0) {
+        selDate = todayKey;
+      } else {
+        const nextUpcomingInMonth = monthDates.find(dk => dk >= todayKey);
+        selDate = nextUpcomingInMonth || monthDates[monthDates.length - 1] || todayKey;
+      }
+    } else {
+      selDate = monthDates[0] || `${monthPrefix}01`;
+    }
+    stuMakeupState.calSelectedDate = selDate;
+  }
+
+  if (calBoxEl) {
+    const monthNames = String(t('tea_hist_months') || '').split('|');
+    const monthLabel = monthNames[month] ? `${monthNames[month]}, ${year}` : `${String(month + 1).padStart(2, '0')}/${year}`;
+    const weekdays = String(t('tea_hist_weekdays') || 'T2|T3|T4|T5|T6|T7|CN').split('|');
+    const firstDow = (new Date(year, month, 1).getDay() + 6) % 7; // Mon = 0 .. Sun = 6
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const showTodayBtn = !(year === todayY && month === todayM && selDate === todayKey);
+
+    const cellsHtml = [];
+    for (let i = 0; i < firstDow; i++) {
+      cellsHtml.push('<span class="makeup-cal-pad" aria-hidden="true"></span>');
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dk = `${monthPrefix}${String(d).padStart(2, '0')}`;
+      const dayItems = byDate[dk] || [];
+      const hasOwn = dayItems.some(it => String(it.status || '').toUpperCase() !== 'OFF' && ownClassIds.indexOf(it.classId) >= 0);
+      const hasOther = dayItems.some(it => String(it.status || '').toUpperCase() !== 'OFF' && ownClassIds.indexOf(it.classId) === -1);
+      const hasOff = dayItems.some(it => String(it.status || '').toUpperCase() === 'OFF');
+      const dots = [
+        hasOwn ? '<span class="makeup-cal-dot dot-own"></span>' : '',
+        hasOther ? '<span class="makeup-cal-dot dot-other"></span>' : '',
+        hasOff ? '<span class="makeup-cal-dot dot-off"></span>' : ''
+      ].join('');
+      const cls = [
+        'makeup-cal-cell',
+        dayItems.length > 0 ? 'has-events' : '',
+        dk === todayKey ? 'is-today' : '',
+        dk === selDate ? 'is-selected' : ''
+      ].filter(Boolean).join(' ');
+      const ariaLbl = `${formatDisplayDateFromKey(dk)}${dayItems.length > 0 ? ` (${dayItems.length})` : ''}`;
+      cellsHtml.push(`
+        <button type="button" class="${cls}" aria-pressed="${dk === selDate ? 'true' : 'false'}" aria-label="${escapeHtml(ariaLbl)}" onclick="selectMakeupCalendarDay('${escapeHtml(dk)}')">
+          <span class="makeup-cal-num">${d}</span>
+          <span class="makeup-cal-dots" aria-hidden="true">${dots}</span>
+        </button>
+      `);
+    }
+
+    const legendParts = [];
+    if (ownClassIds.length > 0 && monthHasOwn) {
+      legendParts.push(`<span><i class="makeup-cal-dot dot-own"></i>${escapeHtml(t('stu_makeup_cal_legend_own'))}</span>`);
+    }
+    if (monthHasOther || ownClassIds.length === 0) {
+      legendParts.push(`<span><i class="makeup-cal-dot dot-other"></i>${escapeHtml(t('stu_makeup_cal_legend_other'))}</span>`);
+    }
+    if (monthHasOff) {
+      legendParts.push(`<span><i class="makeup-cal-dot dot-off"></i>${escapeHtml(t('stu_makeup_cal_legend_off'))}</span>`);
+    }
+
+    calBoxEl.innerHTML = `
+      <div class="makeup-cal-head">
+        <div class="makeup-cal-nav">
+          <button type="button" class="makeup-cal-nav-btn" aria-label="${escapeHtml(t('stu_makeup_cal_prev'))}" onclick="changeMakeupCalendarMonth(-1)">‹</button>
+          <span class="makeup-cal-month">${escapeHtml(monthLabel)}</span>
+          <button type="button" class="makeup-cal-nav-btn" aria-label="${escapeHtml(t('stu_makeup_cal_next'))}" onclick="changeMakeupCalendarMonth(1)">›</button>
+        </div>
+        ${showTodayBtn ? `<button type="button" class="makeup-cal-today-btn" onclick="jumpMakeupCalendarToday()">${escapeHtml(t('stu_makeup_cal_today'))}</button>` : ''}
+      </div>
+      <div class="makeup-cal-weekdays">${weekdays.map(w => `<span>${escapeHtml(w)}</span>`).join('')}</div>
+      <div class="makeup-cal-grid">${cellsHtml.join('')}</div>
+      ${legendParts.length > 0 ? `<div class="makeup-cal-legend">${legendParts.join('')}</div>` : ''}
+    `;
+  }
+
+  const dayList = (byDate[selDate] || []).slice().sort(sortDayItems);
+  const wd = getWeekdayShortLabel_(selDate);
+  const dispSel = formatDisplayDateFromKey(selDate);
+  const dayTitle = wd ? `${wd}, ${dispSel}` : dispSel;
+  const countTxt = dayList.length === 1
+    ? t('stu_makeup_cal_day_count_one')
+    : (dayList.length > 1 ? t('stu_makeup_cal_day_count', { count: dayList.length }) : '');
+
+  agendaEl.innerHTML = `
+    <div class="makeup-cal-agenda-head">
+      <span class="makeup-cal-agenda-date">${escapeHtml(dayTitle)}</span>
+      ${countTxt ? `<span class="makeup-cal-agenda-count">${escapeHtml(countTxt)}</span>` : ''}
+    </div>
+    ${dayList.length > 0
+      ? `<div class="makeup-cal-agenda-list">${dayList.map(it => buildMakeupCalendarAgendaRowHtml_(it, ownClassIds)).join('')}</div>`
+      : `<div class="makeup-cal-agenda-empty">${escapeHtml(t('stu_makeup_cal_day_empty'))}</div>`
+    }
   `;
 }
 
@@ -2660,30 +3025,25 @@ function collectStudentAbsentDatesMap_(data, ctx) {
 function renderStudentMakeupScheduleUI() {
   const updatedEl = document.getElementById('stu-makeup-updated');
   const noticeEl = document.getElementById('stu-makeup-notice');
-  const guestOwnWrap = document.getElementById('stu-makeup-guest-own-wrap');
-  const selGuestOwn = document.getElementById('sel-makeup-own-class');
-  const absentBox = document.getElementById('stu-makeup-absent-box');
-  const selLesson = document.getElementById('sel-makeup-lesson');
   const matchesEl = document.getElementById('stu-makeup-matches');
-  const selRange = document.getElementById('sel-makeup-range');
   const selClass = document.getElementById('sel-makeup-class');
+  const calBoxEl = document.getElementById('stu-makeup-calendar');
   const allListEl = document.getElementById('stu-makeup-all-list');
   if (!matchesEl || !allListEl) return;
 
   const data = getEffectiveMakeupScheduleData_();
   if (stuMakeupState.loading && !data) {
     if (noticeEl) { noticeEl.classList.add('hidden'); noticeEl.textContent = ''; }
+    if (calBoxEl) calBoxEl.innerHTML = '';
     matchesEl.innerHTML = `<div class="makeup-empty">${escapeHtml(t('stu_makeup_loading'))}</div>`;
     allListEl.innerHTML = `<div class="makeup-empty">${escapeHtml(t('stu_makeup_loading'))}</div>`;
     return;
   }
   if (!data || !Array.isArray(data.items) || data.items.length === 0) {
     const msg = stuMakeupState.error ? t('stu_makeup_err') : t('stu_makeup_empty');
-    if (updatedEl) updatedEl.textContent = '';
+    if (updatedEl) { updatedEl.textContent = ''; updatedEl.removeAttribute('title'); }
     if (noticeEl) { noticeEl.classList.add('hidden'); noticeEl.textContent = ''; }
-    if (guestOwnWrap) guestOwnWrap.classList.add('hidden');
-    if (absentBox) { absentBox.classList.add('hidden'); absentBox.innerHTML = ''; }
-    if (selLesson) selLesson.innerHTML = `<option value="">${escapeHtml(t('stu_makeup_lesson_opt_empty'))}</option>`;
+    if (calBoxEl) calBoxEl.innerHTML = '';
     matchesEl.innerHTML = `<div class="makeup-empty">${escapeHtml(msg)}</div>`;
     allListEl.innerHTML = `<div class="makeup-empty">${escapeHtml(msg)}</div>`;
     return;
@@ -2706,144 +3066,157 @@ function renderStudentMakeupScheduleUI() {
   if (updatedEl) {
     if (data.roomUpdatedAt) {
       const dt = new Date(data.roomUpdatedAt);
-      const timeStr = isNaN(dt.getTime())
+      const shortTime = isNaN(dt.getTime())
+        ? String(data.roomUpdatedAt).slice(11, 16)
+        : `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      const fullTime = isNaN(dt.getTime())
         ? String(data.roomUpdatedAt).slice(0, 16)
-        : `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')} ${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
-      updatedEl.textContent = t('stu_makeup_updated_at', { time: timeStr });
+        : `${shortTime} ${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      updatedEl.textContent = shortTime;
+      updatedEl.setAttribute('title', t('stu_makeup_updated_at', { time: fullTime }));
     } else {
       updatedEl.textContent = '';
+      updatedEl.removeAttribute('title');
     }
   }
 
   const ctx = getActiveStudentMakeupContext_();
+  const allScheduleClassIds = Array.from(new Set(data.items.map(it => it && it.classId).filter(Boolean))).sort();
   const authedOwnClassIds = Array.from(new Set(
     (ctx.enrolledClassIds || []).concat(Array.isArray(data.enrolledClassIds) ? data.enrolledClassIds : [])
-  ));
-  const allScheduleClassIds = Array.from(new Set(data.items.map(it => it && it.classId).filter(Boolean))).sort();
-  let ownClassIds = authedOwnClassIds.slice();
-  if (ownClassIds.length === 0) {
+  )).filter(cid => allScheduleClassIds.indexOf(cid) >= 0);
+
+  const isSingleAuthedOwn = authedOwnClassIds.length === 1;
+  const stepOwnChoices = authedOwnClassIds.length > 0 ? authedOwnClassIds : allScheduleClassIds;
+
+  let activeOwnClassId = '';
+  if (isSingleAuthedOwn) {
+    activeOwnClassId = authedOwnClassIds[0];
+  } else if (stuMakeupState.selectedOwnClassId && stepOwnChoices.indexOf(stuMakeupState.selectedOwnClassId) >= 0) {
+    activeOwnClassId = stuMakeupState.selectedOwnClassId;
+  } else if (ctx.selectedClassId && stepOwnChoices.indexOf(ctx.selectedClassId) >= 0) {
+    activeOwnClassId = ctx.selectedClassId;
+  } else {
     const guestChoice = String(safeGetLocal('cc_makeup_guest_class', '') || '').trim();
-    if (guestChoice && allScheduleClassIds.indexOf(guestChoice) >= 0) {
-      ownClassIds = [guestChoice];
+    if (guestChoice && stepOwnChoices.indexOf(guestChoice) >= 0) {
+      activeOwnClassId = guestChoice;
     } else {
       try {
         const lastKnown = JSON.parse(safeGetLocal('cc_last_known_own_classes', '[]') || '[]');
-        if (Array.isArray(lastKnown)) {
-          ownClassIds = lastKnown.filter(cid => allScheduleClassIds.indexOf(cid) >= 0);
-        }
-      } catch (e) {}
+        const hit = Array.isArray(lastKnown) ? lastKnown.find(cid => stepOwnChoices.indexOf(cid) >= 0) : '';
+        activeOwnClassId = hit || stepOwnChoices[0] || '';
+      } catch (e) {
+        activeOwnClassId = stepOwnChoices[0] || '';
+      }
     }
-    if (guestOwnWrap && selGuestOwn) {
-      const curGuest = ownClassIds[0] || '';
-      selGuestOwn.innerHTML = [`<option value="">${escapeHtml(t('stu_makeup_guest_own_none'))}</option>`]
-        .concat(allScheduleClassIds.map(cid => `<option value="${escapeHtml(cid)}" ${cid === curGuest ? 'selected' : ''}>${escapeHtml(cid)}</option>`))
-        .join('');
-      selGuestOwn.value = curGuest;
-      guestOwnWrap.classList.toggle('hidden', allScheduleClassIds.length === 0);
-    }
-  } else if (guestOwnWrap) {
-    guestOwnWrap.classList.add('hidden');
   }
-  const ownCourseGroups = Array.from(new Set(
-    data.items.filter(it => ownClassIds.indexOf(it.classId) >= 0 && it.courseGroup).map(it => it.courseGroup)
-  ));
+  stuMakeupState.selectedOwnClassId = activeOwnClassId;
+
+  const ownClassIds = authedOwnClassIds.length > 0
+    ? authedOwnClassIds
+    : (activeOwnClassId ? [activeOwnClassId] : []);
+
+  const activeGroupItem = activeOwnClassId
+    ? data.items.find(it => it && it.classId === activeOwnClassId && it.courseGroup)
+    : null;
+  const ownCourseGroups = activeGroupItem
+    ? [activeGroupItem.courseGroup]
+    : Array.from(new Set(data.items.filter(it => ownClassIds.indexOf(it.classId) >= 0 && it.courseGroup).map(it => it.courseGroup)));
   const scopedItems = ownCourseGroups.length > 0
     ? data.items.filter(it => !it.courseGroup || ownCourseGroups.indexOf(it.courseGroup) >= 0)
     : data.items;
 
-  // 1. Personalized absent lessons chips
+  // 1. Collect absent lesson codes for active own class
   const absentMap = collectStudentAbsentDatesMap_(data, ctx);
-  const absentChips = [];
-  Object.keys(absentMap).forEach(cid => {
+  const absentCodes = new Set();
+  const absentDateByCode = {};
+  const absentClassScope = activeOwnClassId ? [activeOwnClassId] : Object.keys(absentMap);
+  absentClassScope.forEach(cid => {
     (absentMap[cid] || []).forEach(dk => {
       const match = data.items.find(it => it.classId === cid && it.date === dk && it.lessonCode);
       if (match) {
-        absentChips.push({ classId: cid, date: dk, lessonCode: match.lessonCode, lessonTitle: match.lessonTitle || match.lessonCode });
+        absentCodes.add(match.lessonCode);
+        if (!absentDateByCode[match.lessonCode] || dk > absentDateByCode[match.lessonCode]) {
+          absentDateByCode[match.lessonCode] = dk;
+        }
       }
     });
   });
-  absentChips.sort((a, b) => b.date.localeCompare(a.date));
 
-  if (absentBox) {
-    if (absentChips.length > 0) {
-      absentBox.innerHTML = `
-        <div class="makeup-absent-title">${escapeHtml(t('stu_makeup_absent_label'))}</div>
-        <div class="makeup-absent-chips">
-          ${absentChips.map(ch => {
-            const active = stuMakeupState.selectedLessonCode === ch.lessonCode ? ' active' : '';
-            const shortTitle = ch.lessonTitle.split('•')[0].trim();
-            return `<button type="button" class="makeup-absent-chip${active}" onclick="openMakeupForLesson('${escapeHtml(ch.lessonCode)}')">${escapeHtml(formatDisplayDateFromKey(ch.date))} · ${escapeHtml(shortTitle)}</button>`;
-          }).join('')}
-        </div>
-      `;
-      absentBox.classList.remove('hidden');
-    } else {
-      absentBox.classList.add('hidden');
-      absentBox.innerHTML = '';
-    }
-  }
-
-  // 2. Lesson selector for Find Make-up tab
+  // 2. Build Step-by-Step 1 -> 2 -> 3 lessons (14-day cutoff; shows only actionable/missed sessions)
+  const recentCutoffKey = addDaysToKey_(todayKey, -14);
   const lessonMap = {};
-  const lessonOrder = [];
   scopedItems.forEach(it => {
     if (!it.lessonCode || it.status === 'OFF') return;
     if (!lessonMap[it.lessonCode]) {
+      const disp = formatMakeupLessonDisplay_(it.lessonCode, it.lessonTitle);
       lessonMap[it.lessonCode] = {
         code: it.lessonCode,
-        title: (it.lessonTitle || it.lessonCode).split('•')[0].trim(),
+        title: disp.title,
+        sub: disp.sub,
+        allSessions: [],
+        upcomingAll: [],
+        makeupOptions: [],
+        ownItem: null,
         earliestDate: it.date,
         latestDate: it.date,
-        hasUpcoming: it.date >= todayKey
+        displayDate: it.date,
+        isAbsent: absentCodes.has(it.lessonCode)
       };
-      lessonOrder.push(it.lessonCode);
-    } else {
-      const entry = lessonMap[it.lessonCode];
-      if (it.date < entry.earliestDate) entry.earliestDate = it.date;
-      if (it.date > entry.latestDate) entry.latestDate = it.date;
-      if (it.date >= todayKey) entry.hasUpcoming = true;
+    }
+    const en = lessonMap[it.lessonCode];
+    en.allSessions.push(it);
+    if (it.date < en.earliestDate) en.earliestDate = it.date;
+    if (it.date > en.latestDate) en.latestDate = it.date;
+    if (it.date >= todayKey) en.upcomingAll.push(it);
+    if (activeOwnClassId && it.classId === activeOwnClassId) {
+      if (!en.ownItem || it.date > en.ownItem.date) en.ownItem = it;
+    } else if (it.date >= todayKey) {
+      en.makeupOptions.push(it);
     }
   });
 
-  if (!stuMakeupState.selectedLessonCode || !lessonMap[stuMakeupState.selectedLessonCode]) {
-    const firstAbsentWithUpcoming = absentChips.find(ch => lessonMap[ch.lessonCode] && lessonMap[ch.lessonCode].hasUpcoming);
-    const firstUpcoming = lessonOrder.find(code => lessonMap[code].hasUpcoming);
-    stuMakeupState.selectedLessonCode = firstAbsentWithUpcoming
-      ? firstAbsentWithUpcoming.lessonCode
-      : (firstUpcoming || lessonOrder[0] || '');
+  const sortSess = (a, b) => a.date.localeCompare(b.date) || String(a.slot || '').localeCompare(String(b.slot || '')) || a.classId.localeCompare(b.classId);
+  const allEntries = Object.values(lessonMap).map(en => {
+    en.allSessions.sort(sortSess);
+    en.upcomingAll.sort(sortSess);
+    en.makeupOptions.sort(sortSess);
+    en.displayDate = absentDateByCode[en.code] || (en.ownItem ? en.ownItem.date : en.earliestDate);
+    en.hasAnyUpcoming = en.upcomingAll.length > 0;
+    return en;
+  });
+
+  const requestedCode = String(stuMakeupState.selectedLessonCode || '').trim();
+  const primaryLessons = allEntries.filter(en =>
+    en.makeupOptions.length > 0 ||
+    (en.ownItem && en.ownItem.date >= todayKey) ||
+    (en.isAbsent && en.latestDate >= recentCutoffKey) ||
+    (requestedCode && en.code === requestedCode)
+  ).sort((a, b) => a.displayDate.localeCompare(b.displayDate) || a.code.localeCompare(b.code));
+
+  if (!stuMakeupState.selectedLessonCode || !primaryLessons.some(en => en.code === stuMakeupState.selectedLessonCode)) {
+    const firstAbsentWithMakeup = primaryLessons.find(en => en.isAbsent && en.makeupOptions.length > 0);
+    const firstWithMakeup = primaryLessons.find(en => en.makeupOptions.length > 0);
+    stuMakeupState.selectedLessonCode = firstAbsentWithMakeup
+      ? firstAbsentWithMakeup.code
+      : (firstWithMakeup ? firstWithMakeup.code : (primaryLessons[0] ? primaryLessons[0].code : ''));
   }
 
-  if (selLesson) {
-    selLesson.innerHTML = [
-      `<option value="">${escapeHtml(t('stu_makeup_lesson_opt_empty'))}</option>`
-    ].concat(lessonOrder.map(code => {
-      const en = lessonMap[code];
-      const selAttr = code === stuMakeupState.selectedLessonCode ? ' selected' : '';
-      return `<option value="${escapeHtml(code)}"${selAttr}>${escapeHtml(en.title)} (${escapeHtml(formatDisplayDateFromKey(en.earliestDate))})</option>`;
-    })).join('');
-    selLesson.value = stuMakeupState.selectedLessonCode;
+  const selectedEntry = primaryLessons.find(en => en.code === stuMakeupState.selectedLessonCode) || primaryLessons[0] || null;
+  if (primaryLessons.length === 0) {
+    matchesEl.innerHTML = `<div class="makeup-empty">${escapeHtml(t('stu_makeup_acc_no_upcoming'))}</div>`;
+  } else {
+    matchesEl.innerHTML = buildMakeupStepFinderHtml_(
+      stepOwnChoices,
+      activeOwnClassId,
+      isSingleAuthedOwn,
+      primaryLessons,
+      selectedEntry,
+      todayKey
+    );
   }
 
-  const matchedItems = stuMakeupState.selectedLessonCode
-    ? scopedItems.filter(it => it.lessonCode === stuMakeupState.selectedLessonCode).slice().sort((a, b) => {
-        const rank = it => {
-          const isOwn = ownClassIds.indexOf(it.classId) >= 0;
-          const isOff = it.status === 'OFF';
-          const isUpcoming = it.date >= todayKey;
-          if (!isOwn && !isOff && isUpcoming) return 0;
-          if (isOwn && !isOff && isUpcoming) return 1;
-          return 2;
-        };
-        const ra = rank(a), rb = rank(b);
-        if (ra !== rb) return ra - rb;
-        return a.date.localeCompare(b.date) || String(a.slot || '').localeCompare(String(b.slot || '')) || a.classId.localeCompare(b.classId);
-      })
-    : [];
-  matchesEl.innerHTML = matchedItems.length > 0
-    ? matchedItems.map(it => buildMakeupItemCardHtml_(it, todayKey, ownClassIds, true)).join('')
-    : `<div class="makeup-empty">${escapeHtml(t('stu_makeup_no_match'))}</div>`;
-
-  // 3. All Classes tab filters & list
+  // 3. All Classes tab — Monthly Calendar + Selected-Day Agenda
   const prevClassVal = selClass ? selClass.value : '';
   const uniqueClasses = Array.from(new Set(scopedItems.map(it => it.classId))).sort();
   if (selClass) {
@@ -2857,24 +3230,11 @@ function renderStudentMakeupScheduleUI() {
     selClass.value = uniqueClasses.indexOf(prevClassVal) >= 0 ? prevClassVal : '';
   }
 
-  const rangeMode = selRange ? selRange.value : 'UPCOMING';
   const classFilter = selClass ? selClass.value : '';
-  const thisMon = getWeekMondayKey_(todayKey);
-  const thisSun = addDaysToKey_(thisMon, 6);
-  const nextMon = addDaysToKey_(thisMon, 7);
-  const nextSun = addDaysToKey_(thisMon, 13);
-
-  const filteredAll = scopedItems.filter(it => {
-    if (classFilter && it.classId !== classFilter) return false;
-    if (rangeMode === 'THIS_WEEK') return it.date >= thisMon && it.date <= thisSun;
-    if (rangeMode === 'NEXT_WEEK') return it.date >= nextMon && it.date <= nextSun;
-    if (rangeMode === 'UPCOMING') return it.date >= todayKey;
-    return true;
-  }).sort((a, b) => a.date.localeCompare(b.date) || String(a.slot || '').localeCompare(String(b.slot || '')) || a.classId.localeCompare(b.classId));
-
-  allListEl.innerHTML = filteredAll.length > 0
-    ? filteredAll.map(it => buildMakeupItemCardHtml_(it, todayKey, ownClassIds, false)).join('')
-    : `<div class="makeup-empty">${escapeHtml(t('stu_makeup_no_match'))}</div>`;
+  const calItems = classFilter
+    ? scopedItems.filter(it => it.classId === classFilter)
+    : scopedItems;
+  renderStudentMakeupCalendar_(calBoxEl, allListEl, calItems, todayKey, ownClassIds);
 }
 
 // ============================================================================
@@ -2971,7 +3331,7 @@ function resolveClientMakeupCreditPreview_(homeClassId, hostObj) {
   const picked = homeMatches.find(m => absDates.indexOf(m.date) >= 0) || homeMatches[0];
   return {
     lessonCode: lessonCode,
-    lessonTitle: (lessonTitle || picked.lessonTitle || lessonCode).split('•')[0].trim(),
+    lessonTitle: formatMakeupLessonDisplay_(lessonCode, lessonTitle || picked.lessonTitle || lessonCode).title,
     homeDate: picked.date,
     isFuture: picked.date > todayKey
   };
@@ -3083,7 +3443,9 @@ function renderStudentMakeupCheckInPanel_(forceShowTargetDate = false) {
       selTarget.innerHTML = [`<option value="">${escapeHtml(t('stu_makeup_target_date_empty'))}</option>`]
         .concat(allCandidateDates.map(dk => {
           const schedIt = findCachedMakeupItemByClassDate_(homeClassId, dk);
-          const extra = schedIt && schedIt.lessonTitle ? (' · ' + schedIt.lessonTitle.split('•')[0].trim()) : '';
+          const extra = schedIt && (schedIt.lessonTitle || schedIt.lessonCode)
+            ? (' · ' + formatMakeupLessonDisplay_(schedIt.lessonCode, schedIt.lessonTitle).title)
+            : '';
           return `<option value="${escapeHtml(dk)}" ${dk === stuMakeupTargetDate ? 'selected' : ''}>${escapeHtml(formatDisplayDateFromKey(dk) + extra)}</option>`;
         })).join('');
       if (allCandidateDates.indexOf(stuMakeupTargetDate) === -1) stuMakeupTargetDate = '';

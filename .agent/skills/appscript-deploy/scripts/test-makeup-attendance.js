@@ -167,15 +167,16 @@ check('1.5.2: GET_MAKEUP_SCHEDULE exposes roomSourceError & frontend sorts make-
         contains: x => cls.has(x)
       },
       setAttribute: () => {},
+      removeAttribute: () => {},
       getAttribute: () => '',
       focus: () => {},
       scrollIntoView: () => {}
     };
   };
-  ['stu-makeup-updated', 'stu-makeup-notice', 'stu-makeup-guest-own-wrap', 'sel-makeup-own-class',
-    'stu-makeup-absent-box', 'sel-makeup-lesson', 'stu-makeup-matches', 'sel-makeup-range',
+  ['stu-makeup-updated', 'stu-makeup-notice',
+    'stu-makeup-matches', 'stu-makeup-calendar',
     'sel-makeup-class', 'stu-makeup-all-list', 'sel-student-class'
-  ].forEach(id => { els[id] = mkEl(id, id === 'sel-makeup-range' ? 'UPCOMING' : ''); });
+  ].forEach(id => { els[id] = mkEl(id, ''); });
 
   const storage = { cc_makeup_guest_class: 'COURSE002' };
   const sandbox = {
@@ -215,11 +216,9 @@ check('1.5.2: GET_MAKEUP_SCHEDULE exposes roomSourceError & frontend sorts make-
     ]
   };
   sandbox.renderStudentMakeupScheduleUI();
-  assert.strictEqual(els['stu-makeup-guest-own-wrap'].classList.contains('hidden'), false, 'Guest own-class dropdown visible when logged out');
   assert.strictEqual(els['stu-makeup-notice'].classList.contains('hidden'), false, 'roomSourceError notice visible');
-  const idxC4 = els['stu-makeup-matches'].innerHTML.indexOf('COURSE004');
-  const idxC2 = els['stu-makeup-matches'].innerHTML.indexOf('COURSE002');
-  assert.ok(idxC4 >= 0 && idxC2 > idxC4, 'Upcoming make-up choice (COURSE004) must sort BEFORE own class & past dates');
+  assert.ok(els['stu-makeup-matches'].innerHTML.includes('makeup-step-cls-pill is-active') && els['stu-makeup-matches'].innerHTML.includes('COURSE002'), 'Guest Step 1 renders 1-tap class pill selector with COURSE002 active');
+  assert.ok(els['stu-makeup-matches'].innerHTML.includes('makeup-step-result-box') && els['stu-makeup-matches'].innerHTML.includes('COURSE004'), 'Step 3 shows upcoming make-up option COURSE004');
 });
 
 check('2.1: Make-up AFTER Home Date (offset classes) auto-credits Home Class and isolates Host Class', () => {

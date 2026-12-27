@@ -1,7 +1,8 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" translate="no">
 <head>
   <meta charset="UTF-8" />
+  <meta name="google" content="notranslate" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#1e3a8a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -12,7 +13,7 @@
   <title data-i18n="app_title">ClassCheck — Hệ Thống Điểm Danh Định Vị</title>
 
   <!-- Modular Utilitarian Stylesheet -->
-  <link rel="stylesheet" href="css/styles.css?v=3.16.2" />
+  <link rel="stylesheet" href="css/styles.css?v=3.16.3" />
 </head>
 <body>
 
@@ -280,42 +281,31 @@
             </span>
           </summary>
           <div class="makeup-body">
-            <div class="makeup-meta-bar">
-              <span id="stu-makeup-updated" class="makeup-updated-text"></span>
-              <button type="button" id="btn-makeup-refresh" class="btn btn-outline btn-sm" onclick="loadStudentMakeupSchedule(true)" data-i18n="stu_makeup_refresh_btn">Cập nhật</button>
+            <div class="makeup-top-bar">
+              <div id="stu-makeup-tablist" class="makeup-tablist" role="tablist" aria-label="Chế độ xem lịch học bù" data-i18n-aria="aria_makeup_tablist" onkeydown="onMakeupTablistKeydown(event)">
+                <button type="button" role="tab" id="tab-makeup-find" class="makeup-tab" aria-selected="true" tabindex="0" onclick="switchMakeupScheduleTab('FIND')" data-i18n="stu_makeup_tab_find">Tìm buổi bù</button>
+                <button type="button" role="tab" id="tab-makeup-all" class="makeup-tab" aria-selected="false" tabindex="-1" onclick="switchMakeupScheduleTab('ALL')" data-i18n="stu_makeup_tab_all">Lịch các lớp</button>
+              </div>
+              <div class="makeup-sync-wrap">
+                <span id="stu-makeup-updated" class="makeup-updated-text"></span>
+                <button type="button" id="btn-makeup-refresh" class="makeup-refresh-link" onclick="loadStudentMakeupSchedule(true)" data-i18n="stu_makeup_refresh_btn">Cập nhật</button>
+              </div>
             </div>
             <div id="stu-makeup-notice" class="makeup-notice hidden" role="status" aria-live="polite"></div>
 
-            <div id="stu-makeup-tablist" class="makeup-tablist" role="tablist" aria-label="Chế độ xem lịch học bù" data-i18n-aria="aria_makeup_tablist" onkeydown="onMakeupTablistKeydown(event)">
-              <button type="button" role="tab" id="tab-makeup-find" class="makeup-tab" aria-selected="true" tabindex="0" onclick="switchMakeupScheduleTab('FIND')" data-i18n="stu_makeup_tab_find">Tìm buổi bù</button>
-              <button type="button" role="tab" id="tab-makeup-all" class="makeup-tab" aria-selected="false" tabindex="-1" onclick="switchMakeupScheduleTab('ALL')" data-i18n="stu_makeup_tab_all">Lịch các lớp</button>
-            </div>
-
             <div id="panel-makeup-find" role="tabpanel" aria-labelledby="tab-makeup-find">
               <div class="makeup-panel-inner">
-                <div id="stu-makeup-guest-own-wrap" class="makeup-guest-own hidden">
-                  <label for="sel-makeup-own-class" class="makeup-field-label" data-i18n="stu_makeup_guest_own_label">Đánh dấu lớp của bạn (không cần đăng nhập):</label>
-                  <select id="sel-makeup-own-class" aria-label="Chọn lớp của bạn để đánh dấu" data-i18n-aria="aria_makeup_guest_own" onchange="onMakeupGuestOwnClassChange(this.value)"></select>
-                </div>
-                <div id="stu-makeup-absent-box" class="makeup-absent-box hidden"></div>
-                <label for="sel-makeup-lesson" class="makeup-field-label" data-i18n="stu_makeup_lesson_label">Chọn bài học cần xem lịch bù:</label>
-                <select id="sel-makeup-lesson" aria-label="Chọn bài học cần học bù" data-i18n-aria="aria_makeup_lesson" onchange="onMakeupLessonFilterChange()"></select>
-                <div id="stu-makeup-matches" class="makeup-list"></div>
+                <div id="stu-makeup-matches" class="makeup-step-flow"></div>
               </div>
             </div>
 
             <div id="panel-makeup-all" role="tabpanel" aria-labelledby="tab-makeup-all" hidden>
               <div class="makeup-panel-inner">
-                <div class="makeup-filter-row">
-                  <select id="sel-makeup-range" aria-label="Lọc thời gian lịch học" data-i18n-aria="aria_makeup_range" onchange="renderStudentMakeupScheduleUI()">
-                    <option value="UPCOMING" data-i18n="stu_makeup_range_upcoming">Sắp tới</option>
-                    <option value="THIS_WEEK" data-i18n="stu_makeup_range_week">Tuần này</option>
-                    <option value="NEXT_WEEK" data-i18n="stu_makeup_range_next">Tuần tới</option>
-                    <option value="ALL" data-i18n="stu_makeup_range_all">Tất cả</option>
-                  </select>
-                  <select id="sel-makeup-class" aria-label="Lọc theo lớp học phần" data-i18n-aria="aria_makeup_class" onchange="renderStudentMakeupScheduleUI()"></select>
+                <div class="makeup-cal-filter-bar">
+                  <select id="sel-makeup-class" aria-label="Lọc theo lớp học phần" data-i18n-aria="aria_makeup_class" onchange="onMakeupCalendarClassChange()"></select>
                 </div>
-                <div id="stu-makeup-all-list" class="makeup-list"></div>
+                <div id="stu-makeup-calendar" class="makeup-cal-box"></div>
+                <div id="stu-makeup-all-list" class="makeup-cal-agenda"></div>
               </div>
             </div>
           </div>
@@ -612,9 +602,9 @@
   </div>
 
   <!-- MODULAR APPLICATION SCRIPTS -->
-  <script src="js/attendance-rules.js?v=3.16.2"></script>
-  <script src="js/schedule-config.js?v=3.16.2"></script>
-  <script src="js/student.js?v=3.16.2"></script>
-  <script src="js/teacher.js?v=3.16.2"></script>
+  <script src="js/attendance-rules.js?v=3.16.3"></script>
+  <script src="js/schedule-config.js?v=3.16.3"></script>
+  <script src="js/student.js?v=3.16.3"></script>
+  <script src="js/teacher.js?v=3.16.3"></script>
 </body>
 </html>
