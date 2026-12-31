@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.16.3)
+ * CCS (CLASSCHECK SYSTEM) — GOOGLE APPS SCRIPT BACKEND (v3.16.4)
  * ============================================================================
  * Architecture : Master Google Sheet + Bound Apps Script Web App
  * Companion    : Sync.gs (sync.txt) & Frontend UI (index.html, js/*.js)
@@ -8,7 +8,7 @@
  * ============================================================================
  */
 
-const SYSTEM_VERSION = '3.16.3';
+const SYSTEM_VERSION = '3.16.4';
 const TIMEZONE = (function () {
   const candidates = [];
   try { candidates.push(PropertiesService.getScriptProperties().getProperty('QR_TIMEZONE')); } catch (e) {}
@@ -1480,9 +1480,10 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     const nowMs = Date.now();
     let sourceLabel = 'STUDENT_APP';
     const suspectReasons = [];
+    const isFineGpsFix = isFinite(accuracy) && accuracy > 0 && accuracy < COARSE_WIFI_ACC_M_;
     const isRound2CheckIn = isRound2Session_(activeSession.sessionId, activeSession.sessionLabel);
     if (clientMeta && clientMeta.mockGpsSuspect) {
-      suspectReasons.push('SUSPECT_WITH_DEVTOOLS|Can thiệp định vị (' + (clientMeta.mockReason || 'Mock') + ')');
+      suspectReasons.push(formatGpsSuspectLabel_(clientMeta.mockReason));
     }
     if (isRound2CheckIn && activeSession.qrMode === 'PIN_10S' && activeSession._lastPinEval && clientMeta) {
       const firstKeyIdleMs = Number(clientMeta.firstKeyIdleMs || 0);
@@ -1501,16 +1502,19 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     const coordsKey = 'SES_COORDS_' + activeSession.sessionId;
     const coordsToken = lat.toFixed(6) + ',' + lng.toFixed(6);
     let coordsRegistry = {};
-    try {
-      const rawCoords = cache.get(coordsKey);
-      if (rawCoords) coordsRegistry = JSON.parse(rawCoords);
-    } catch (e) {
-      coordsRegistry = {};
-    }
-    const dupEntry = coordsRegistry[coordsToken];
-    const dupWith = (dupEntry && dupEntry.studentId !== studentId) ? dupEntry.studentId : '';
-    if (dupWith) {
-      suspectReasons.push('SUSPECT_WITH_' + dupWith + '|Trùng tọa độ 6 số thập phân với ' + dupWith + ' (DUPLICATE_COORDS)');
+    let dupWith = '';
+    if (isFineGpsFix) {
+      try {
+        const rawCoords = cache.get(coordsKey);
+        if (rawCoords) coordsRegistry = JSON.parse(rawCoords);
+      } catch (e) {
+        coordsRegistry = {};
+      }
+      const dupEntry = coordsRegistry[coordsToken];
+      dupWith = (dupEntry && dupEntry.studentId !== studentId) ? dupEntry.studentId : '';
+      if (dupWith) {
+        suspectReasons.push('SUSPECT_WITH_' + dupWith + '|Trùng tọa độ 6 số thập phân với ' + dupWith + ' (DUPLICATE_COORDS)');
+      }
     }
 
     const recentKey = 'RECENT_CHK_' + activeSession.sessionId;
@@ -1525,17 +1529,19 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     recentList = recentList.filter(item => (nowMs - item.timeMs) <= 45000 && item.studentId !== studentId);
 
     if (!dupWith) {
+      const fpCheckable = !isUniformMobileHardwareFp_(deviceFp);
       for (let i = 0; i < recentList.length; i++) {
         const prev = recentList[i];
         const diffSec = Math.max(0, Math.round((nowMs - prev.timeMs) / 1000));
-        const sameExactCoords = Math.abs(prev.lat - lat) < 0.000001 && Math.abs(prev.lng - lng) < 0.000001;
-        const sameHardwareFp  = Boolean(deviceFp && prev.deviceFp && deviceFp === prev.deviceFp && deviceFp !== 'FP_DEFAULT');
+        const prevIsFine = !(Number(prev.accuracy) >= COARSE_WIFI_ACC_M_);
+        const sameExactCoords = isFineGpsFix && prevIsFine && Math.abs(prev.lat - lat) < 0.000001 && Math.abs(prev.lng - lng) < 0.000001;
+        const sameHardwareFp  = Boolean(fpCheckable && prev.deviceFp && deviceFp === prev.deviceFp);
         const pairDist        = calculateHaversineMeters(lat, lng, prev.lat, prev.lng);
 
         if (sameExactCoords) {
           suspectReasons.push('SUSPECT_WITH_' + prev.studentId + '|Trùng tọa độ tuyệt đối với ' + prev.studentId);
           break;
-        } else if (sameHardwareFp && diffSec <= 20 && pairDist <= 5) {
+        } else if (sameHardwareFp && diffSec <= 10 && pairDist <= 3) {
           suspectReasons.push('SUSPECT_WITH_' + prev.studentId + '|Cùng cấu hình máy (' + diffSec + 's) với ' + prev.studentId);
           break;
         }
@@ -1737,6 +1743,7 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
       deviceFp: deviceFp,
       lat: lat,
       lng: lng,
+      accuracy: Math.round(accuracy),
       rawDist: rawDist,
       timeMs: nowMs
     });
@@ -1792,21 +1799,23 @@ function handleStudentCheckIn(ss, body, reqArrivalMs) {
     }
 
     try {
-      if (!coordsRegistry[coordsToken]) coordsRegistry[coordsToken] = { studentId: studentId };
-      if (dupWith && !coordsRegistry[coordsToken].flagged) {
-        coordsRegistry[coordsToken].flagged = true;
-        flagDuplicateCoordsRow_(ss, cache, activeSession.sessionId, classId, dupWith, studentId);
-        if (anchorState && anchorState.mode === 'COLLECTING_AVG_3') {
-          anchorState.samples = (anchorState.samples || []).filter(s => s.studentId !== dupWith);
+      if (isFineGpsFix) {
+        if (!coordsRegistry[coordsToken]) coordsRegistry[coordsToken] = { studentId: studentId };
+        if (dupWith && !coordsRegistry[coordsToken].flagged) {
+          coordsRegistry[coordsToken].flagged = true;
+          flagDuplicateCoordsRow_(ss, cache, activeSession.sessionId, classId, dupWith, studentId);
+          if (anchorState && anchorState.mode === 'COLLECTING_AVG_3') {
+            anchorState.samples = (anchorState.samples || []).filter(s => s.studentId !== dupWith);
+          }
+          if (anchorState && anchorState.mode === 'DUAL' && anchorState.votes) {
+            Object.keys(anchorState.votes).forEach(k => { anchorState.votes[k] = (anchorState.votes[k] || []).filter(x => x !== dupWith); });
+          }
+          if (anchorState && anchorState.mode === 'LOCKED' && Array.isArray(anchorState.confirmedBy) && !anchorState.persisted) {
+            anchorState.confirmedBy = anchorState.confirmedBy.filter(x => x !== dupWith);
+          }
         }
-        if (anchorState && anchorState.mode === 'DUAL' && anchorState.votes) {
-          Object.keys(anchorState.votes).forEach(k => { anchorState.votes[k] = (anchorState.votes[k] || []).filter(x => x !== dupWith); });
-        }
-        if (anchorState && anchorState.mode === 'LOCKED' && Array.isArray(anchorState.confirmedBy) && !anchorState.persisted) {
-          anchorState.confirmedBy = anchorState.confirmedBy.filter(x => x !== dupWith);
-        }
+        if (Object.keys(coordsRegistry).length <= 300) cache.put(coordsKey, JSON.stringify(coordsRegistry), 7200);
       }
-      if (Object.keys(coordsRegistry).length <= 300) cache.put(coordsKey, JSON.stringify(coordsRegistry), 7200);
       cache.remove('ANCHOR_REV_' + activeSession.sessionId + '_' + studentId);
       if (anchorState && anchorState.mode === 'LOCKED' && anchorState.pendingPlace && !anchorState.persisted &&
           accuracy <= 100 && !(clientMeta && clientMeta.mockGpsSuspect) && suspectReasons.length === 0) {
@@ -6214,6 +6223,24 @@ function findAnchorCluster_(samples, radiusM, minSize, prefer) {
   return best;
 }
 
+const COARSE_WIFI_ACC_M_ = 35;
+
+function isUniformMobileHardwareFp_(fp) {
+  const s = String(fp || '').trim();
+  if (!s || s === 'FP_DEFAULT') return true;
+  // iOS/iPadOS Safari freezes WebGL renderer ("Apple GPU") and platform/screen identically across every unit of the same model
+  return /\|Apple GPU$/i.test(s) || /^(iPhone|iPad|iPod)\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|$/i.test(s);
+}
+
+function formatGpsSuspectLabel_(mockReason) {
+  const r = String(mockReason || 'Mock').trim();
+  const isHardTamper = r === 'F12_GEO_OVERRIDE' || r === 'MOCK_ACCURACY_PATTERN';
+  const msg = isHardTamper
+    ? ('Can thiệp định vị (' + r + ')')
+    : ('Tín hiệu GPS bất thường — cần kiểm tra (' + r + ')');
+  return 'SUSPECT_WITH_DEVTOOLS|' + msg;
+}
+
 function parseSuspectReasonCodes_(source) {
   const s = String(source || '');
   const out = [];
@@ -8524,8 +8551,9 @@ function handleStudentMakeupCheckIn_(ss, body, arrivalMs, spamKey, requestId, st
     // Anti-cheat soft flags (same rules as regular check-in)
     const nowMs = Date.now();
     const suspectReasons = [];
+    const isFineGpsFix = isFinite(accuracy) && accuracy > 0 && accuracy < COARSE_WIFI_ACC_M_;
     if (clientMeta && clientMeta.mockGpsSuspect) {
-      suspectReasons.push('SUSPECT_WITH_DEVTOOLS|Can thiệp định vị (' + (clientMeta.mockReason || 'Mock') + ')');
+      suspectReasons.push(formatGpsSuspectLabel_(clientMeta.mockReason));
     }
     if (isHostRound2 && hostSession.qrMode === 'PIN_10S' && hostSession._lastPinEval && clientMeta) {
       const firstKeyIdleMs = Number(clientMeta.firstKeyIdleMs || 0);
@@ -8534,16 +8562,18 @@ function handleStudentMakeupCheckIn_(ss, body, arrivalMs, spamKey, requestId, st
         suspectReasons.push('SUSPECT_PIN_RELAY|Nghi vấn nhận PIN qua tin nhắn');
       }
     }
-    const coordsKey = 'SES_COORDS_' + hostSession.sessionId;
-    const coordsToken = lat.toFixed(6) + ',' + lng.toFixed(6);
-    let coordsRegistry = {};
-    try {
-      const rawCoords = cache.get(coordsKey);
-      if (rawCoords) coordsRegistry = JSON.parse(rawCoords);
-    } catch (e) {}
-    const dupEntry = coordsRegistry[coordsToken];
-    if (dupEntry && dupEntry.studentId !== studentId) {
-      suspectReasons.push('SUSPECT_WITH_' + dupEntry.studentId + '|Trùng tọa độ với ' + dupEntry.studentId);
+    if (isFineGpsFix) {
+      const coordsKey = 'SES_COORDS_' + hostSession.sessionId;
+      const coordsToken = lat.toFixed(6) + ',' + lng.toFixed(6);
+      let coordsRegistry = {};
+      try {
+        const rawCoords = cache.get(coordsKey);
+        if (rawCoords) coordsRegistry = JSON.parse(rawCoords);
+      } catch (e) {}
+      const dupEntry = coordsRegistry[coordsToken];
+      if (dupEntry && dupEntry.studentId !== studentId) {
+        suspectReasons.push('SUSPECT_WITH_' + dupEntry.studentId + '|Trùng tọa độ với ' + dupEntry.studentId);
+      }
     }
 
     const hostDayKey = hostSession.openedAtMs > 0

@@ -958,5 +958,56 @@ check('FP-09: Teacher manual override (TEACHER_MANUAL) protected from outlier re
   assert.strictEqual(e.sheet('Attendance_Log').v.filter(r => r[4] === 'S005').length, 1, 'L->P upgrade must update existing row in place');
 });
 
+check('FP-10: Indoor Wi-Fi AP coords (acc=100m), uniform iPhone Safari FP, and soft GPS wording produce 0 false accusations', () => {
+  const e = makeEnv();
+  e.onboardAll();
+  const t0 = e.getNow();
+  e.startSes('C1', { lat: C.lat, lng: C.lng, gpsAccuracy: 15 });
+
+  // 1) 3 honest classmates indoors sharing the classroom Wi-Fi AP coordinates (acc=100m) -> ZERO DUPLICATE_COORDS flags
+  const wifiAp = off(15, 0);
+  for (let i = 1; i <= 3; i++) {
+    const res = e.ctx.handleStudentCheckIn(e.ss, {
+      studentId: 'S00' + i, classId: 'C1', credential: cred('S00' + i),
+      deviceFp: 'FP_ANDROID_' + i, requestId: 'WIFI_' + i,
+      lat: wifiAp.lat, lng: wifiAp.lng, accuracy: 100
+    }, t0 + i * 2000);
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(res.receipt.source, 'STUDENT_APP', 'Coarse Wi-Fi fix (acc=100m) must not false-flag DUPLICATE_COORDS');
+  }
+  ['S001', 'S002', 'S003'].forEach(sid => {
+    const row = e.sheet('Attendance_Log').v.find(r => r[4] === sid);
+    assert.strictEqual(row[9], 'STUDENT_APP', sid + ' must not be retroactively flagged on acc=100m Wi-Fi fix');
+  });
+
+  // 2) 2 honest classmates sitting 2m apart both owning iPhones (uniform Safari "|Apple GPU" FP) checking in 3s apart -> ZERO flags
+  const iosFp = 'iPhone|390x844|24|3|4||Asia/Ho_Chi_Minh|Apple GPU';
+  const rIos1 = e.ctx.handleStudentCheckIn(e.ss, {
+    studentId: 'S004', classId: 'C1', credential: cred('S004'), deviceFp: iosFp,
+    requestId: 'IOS_1', lat: off(2, 0).lat, lng: off(2, 0).lng, accuracy: 12
+  }, t0 + 10000);
+  const rIos2 = e.ctx.handleStudentCheckIn(e.ss, {
+    studentId: 'S005', classId: 'C1', credential: cred('S005'), deviceFp: iosFp,
+    requestId: 'IOS_2', lat: off(4, 0).lat, lng: off(4, 0).lng, accuracy: 14
+  }, t0 + 13000);
+  assert.strictEqual(rIos1.receipt.source, 'STUDENT_APP');
+  assert.strictEqual(rIos2.receipt.source, 'STUDENT_APP', 'Uniform iPhone Safari FP must not false-flag two bound classmates');
+
+  // 3) Soft GPS anomalies use non-accusatory wording, while hard tamper proof keeps "Can thiệp định vị"
+  const rSoft = e.ctx.handleStudentCheckIn(e.ss, {
+    studentId: 'S006', classId: 'C1', credential: cred('S006'), deviceFp: 'FP_6',
+    requestId: 'SOFT_GPS', lat: off(-10, 5).lat, lng: off(-10, 5).lng, accuracy: 15,
+    clientMeta: { mockGpsSuspect: true, mockReason: 'STALE_GPS_TIMESTAMP' }
+  }, t0 + 20000);
+  assert.ok(/^SUSPECT_WITH_DEVTOOLS\|Tín hiệu GPS bất thường/.test(rSoft.receipt.source), 'STALE_GPS_TIMESTAMP uses softened label: ' + rSoft.receipt.source);
+
+  const rHard = e.ctx.handleStudentCheckIn(e.ss, {
+    studentId: 'S007', classId: 'C1', credential: cred('S007'), deviceFp: 'FP_7',
+    requestId: 'HARD_GPS', lat: off(-15, -5).lat, lng: off(-15, -5).lng, accuracy: 15,
+    clientMeta: { mockGpsSuspect: true, mockReason: 'F12_GEO_OVERRIDE' }
+  }, t0 + 25000);
+  assert.ok(/^SUSPECT_WITH_DEVTOOLS\|Can thiệp định vị \(F12_GEO_OVERRIDE\)/.test(rHard.receipt.source), 'Hard tamper proof keeps Can thiệp định vị: ' + rHard.receipt.source);
+});
+
 console.log(`\ntest-p5-redteam summary: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

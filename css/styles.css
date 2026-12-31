@@ -643,6 +643,17 @@ select.unselected-warning {
   font-family: var(--font-mono);
 }
 
+.live-makeup-meta {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--accent);
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
 .slot-end {
   text-align: right;
 }
@@ -1314,6 +1325,20 @@ select.unselected-warning {
   font-weight: 600;
   font-family: var(--font-mono);
   margin-left: 4px;
+}
+
+.roster-meta-badge-makeup {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--primary-subtle);
+  color: var(--primary-hover);
+  border: 1px solid #bfdbfe;
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 600;
+  vertical-align: baseline;
 }
 
 .makeup-warn-lead {

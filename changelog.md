@@ -2,6 +2,21 @@
 
 ## ENGLISH VERSION
 
+### Version `v3.16.4` — *Make-up Credit Roster Note & Live In-Class Headcount Breakdown*
+* **Clear Make-up Credit Badge Replacing Misleading `(0m)` (`js/teacher.js`, `css/styles.css`, `js/schedule-config.js`)**:
+  * Updated `formatRoundTimeAndSourceBadge`, `renderTeacherRoster`, and `copyPresentStudentsList` to recognize `MAKEUP_APP_<hostClassId>` records (`isMakeupAppSource_`, `parseMakeupAppHostClass_`, `getStudentMakeupCreditInfo_`) and display a distinct pill badge `(Make-up in <hostClassId>)` / `(Bù ở <hostClassId>)` with an explanatory tooltip instead of the misleading auto-apply timestamp and `(0m)` GPS distance across Round 1, Round 2, and Final (collapsed & expanded) views, while omitting the in-class `Left Early` icon on remote make-up rows.
+* **Exclude Remote Make-up Students from Classroom Tools (`js/teacher.js`)**:
+  * Updated `getTeacherPresentParticipantsPool_` (`excludeMakeupElsewhere` defaulting to `true`) so home-class students credited via `MAKEUP_APP_*` (physically absent today because they attended another class) are automatically excluded from **Random Student Call** and **Group Maker**, while remaining included (with their `(Make-up in <hostClassId>)` label) in **Copy Present List**.
+* **Live In-Class Headcount Breakdown: Main Class + Make-up Guests (`index.html`, `js/teacher.js`, `css/styles.css`, `js/schedule-config.js`)**:
+  * Updated `updateTeacherLiveCountersFromRoster` (and live refresh after `teacherRevokeMakeupGuest` / `submitTeacherManualMakeupModal`) with `countActiveMakeupGuestsForView_` and `#tea-live-makeup-meta`: shows `(+N make-up)` beside the main counter (mirrored to `#tea-pin-spot-count`) when guests attend, and reveals a concise physical headcount line (`In class: X (Y main + Z make-up) · W made up elsewhere`) whenever make-up guests attend or home students were credited from another class, while remaining hidden on regular sessions.
+  * Expanded symmetric VI/EN `I18N` dictionary to **588 keys** (0 UI emojis).
+* **Anti-Cheat False-Positive Hardening (`js/schedule-config.js`, `code3.16.4.text`)**:
+  * Ignored coarse indoor Wi-Fi/network fixes (`accuracy >= 35m`, e.g. `100m` classroom AP coordinates) in `analyzeGpsReadingTrail` (`FROZEN_GPS`), `DUPLICATE_COORDS`, and `sameExactCoords`, and required 3 distinct OS `pos.timestamp` emissions in `sampleGpsReadings` before flagging `FROZEN_GPS`.
+  * Excluded uniform iOS Safari hardware fingerprints (`isUniformMobileHardwareFp_`, e.g. `|Apple GPU`) from `Cùng cấu hình máy` check-in flags and tightened non-iOS proximity check to `<= 10s` and `<= 3m` while keeping `findSameFpStudent_` device-mismatch protection and `RT-05` collusion checks intact.
+  * Softened soft GPS signal flags (`STALE_GPS_TIMESTAMP`, `FROZEN_GPS`) in `formatGpsSuspectLabel_` to `"Tín hiệu GPS bất thường — cần kiểm tra (...)"`, reserving `"Can thiệp định vị"` for hard proof (`F12_GEO_OVERRIDE`, `MOCK_ACCURACY_PATTERN`).
+* **Version Bump (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.16.4.text`)**:
+  * Synchronized version to `3.16.4` (`?v=3.16.4`, `SYSTEM_VERSION = '3.16.4'`, `CLIENT_APP_VERSION = '3.16.4'`) and renamed `code3.16.3.text` -> `code3.16.4.text`.
+
 ### Version `v3.16.3` — *Step-by-Step (1 → 2 → 3) Make-up Finder & Monthly Calendar Class Schedule*
 * **Guided Step-by-Step Make-up Finder (`index.html`, `js/student.js`, `css/styles.css`, `js/schedule-config.js`)**:
   * Replaced the flat 30-lesson dropdown and redundant absent-chip box in `#panel-makeup-find` with a 3-step guided flow (`buildMakeupStepFinderHtml_`): **Step 1** auto-fills the student's main class in 1 line when logged in (or renders a crisp 1-row pill selector when logged out / multi-class), **Step 2** shows a compact 2-column grid of only actionable upcoming sessions and recent missed sessions (`<= 14 days`, omitting stale past lessons) with clean non-duplicate titles (`formatMakeupLessonDisplay_`: `PE5 · Practical English 5`, `Unit 2A` / `Unit 2B`, `Review 9+10 & Progress Test 3+4`) and a `Show more` toggle past 6 sessions, and **Step 3** presents only the matching other-class make-up sessions directly underneath without repeating lesson titles.
@@ -742,6 +757,21 @@
 
 ## PHIÊN BẢN TIẾNG VIỆT
 
+### Version `v3.16.4` — *Ghi Chú SV Học Bù Trên Danh Sách & Tách Sĩ Số Lớp Chính + SV Bù*
+* **Hiển Thị Nhãn Học Bù Rõ Ràng Thay Cho `(0m)` (`js/teacher.js`, `css/styles.css`, `js/schedule-config.js`)**:
+  * Cập nhật `formatRoundTimeAndSourceBadge`, `renderTeacherRoster` và `copyPresentStudentsList` để nhận diện nguồn `MAKEUP_APP_<mã lớp>` (`isMakeupAppSource_`, `parseMakeupAppHostClass_`, `getStudentMakeupCreditInfo_`), hiển thị nhãn viên `(Bù ở <mã lớp>)` kèm tooltip giải thích thay cho giờ tự áp và khoảng cách `(0m)` dễ gây hiểu nhầm ở cả Phiên 1, Phiên 2 và Kết quả cuối (thu gọn lẫn mở rộng), đồng thời ẩn nút `Đã về` trên các dòng đã bù lớp khác.
+* **Loại SV Đã Bù Lớp Khác Khỏi Gọi Tên & Chia Nhóm (`js/teacher.js`)**:
+  * Cập nhật `getTeacherPresentParticipantsPool_` (`excludeMakeupElsewhere` mặc định `true`) để tự động loại sinh viên lớp chính có điểm từ `MAKEUP_APP_*` (không ngồi tại phòng hôm nay) khỏi **Gọi ngẫu nhiên** và **Chia nhóm**, trong khi vẫn giữ nguyên (kèm nhãn `(Bù ở <mã lớp>)`) khi bấm **Sao chép DS**.
+* **Tách Sĩ Số Thực Tế Tại Lớp: SV Lớp Chính + SV Học Bù (`index.html`, `js/teacher.js`, `css/styles.css`, `js/schedule-config.js`)**:
+  * Cập nhật `updateTeacherLiveCountersFromRoster` (và tự làm mới khi thêm/hủy khách học bù ở `teacherRevokeMakeupGuest` / `submitTeacherManualMakeupModal`) với `countActiveMakeupGuestsForView_` và dòng `#tea-live-makeup-meta`: hiển thị `(+N bù)` ngay cạnh bộ đếm chính (đồng bộ lên khung chiếu `#tea-pin-spot-count`) khi có khách học bù, và hiện dòng tổng hợp sĩ số thực tế tại phòng (`Tại lớp: X (Y lớp chính + Z SV bù) · W bù lớp khác`) khi có SV bù đến hoặc SV lớp mình đã bù ở lớp khác; ẩn hoàn toàn ở các buổi bình thường.
+  * Mở rộng từ điển song ngữ VI/EN `I18N` lên **588 khóa** (0 emoji giao diện).
+* **Giảm Báo Nhầm Nghi Vấn Gian Lận Trong Phòng Học (`js/schedule-config.js`, `code3.16.4.text`)**:
+  * Bỏ qua tọa độ Wi-Fi/mạng thô trong nhà (`accuracy >= 35m`, vd. `100m` trùng điểm phát Wi-Fi phòng học) cho cả `FROZEN_GPS`, `DUPLICATE_COORDS` và `sameExactCoords`, đồng thời yêu cầu đủ 3 mốc `pos.timestamp` khác nhau trong `sampleGpsReadings` mới gắn cờ `FROZEN_GPS`.
+  * Bỏ qua chuỗi phần cứng đồng nhất của iPhone/iPad Safari (`isUniformMobileHardwareFp_`, vd. `|Apple GPU`) khi gắn cờ `Cùng cấu hình máy` ở lượt điểm danh đã khóa thiết bị 1-1 và siết ngưỡng không phải iOS còn `<= 10s`, `<= 3m` (giữ nguyên bảo vệ `findSameFpStudent_` khi đổi máy và kiểm tra trùng tọa độ thật `RT-05`).
+  * Điều chỉnh nhãn cho cờ mềm (`STALE_GPS_TIMESTAMP`, `FROZEN_GPS`) trong `formatGpsSuspectLabel_` thành `"Tín hiệu GPS bất thường — cần kiểm tra (...)"`, chỉ giữ nhãn `"Can thiệp định vị"` cho bằng chứng cứng (`F12_GEO_OVERRIDE`, `MOCK_ACCURACY_PATTERN`).
+* **Nâng phiên bản (`index.html`, `sync.txt`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js`, `code3.16.4.text`)**:
+  * Đồng bộ phiên bản `3.16.4` (`?v=3.16.4`, `SYSTEM_VERSION = '3.16.4'`, `CLIENT_APP_VERSION = '3.16.4'`) và đổi tên `code3.16.3.text` -> `code3.16.4.text`.
+
 ### Version `v3.16.3` — *Tìm Buổi Bù Step-by-Step (1 → 2 → 3) & Lịch Tháng (Calendar) Các Lớp*
 * **Luồng Tìm Buổi Bù Từng Bước 1 → 2 → 3 (`index.html`, `js/student.js`, `css/styles.css`, `js/schedule-config.js`)**:
   * Bỏ dropdown 30 bài và hộp chip vắng lặp thừa ở tab **Tìm buổi bù**, thay bằng luồng 3 bước trực quan (`buildMakeupStepFinderHtml_`): **Bước 1** tự điền gọn lớp chính trên 1 dòng khi đã đăng nhập (hoặc hiện hàng nút chọn 1 chạm khi chưa đăng nhập / học nhiều lớp), **Bước 2** hiện lưới 2 cột chỉ gồm các buổi còn lịch bù sắp tới và buổi vắng gần đây (`<= 14 ngày`, bỏ sạch buổi quá cũ) với tên bài chuẩn hóa không trùng (`formatMakeupLessonDisplay_`) và nút `Xem thêm`, **Bước 3** hiện thẳng các lớp khác đi bù được ngay bên dưới không lặp tiêu đề.
@@ -1463,11 +1493,11 @@
 ### Version `v2.1.0` — *Phiên Bản Nền Tảng Gốc (`ClassCheck QR`)*
 * **Nền tảng Điểm danh QR & Khóa thiết bị**: Điểm danh bằng QR tĩnh/xoay vòng 15 giây kết hợp kiểm tra bán kính GPS, khóa cứng `1 Trình duyệt = 1 MSSV` bằng mã băm SHA-256 (`Device_Registry`) và bảng điều khiển tự động `Setup_&_Dashboard`.
 
-## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.16.3`)
+## Quick Comparison / Bảng Đối Chiếu Nhanh (`v2.1.0` vs. `v3.16.4`)
 
-| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.16.3` |
+| Feature / Tính năng | Baseline `v2.1.0` | Release `v3.16.4` |
 | :--- | :--- | :--- |
-| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular Vanilla JS (`index.html`, `css/styles.css`, `js/attendance-rules.js`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.16.3` + `presets.json`) on `tntrung8321.github.io/ccs/` (Zero bundler, 580 symmetric `t()` I18N keys)** |
+| **Frontend Architecture / Kiến trúc** | Monolithic `index.html` / Gộp chung 1 file | **Modular Vanilla JS (`index.html`, `css/styles.css`, `js/attendance-rules.js`, `js/schedule-config.js`, `js/student.js`, `js/teacher.js` `?v=3.16.4` + `presets.json`) on `tntrung8321.github.io/ccs/` (Zero bundler, 588 symmetric `t()` I18N keys)** |
 | **UI & Iconography / Giao diện** | Decorative emojis / Giao diện dùng emoji | **Desktop 2-Column Split-View (`>= 960px`), 100% Centered Floating Confirmation Popups (`#confirm-modal`), Zero UI Emojis, 5-Second Undo Bar (Immediate on Manual Marks), 6-Second Auto-Dismiss Success Notices, `role="dialog"` Focus-Trap & Topmost `Esc` Stack, Official Attendance Score & `CẤM THI`** |
 | **Daily Check-In / Điểm danh** | Camera QR Scan / Quét QR bắt buộc | **Round 1 (`1-Tap GPS`) + Round 2 Spot-Check (`1-Tap GPS` or `10s Rotating PIN` with `+600ms` Lead, `PIN_GRACE_MS = 2500`, `reqArrivalMs`, Mid-Bucket `-2..-6` Priority & Instant `0ms` 1-Tap Switch) + In-Place `L -> P` Upgrade** |
 | **Room Center / Tâm phòng học** | Static coordinates / Tọa độ phòng cố định | **Map / GPS / Coordinate Centre Picker + O(1) `ScriptProperties` `VERIFIED_PLACES_V1_<classId>` & `SES_VP_TRK_` Incremental Promotion + DUAL Anchor (`NEW_PLACE_PENDING`/`DUAL_PENDING`, x/3) + Fallback Cluster (`STUDENT_AVG_3`, `200m`)** |
@@ -1481,4 +1511,4 @@
 | **Weekly Report / Báo cáo tuần** | None / Không có | **Optional email attendance report (`6. Weekly Report`, off by default, fail-closed `assertReportAdmin_`, DST-safe 7-day window) with class-rule warnings** |
 | **Attendance Rules / Quy chế chuyên cần** | Fixed IUH formula / Công thức IUH cố định | **Per-class rules (`CLASS_RULES_V1`) with presets (`presets.json`), preview, JSON import/export, `OFF` mode, IEEE-754 `round2` & strict `ATTENDANCE_RULE_RANGES` validation (`ERR_INVALID_RULES`); Sync reads marks by configured custom symbols/colors incl. `CUSTOM` & Present bg** |
 | **Make-up & Room Schedule / Lịch phòng & Học bù** | None / Không có | **Tabs `Lesson_Schedule` + `Makeup_Log` + Zero-Lag Read-Only External Room Overlay (`ROOM_SOURCE_SHEET_ID`) + Class Folder Importer + Student Make-up Finder (`GET_MAKEUP_SCHEDULE`, offline cache & guest class picker) + Cross-Class Make-up Check-In (`APPLIED` / `PENDING_FUTURE`, GPS + Device Lock 1-1 + Host P2 `PIN_10S` auto-revert, 100% Host isolation, `Sync.gs` auto-push, Lecturer `+ Make-up` / 1-tap revoke, Make-up Guests in Spot-Check/Group Maker/Student Group Card & Score-Preserving Left-Early Toggle)** |
-| **Client Cache & Verification / Bộ nhớ & Kiểm thử** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.16.3` + Semver-Guarded Silent `CLIENT_APP_VERSION` Auto-Reload) + `PING` Server Auto-Rehydrate & `storage.persist()` + Sub-95KB Split Stats Cache + Dynamic `cc_cached_schedules` (`CLASS_SCHEDULE = []`) + 25 Automated Test Suites (Shared Contended-Lock/100KB-Cache GAS Harness, 5,000-Trial Fuzzers, Chrome CDP 5-Viewport Audit, 10,800-Row Digital Twin + Red-Team + Make-up Schedule & Attendance Suites)** |
+| **Client Cache & Verification / Bộ nhớ & Kiểm thử** | PWA Service Worker (`sw.js`) | **Instant live reload (`?v=3.16.4` + Semver-Guarded Silent `CLIENT_APP_VERSION` Auto-Reload) + `PING` Server Auto-Rehydrate & `storage.persist()` + Sub-95KB Split Stats Cache + Dynamic `cc_cached_schedules` (`CLASS_SCHEDULE = []`) + 25 Automated Test Suites (Shared Contended-Lock/100KB-Cache GAS Harness, 5,000-Trial Fuzzers, Chrome CDP 5-Viewport Audit, 10,800-Row Digital Twin + Red-Team + Make-up Schedule & Attendance Suites)** |

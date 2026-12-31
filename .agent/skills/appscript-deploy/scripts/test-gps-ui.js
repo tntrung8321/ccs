@@ -85,6 +85,23 @@ check('round accuracy repeated with moving coords (iPhone CoreLocation) -> no fl
 check('same non-round accuracy with moving coords -> no flag', () => {
   assert.strictEqual(scCtx.analyzeGpsReadingTrail([R(10.8, 106.6, 12.4), R(10.80001, 106.6, 12.4), R(10.80002, 106.6, 12.4)]), '');
 });
+check('coarse indoor Wi-Fi fix (acc >= 35m) repeated 3 times -> no FROZEN_GPS false positive', () => {
+  assert.strictEqual(scCtx.analyzeGpsReadingTrail([R(10.8, 106.6, 100), R(10.8, 106.6, 100), R(10.8, 106.6, 100)]), '');
+  assert.strictEqual(scCtx.analyzeGpsReadingTrail([R(10.8, 106.6, 35), R(10.8, 106.6, 35), R(10.8, 106.6, 35)]), '');
+});
+check('duplicate OS-cached timestamp emissions -> no FROZEN_GPS false positive', () => {
+  const ts = Date.now();
+  assert.strictEqual(scCtx.analyzeGpsReadingTrail([
+    { lat: 10.8, lng: 106.6, acc: 12, ts: ts },
+    { lat: 10.8, lng: 106.6, acc: 12, ts: ts },
+    { lat: 10.8, lng: 106.6, acc: 12, ts: ts + 1000 }
+  ]), '');
+  assert.strictEqual(scCtx.analyzeGpsReadingTrail([
+    { lat: 10.8, lng: 106.6, acc: 12, ts: ts },
+    { lat: 10.8, lng: 106.6, acc: 12, ts: ts + 500 },
+    { lat: 10.8, lng: 106.6, acc: 12, ts: ts + 1000 }
+  ]), 'FROZEN_GPS');
+});
 check('fewer than 3 readings / invalid input -> no flag', () => {
   assert.strictEqual(scCtx.analyzeGpsReadingTrail([R(10.8, 106.6, 10), R(10.8, 106.6, 10)]), '');
   assert.strictEqual(scCtx.analyzeGpsReadingTrail(null), '');
@@ -123,6 +140,18 @@ check('inspectGpsForSpoofing: soft flag, never hardBlock, real device untouched'
     assert.ok(jitter.ms < 500, 'early exit took ' + jitter.ms);
     assert.strictEqual(scCtx.analyzeGpsReadingTrail(jitter.out), '');
     console.log('  OK   sampleGpsReadings exits early on natural jitter (' + jitter.ms + 'ms)');
+
+    const cachedTs = Date.now();
+    const cachedPos = { timestamp: cachedTs, coords: { latitude: 10.8, longitude: 106.6, accuracy: 10, altitude: 5, altitudeAccuracy: 3 } };
+    const cachedCtx = vm.createContext({
+      navigator: mkNav((ok) => { setTimeout(() => ok(cachedPos), 15); setTimeout(() => ok(cachedPos), 30); return 1; }),
+      setTimeout, clearTimeout
+    });
+    vm.runInContext(extractFn(scSrc, 'sampleGpsReadings'), cachedCtx);
+    const dedupOut = await cachedCtx.sampleGpsReadings(cachedPos, 120);
+    assert.strictEqual(dedupOut.length, 1, 'sampleGpsReadings must deduplicate identical OS timestamps');
+    assert.strictEqual(scCtx.analyzeGpsReadingTrail(dedupOut), '');
+    console.log('  OK   sampleGpsReadings ignores duplicate cached OS timestamps');
 
     const silent = await run(() => 1, 300);
     assert.ok(silent.ms >= 250 && silent.ms < 1000, String(silent.ms));

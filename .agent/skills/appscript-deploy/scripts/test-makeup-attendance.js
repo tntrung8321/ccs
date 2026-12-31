@@ -1389,6 +1389,176 @@ check('2.14: Lecturer classroom tools include active make-up guests and honor sc
   assert.ok(backendCalls.some(c => c.action === 'TEACHER_REVOKE_MAKEUP' && c.makeupId === 'MKP_1'), 'Spot-check revoke routes guest to TEACHER_REVOKE_MAKEUP');
 });
 
+check('2.15: Roster MAKEUP_APP_* badge replaces (0m) and live counter separates main class + make-up headcount', async () => {
+  const rulesJs = fs.readFileSync(path.join(ROOT, 'js/attendance-rules.js'), 'utf8');
+  const scheduleJs = fs.readFileSync(path.join(ROOT, 'js/schedule-config.js'), 'utf8');
+  const teacherJs = fs.readFileSync(path.join(ROOT, 'js/teacher.js'), 'utf8');
+
+  const els = {};
+  const makeEl = (id, initHidden = false) => {
+    const cls = new Set(initHidden ? ['hidden'] : []);
+    const el = {
+      id, value: '', textContent: '', innerHTML: '', disabled: false, style: {},
+      classList: {
+        add: (...a) => a.forEach(x => cls.add(x)),
+        remove: (...a) => a.forEach(x => cls.delete(x)),
+        toggle: (x, f) => (f ? cls.add(x) : cls.delete(x)),
+        contains: x => cls.has(x)
+      },
+      setAttribute: () => {},
+      querySelector: () => null,
+      querySelectorAll: () => []
+    };
+    els[id] = el;
+    return el;
+  };
+  ['tea-roster-container', 'tea-suspect-banner', 'tea-makeup-guests-box',
+    'tea-live-count', 'tea-live-breakdown', 'tea-live-makeup-meta', 'tea-pin-spot-count',
+    'tab-filter-all', 'tab-filter-present', 'tab-filter-absent', 'tab-filter-suspect',
+    'tea-round-segmented', 'seg-round-p1', 'seg-round-p2', 'seg-round-final',
+    'tea-session-inline-status', 'status-banner'].forEach(id => makeEl(id, id === 'tea-live-makeup-meta'));
+
+  let lastCopiedText = '';
+  const ctx = vm.createContext({
+    console, Date, Math, JSON, Set, Map, Array, Object, Number, String, Boolean, RegExp, Promise,
+    setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    navigator: {
+      userAgent: 'Mozilla/5.0',
+      clipboard: { writeText: async (txt) => { lastCopiedText = txt; } }
+    },
+    localStorage: (() => {
+      const st = {};
+      return {
+        getItem: k => (Object.prototype.hasOwnProperty.call(st, k) ? st[k] : null),
+        setItem: (k, v) => { st[k] = String(v); },
+        removeItem: k => { delete st[k]; }
+      };
+    })(),
+    sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    document: {
+      cookie: '', hidden: false, activeElement: null,
+      documentElement: { lang: 'vi' },
+      body: { classList: { add: () => {}, remove: () => {} } },
+      addEventListener: () => {},
+      getElementById: id => els[id] || null,
+      querySelectorAll: () => []
+    },
+    window: { addEventListener: () => {}, location: { search: '', href: 'http://localhost/' } }
+  });
+  ctx.window.document = ctx.document;
+  vm.runInContext(rulesJs + '\n' + scheduleJs + '\n' + teacherJs, ctx);
+  let lastSpotModalHtml = '';
+  ctx.openAppModal = (_t, body, _c, _cb, opts) => { lastSpotModalHtml = (opts && opts.htmlBody) || body || ''; };
+  ctx.showStatus = () => {};
+
+  // Case 1: Both home students made up elsewhere (MAKEUP_APP_COURSE003, dist=0) AND 1 guest from COURSE002 in class
+  vm.runInContext(`
+    selectedTeacherClassId = 'COURSE004';
+    showRosterNames = true;
+    activeRosterRoundView = 'P1';
+    teacherState = {
+      round2OpenedToday: true,
+      activeSession: { sessionId: 'SES_R2', classId: 'COURSE004', isOpen: true },
+      roster: [
+        { studentId: '22001001', fullName: 'Tran Thi B', status: 'P', p1Status: 'P', p2Status: 'P', p1Time: '15:17', p2Time: '17:22', p1Distance: 19, p2Distance: 14, p1Source: 'STUDENT_APP', p2Source: 'STUDENT_APP', deviceBound: true },
+        { studentId: '22001002', fullName: 'Le Van C', status: 'P', p1Status: 'P', p2Status: 'P', p1Time: '15:20', p2Time: '17:23', p1Distance: 0, p2Distance: 0, p1Source: 'TEACHER_MANUAL', p2Source: 'TEACHER_MANUAL', deviceBound: true },
+        { studentId: '22001003', fullName: 'Pham Minh D', status: 'P', p1Status: 'P', p2Status: 'P', p1Time: '15:17', p2Time: '17:21', p1Distance: 0, p2Distance: 0, p1Source: 'MAKEUP_APP_COURSE003', p2Source: 'MAKEUP_APP_COURSE003', deviceBound: true },
+        { studentId: '22001004', fullName: 'Do Van E', status: 'L', p1Status: 'L', p2Status: 'P', p1Time: '15:17', p2Time: '17:21', p1Distance: 0, p2Distance: 0, p1Source: 'MAKEUP_APP_COURSE002', p2Source: 'MAKEUP_APP_COURSE002', deviceBound: true },
+        { studentId: '22001005', fullName: 'Bui Thi F', status: '-', p1Status: '-', p2Status: '-', time: '', deviceBound: true }
+      ],
+      makeupGuests: [
+        { makeupId: 'MKP_G1', studentId: '22009001', fullName: 'Guest One', homeClassId: 'COURSE002', homeDate: '2026-12-28', p1Status: 'P', p2Status: '', finalStatus: 'P', p2Pending: true, state: 'APPLIED', recordedAt: '2026-12-31T15:18:00+07:00' }
+      ]
+    };
+  `, ctx);
+
+  // P1 view: MAKEUP_APP_* renders (Bù ở COURSE003) / (Bù ở COURSE002) with NO (0m); normal GPS keeps (19m); manual keeps (m)
+  ctx.renderTeacherRoster();
+  ctx.updateTeacherLiveCountersFromRoster();
+  const p1Html = els['tea-roster-container'].innerHTML;
+  assert.ok(p1Html.includes('roster-meta-badge-makeup'), 'Make-up badge class rendered');
+  assert.ok(p1Html.includes('(Bù ở COURSE003)'), 'Host class shown for MAKEUP_APP_COURSE003');
+  assert.ok(p1Html.includes('(Bù ở COURSE002)'), 'Host class shown for MAKEUP_APP_COURSE002');
+  assert.ok(!p1Html.includes('(0m)'), 'Never displays misleading (0m) for MAKEUP_APP_* rows');
+  assert.ok(p1Html.includes('(19m)'), 'Normal GPS student keeps distance badge');
+  assert.ok(p1Html.includes('(m)'), 'Manual mark keeps (m) badge');
+  assert.strictEqual(els['tea-live-count'].textContent, '4 / 5 Có mặt (+1 bù)');
+  assert.strictEqual(els['tea-pin-spot-count'].textContent, '4 / 5 Có mặt (+1 bù)');
+  assert.strictEqual(els['tea-live-makeup-meta'].classList.contains('hidden'), false);
+  assert.strictEqual(els['tea-live-makeup-meta'].textContent, 'Tại lớp: 3 (2 lớp chính + 1 SV bù) · 2 bù lớp khác');
+
+  // P2 view while guest has NOT yet checked in P2 -> guest count is 0 in P2, only home + makeup-out shown
+  ctx.setTeacherRosterRoundView('P2');
+  assert.ok(!els['tea-roster-container'].innerHTML.includes('(0m)'), 'P2 view never displays (0m) for MAKEUP_APP_* rows');
+  assert.strictEqual(els['tea-live-count'].textContent, '4 / 5 Có mặt');
+  assert.strictEqual(els['tea-live-makeup-meta'].textContent, 'Tại lớp: 2 lớp chính · 2 bù lớp khác');
+
+  // Guest checks in P2 -> P2 and FINAL both include +1 guest; FINAL collapsed & expanded show make-up badge without (0m)
+  vm.runInContext(`
+    teacherState.makeupGuests[0].p2Status = 'P';
+    teacherState.makeupGuests[0].p2Pending = false;
+  `, ctx);
+  ctx.setTeacherRosterRoundView('FINAL');
+  const finalCollapsedHtml = els['tea-roster-container'].innerHTML;
+  assert.ok(finalCollapsedHtml.includes('(Bù ở COURSE003)'), 'FINAL collapsed still notes make-up credit rows');
+  assert.strictEqual(els['tea-live-count'].textContent, '4 / 5 Có mặt (+1 bù)');
+  assert.strictEqual(els['tea-live-makeup-meta'].textContent, 'Tại lớp: 3 (2 lớp chính + 1 SV bù) · 2 bù lớp khác');
+
+  // Expand P1|P2 detail for make-up row -> shows (Bù ở COURSE003) cleanly without (0m)
+  ctx.toggleStudentRowP2Detail('22001003');
+  const finalExpandedHtml = els['tea-roster-container'].innerHTML;
+  assert.ok(finalExpandedHtml.includes('P1: P (Bù ở COURSE003) | P2: P (Bù ở COURSE003)'), 'Expanded FINAL detail shows make-up badge cleanly');
+  assert.ok(!finalExpandedHtml.includes('(0m)'), 'Expanded FINAL detail never shows (0m)');
+
+  // Copy Present List includes make-up note for credited home students & guests
+  await ctx.copyPresentStudentsList();
+  assert.ok(lastCopiedText.includes('22001003 - Pham Minh D (P) (Bù ở COURSE003)'));
+  assert.ok(lastCopiedText.includes('22009001 - Guest One (P) [Học bù · COURSE002]'));
+
+  // Remote make-up home students (MAKEUP_APP_*) are excluded from Random Call, Group Maker & Left-Early button
+  const inClassPool = ctx.getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: true });
+  assert.deepStrictEqual(
+    Array.from(inClassPool.map(s => s.studentId)).sort(),
+    ['22001001', '22001002', '22009001'],
+    'In-class pool excludes MAKEUP_APP_* home students while keeping main in-class + make-up guest'
+  );
+  const grpHtml = ctx.renderGroupMakerModalContent(2, true);
+  assert.ok(grpHtml.includes('Tran Thi B') && grpHtml.includes('Le Van C') && grpHtml.includes('Guest One'));
+  assert.ok(!grpHtml.includes('Pham Minh D') && !grpHtml.includes('Do Van E'), 'Group Maker excludes remote make-up students');
+
+  ctx.triggerRandomSpotCheck('RESET');
+  assert.ok(lastSpotModalHtml.includes('1 / 3'), 'Spot Check draws from 3 physically present students, not 5');
+  const spotState = ctx.loadClassSpotState_('COURSE004');
+  assert.deepStrictEqual(Array.from(spotState.queueIds).sort(), ['22001001', '22001002', '22009001']);
+
+  assert.ok(p1Html.includes("toggleStudentLeftEarlyToday('22001001')"), 'In-class student shows Left-Early icon');
+  assert.ok(!p1Html.includes("toggleStudentLeftEarlyToday('22001003')"), 'Remote make-up student hides Left-Early icon');
+  assert.ok(!p1Html.includes("toggleStudentLeftEarlyToday('22001004')"), 'Remote make-up student hides Left-Early icon');
+
+  // EN language parity
+  vm.runInContext("currentLang = 'en';", ctx);
+  ctx.renderTeacherRoster();
+  ctx.updateTeacherLiveCountersFromRoster();
+  assert.strictEqual(els['tea-live-count'].textContent, '4 / 5 Present (+1 make-up)');
+  assert.strictEqual(els['tea-live-makeup-meta'].textContent, 'In class: 3 (2 main + 1 make-up) · 2 made up elsewhere');
+  assert.ok(els['tea-roster-container'].innerHTML.includes('(Make-up in COURSE003)'));
+
+  // Case 2: Only guests in (0 home made-up elsewhere)
+  vm.runInContext(`
+    currentLang = 'vi';
+    teacherState.roster = teacherState.roster.slice(0, 2);
+  `, ctx);
+  ctx.updateTeacherLiveCountersFromRoster();
+  assert.strictEqual(els['tea-live-count'].textContent, '2 / 2 Có mặt (+1 bù)');
+  assert.strictEqual(els['tea-live-makeup-meta'].textContent, 'Tại lớp: 3 (2 lớp chính + 1 SV bù)');
+
+  // Case 3: Normal session (0 guests, 0 home made-up elsewhere) -> meta line hidden
+  vm.runInContext(`teacherState.makeupGuests = [];`, ctx);
+  ctx.updateTeacherLiveCountersFromRoster();
+  assert.strictEqual(els['tea-live-count'].textContent, '2 / 2 Có mặt');
+  assert.strictEqual(els['tea-live-makeup-meta'].classList.contains('hidden'), true);
+});
+
 Promise.all(pendingChecks).then(() => {
   console.log('\nRESULT: ' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed > 0 ? 1 : 0);

@@ -1,9 +1,9 @@
 /**
  * ============================================================================
- * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.16.3)
+ * 0. MASTER SHEET CONNECTION SETTINGS & SCHEDULE ENGINE (v3.16.4)
  * ============================================================================
  */
-const CLIENT_APP_VERSION = '3.16.3';
+const CLIENT_APP_VERSION = '3.16.4';
 const DEFAULT_LECTURER_API = 'https://script.google.com/macros/s/AKfycbyzXVAiaDpcvV4e8upgie6-yM_p7GOgjF5RhP3wmii6Hnx4s5xQZaPweZiPtbBYpO8q/exec';
 const LEGACY_LECTURER_APIS = [
   'https://script.google.com/macros/s/AKfycbzZjnmd3XzGpdccZLPKzxRy84V9KTE8rdI3Y7oSFbZTfv_Fo9sfGbMDHmoG7_4itfmX/exec',
@@ -1079,6 +1079,13 @@ const I18N = {
     tea_grp_sent_msg: "Đã gửi danh sách {count} nhóm về màn hình điện thoại của sinh viên.",
     tea_grp_send_err: "Không gửi được nhóm. Kiểm tra kết nối mạng rồi thử lại.",
     tea_live_count_fmt: "{present} / {total} Có mặt",
+    tea_live_count_with_guests_fmt: "{present} / {total} Có mặt (+{guests} bù)",
+    tea_live_inclass_both_fmt: "Tại lớp: {inClass} ({home} lớp chính + {guests} SV bù) · {makeupOut} bù lớp khác",
+    tea_live_inclass_guests_fmt: "Tại lớp: {inClass} ({home} lớp chính + {guests} SV bù)",
+    tea_live_inclass_out_fmt: "Tại lớp: {home} lớp chính · {makeupOut} bù lớp khác",
+    tea_roster_makeup_badge: "(Bù ở {classId})",
+    tea_roster_makeup_badge_short: "(Học bù)",
+    tea_roster_makeup_badge_title: "Điểm quy đổi tự động từ lượt học bù tại lớp {classId}",
     tea_mark_no_session_today: "Hôm nay chưa mở phiên điểm danh cho lớp này. Vui lòng mở phiên trước (hoặc bấm nút Lịch sử để sửa buổi học trước).",
     tea_undo_absent_label: "Vắng / hủy",
     tea_undo_marked: "Đã chấm {name}: {label}",
@@ -1662,6 +1669,13 @@ const I18N = {
     tea_grp_sent_msg: "Published {count} groups to students' phones.",
     tea_grp_send_err: "Could not send groups. Check your connection and try again.",
     tea_live_count_fmt: "{present} / {total} Present",
+    tea_live_count_with_guests_fmt: "{present} / {total} Present (+{guests} make-up)",
+    tea_live_inclass_both_fmt: "In class: {inClass} ({home} main + {guests} make-up) · {makeupOut} made up elsewhere",
+    tea_live_inclass_guests_fmt: "In class: {inClass} ({home} main + {guests} make-up)",
+    tea_live_inclass_out_fmt: "In class: {home} main · {makeupOut} made up elsewhere",
+    tea_roster_makeup_badge: "(Make-up in {classId})",
+    tea_roster_makeup_badge_short: "(Make-up)",
+    tea_roster_makeup_badge_title: "Auto-credited from make-up attendance in class {classId}",
     tea_mark_no_session_today: "No attendance session opened today yet. Please open a session first (or click History to edit a past session).",
     tea_undo_absent_label: "Absent / revoked",
     tea_undo_marked: "Marked {name}: {label}",
@@ -2491,10 +2505,16 @@ if (typeof window !== 'undefined' && window) {
 }
 
 function analyzeGpsReadingTrail(readings) {
+  const COARSE_GPS_ACCURACY_M = 35;
   const r = (Array.isArray(readings) ? readings : []).filter(
     x => x && isFinite(x.lat) && isFinite(x.lng) && isFinite(x.acc)
   );
   if (r.length < 3) return '';
+  // Indoor Wi-Fi/network geolocation (acc >= 35m) legitimately stays pinned to the room's AP coordinates
+  if (r.some(x => Number(x.acc) >= COARSE_GPS_ACCURACY_M)) return '';
+  // If OS timestamps are present, require at least 3 distinct emissions (ignore duplicate cached fixes)
+  const tsList = r.map(x => Number(x.ts || 0)).filter(ts => isFinite(ts) && ts > 0);
+  if (tsList.length > 0 && new Set(tsList).size < 3) return '';
   const same = (k) => r.every(x => x[k] === r[0][k]);
   if (same('lat') && same('lng') && same('acc')) return 'FROZEN_GPS';
   return '';
@@ -2502,7 +2522,7 @@ function analyzeGpsReadingTrail(readings) {
 
 function sampleGpsReadings(pos, windowMs = 3000) {
   const toReading = (p) => (p && p.coords)
-    ? { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }
+    ? { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, ts: Number(p.timestamp || 0) }
     : null;
   const first = toReading(pos);
   const out = first ? [first] : [];
@@ -2526,6 +2546,7 @@ function sampleGpsReadings(pos, windowMs = 3000) {
         (p) => {
           const rd = toReading(p);
           if (!rd) return;
+          if (rd.ts > 0 && out.some(x => x.ts > 0 && x.ts === rd.ts)) return;
           out.push(rd);
           // Natural jitter in both coordinates and accuracy means a real receiver: stop waiting
           if (out.length >= 3 || (rd.acc !== first.acc && (rd.lat !== first.lat || rd.lng !== first.lng))) finish();

@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * LECTURER CONTROLLER (js/teacher.js — v3.16.3)
+ * LECTURER CONTROLLER (js/teacher.js — v3.16.4)
  *  - Sheet-Based Rotating 6-Digit Session Code & Master Key Authentication
  *  - Zero-Flicker Session & Class Restoration on Browser Refresh (F5)
  *  - Real-Time Class Auto-Selection (Google Calendar + Period Slots 123/456/789/10-12/13-15)
@@ -1790,6 +1790,71 @@ function getStudentStatusForRoundView(st, viewMode, p2Opened) {
   );
 }
 
+function isMakeupAppSource_(rawSource) {
+  return String(rawSource || '').trim().toUpperCase().startsWith('MAKEUP_APP_');
+}
+
+function parseMakeupAppHostClass_(rawSource) {
+  const src = String(rawSource || '').trim();
+  if (!src.toUpperCase().startsWith('MAKEUP_APP_')) return '';
+  return src.slice('MAKEUP_APP_'.length).trim();
+}
+
+function getStudentMakeupCreditInfo_(st, viewMode, p2Opened) {
+  if (!st) return { isMakeup: false, hostClassId: '' };
+  const stCode = getStudentStatusForRoundView(st, viewMode, p2Opened);
+  if (stCode !== 'P' && stCode !== 'L') return { isMakeup: false, hostClassId: '' };
+  if (!p2Opened || viewMode === 'P1') {
+    const p1Src = st.p1Source !== undefined ? st.p1Source : st.source;
+    return isMakeupAppSource_(p1Src)
+      ? { isMakeup: true, hostClassId: parseMakeupAppHostClass_(p1Src) }
+      : { isMakeup: false, hostClassId: '' };
+  }
+  if (viewMode === 'P2') {
+    return isMakeupAppSource_(st.p2Source)
+      ? { isMakeup: true, hostClassId: parseMakeupAppHostClass_(st.p2Source) }
+      : { isMakeup: false, hostClassId: '' };
+  }
+  if (st.p1Source === undefined && st.p2Source === undefined) {
+    return isMakeupAppSource_(st.source)
+      ? { isMakeup: true, hostClassId: parseMakeupAppHostClass_(st.source) }
+      : { isMakeup: false, hostClassId: '' };
+  }
+  const p1Src = st.p1Source !== undefined ? st.p1Source : st.source;
+  const p2Src = st.p2Source;
+  if (isMakeupAppSource_(p1Src) && isMakeupAppSource_(p2Src)) {
+    return {
+      isMakeup: true,
+      hostClassId: parseMakeupAppHostClass_(p1Src) || parseMakeupAppHostClass_(p2Src)
+    };
+  }
+  return { isMakeup: false, hostClassId: '' };
+}
+
+function countActiveMakeupGuestsForView_(state, viewMode, p2Opened) {
+  const guests = (state && Array.isArray(state.makeupGuests)) ? state.makeupGuests : [];
+  const seen = new Set();
+  guests.forEach(g => {
+    if (!g || !g.studentId) return;
+    if (g.state === 'REVOKED_TEACHER' || g.state === 'REVERTED_P2') return;
+    const sid = String(g.studentId).trim().toUpperCase();
+    if (!sid || seen.has(sid)) return;
+    let st = '';
+    if (!p2Opened || viewMode === 'P1') {
+      st = String(g.p1Status || g.finalStatus || '').trim().toUpperCase();
+    } else if (viewMode === 'P2') {
+      st = String(g.p2Status || '').trim().toUpperCase();
+    } else {
+      if (g.p2Pending) return;
+      st = String(g.finalStatus || g.p1Status || '').trim().toUpperCase();
+    }
+    if (st === 'P' || st === 'L') {
+      seen.add(sid);
+    }
+  });
+  return seen.size;
+}
+
 function setRosterFilter(filterMode) {
   activeRosterFilter = filterMode || 'ALL';
   document.querySelectorAll('[data-roster-filter]').forEach(btn => {
@@ -1909,11 +1974,18 @@ function renderTeacherRoster() {
     : null;
 
   function formatRoundTimeAndSourceBadge(statusVal, rawTime, rawDist, rawSource) {
-    if (!statusVal || statusVal === '-') return { cleanTime: '', badgeText: '' };
+    if (!statusVal || statusVal === '-') return { cleanTime: '', badgeText: '', isMakeup: false, makeupHostClassId: '' };
     const cleanTime = cleanRosterTimeStr(rawTime);
-    const isManual = String(rawSource || '').toUpperCase() === 'TEACHER_MANUAL';
-    if (isManual) {
-      return { cleanTime: cleanTime, badgeText: '(m)' };
+    const srcUpper = String(rawSource || '').trim().toUpperCase();
+    if (srcUpper === 'TEACHER_MANUAL') {
+      return { cleanTime: cleanTime, badgeText: '(m)', isMakeup: false, makeupHostClassId: '' };
+    }
+    if (isMakeupAppSource_(rawSource)) {
+      const hostClassId = parseMakeupAppHostClass_(rawSource);
+      const badgeText = hostClassId
+        ? t('tea_roster_makeup_badge', { classId: hostClassId })
+        : t('tea_roster_makeup_badge_short');
+      return { cleanTime: '', badgeText: badgeText, isMakeup: true, makeupHostClassId: hostClassId };
     }
     const hasDist =
       (statusVal === 'P' || statusVal === 'L') &&
@@ -1923,7 +1995,7 @@ function renderTeacherRoster() {
       String(rawDist).trim() !== '' &&
       !isNaN(Number(rawDist));
     const badgeText = hasDist ? `(${Math.round(Number(rawDist))}m)` : '';
-    return { cleanTime: cleanTime, badgeText: badgeText };
+    return { cleanTime: cleanTime, badgeText: badgeText, isMakeup: false, makeupHostClassId: '' };
   }
 
   function formatCompactRoundDetailPart(roundLabel, statusVal, rawTime, rawDist, rawSource) {
@@ -1961,10 +2033,13 @@ function renderTeacherRoster() {
       ? getStudentEffectiveFinalStatus(st, p2Opened)
       : rowSt;
     const isPresentNow = effectiveFinalSt === 'P' || effectiveFinalSt === 'L';
+    const isMakeupElsewhere = isPresentNow && getStudentMakeupCreditInfo_(st, p2Opened ? 'FINAL' : 'P1', p2Opened).isMakeup;
     const normSid = String(st.studentId || '').trim().toUpperCase();
-    const isLeftEarly = isPresentNow && leftEarlySet.has(normSid);
+    const isLeftEarly = isPresentNow && !isMakeupElsewhere && leftEarlySet.has(normSid);
     let cleanTime = '';
     let badgeText = '';
+    let badgeIsMakeup = false;
+    let badgeTitle = '';
     let inlineP2DetailHtml = '';
 
     if (!p2Opened || viewMode === 'P1') {
@@ -1974,10 +2049,18 @@ function renderTeacherRoster() {
       const meta = formatRoundTimeAndSourceBadge(rowSt, p1Time, p1Dist, p1Src);
       cleanTime = meta.cleanTime;
       badgeText = meta.badgeText;
+      badgeIsMakeup = meta.isMakeup;
+      if (meta.isMakeup && meta.makeupHostClassId) {
+        badgeTitle = t('tea_roster_makeup_badge_title', { classId: meta.makeupHostClassId });
+      }
     } else if (viewMode === 'P2') {
       const meta = formatRoundTimeAndSourceBadge(rowSt, st.p2Time, st.p2Distance, st.p2Source);
       cleanTime = meta.cleanTime;
       badgeText = meta.badgeText;
+      badgeIsMakeup = meta.isMakeup;
+      if (meta.isMakeup && meta.makeupHostClassId) {
+        badgeTitle = t('tea_roster_makeup_badge_title', { classId: meta.makeupHostClassId });
+      }
     } else {
       // FINAL view: clean row by default; clicking student info toggles P1 | P2 breakdown
       if (expandedP2DetailStudentIds[st.studentId]) {
@@ -1996,6 +2079,17 @@ function renderTeacherRoster() {
           st.p2Source
         );
         inlineP2DetailHtml = `<span class="roster-p2-detail-inline">${escapeHtml(p1Part)} | ${escapeHtml(p2Part)}</span>`;
+      } else {
+        const mkInfo = getStudentMakeupCreditInfo_(st, 'FINAL', p2Opened);
+        if (mkInfo.isMakeup) {
+          badgeIsMakeup = true;
+          badgeText = mkInfo.hostClassId
+            ? t('tea_roster_makeup_badge', { classId: mkInfo.hostClassId })
+            : t('tea_roster_makeup_badge_short');
+          if (mkInfo.hostClassId) {
+            badgeTitle = t('tea_roster_makeup_badge_title', { classId: mkInfo.hostClassId });
+          }
+        }
       }
     }
 
@@ -2015,7 +2109,7 @@ function renderTeacherRoster() {
     const unlockBtnClass = isDeviceUnbound ? ' btn-unlock-disabled' : (hasPendingUnlock ? ' btn-unlock-alert' : '');
     const unlockBtnDisabled = isDeviceUnbound ? 'disabled' : '';
     const unlockBtnTitle = isDeviceUnbound ? unlockUnboundTitle : unlockTitle;
-    const leftBtnHtml = isPresentNow
+    const leftBtnHtml = (isPresentNow && !isMakeupElsewhere)
       ? `<button type="button" class="btn btn-outline btn-sm btn-left-early${isLeftEarly ? ' is-active' : ''}" aria-pressed="${isLeftEarly ? 'true' : 'false'}" aria-label="${isLeftEarly ? leftUnmarkTitle : leftMarkTitle}" title="${isLeftEarly ? leftUnmarkTitle : leftMarkTitle}" onclick="toggleStudentLeftEarlyToday('${jsSid}')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-leave"></use></svg></button>`
       : '';
 
@@ -2025,7 +2119,7 @@ function renderTeacherRoster() {
           <strong title="MSSV: ${safeSid}">${escapeHtml(st.fullName)}${escapeHtml(maskedTail)}</strong>
           ${isLeftEarly ? `<span class="roster-left-tag">${leftTagText}</span>` : ''}
           ${cleanTime ? `<span class="roster-meta-time">${escapeHtml(cleanTime)}</span>` : ''}
-          ${badgeText ? `<span class="roster-meta-badge">${escapeHtml(badgeText)}</span>` : ''}
+          ${badgeText ? `<span class="roster-meta-badge${badgeIsMakeup ? ' roster-meta-badge-makeup' : ''}"${badgeTitle ? ` title="${escapeHtml(badgeTitle)}"` : ''}>${escapeHtml(badgeText)}</span>` : ''}
           ${inlineP2DetailHtml}
           ${suspectNote ? `<span class="suspect-tag">[${escapeHtml(suspectTagLbl)}] ${escapeHtml(suspectNote)}</span>` : ''}
         </div>
@@ -2081,7 +2175,11 @@ function formatProjectorDisplayName(studentObj, fullRoster) {
 
 async function copyPresentStudentsList() {
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
-  const presentPool = getTeacherPresentParticipantsPool_({ includeGuests: true, excludeLeftEarly: false });
+  const presentPool = getTeacherPresentParticipantsPool_({
+    includeGuests: true,
+    excludeLeftEarly: false,
+    excludeMakeupElsewhere: false
+  });
 
   if (presentPool.length === 0) {
     showStatus(t('tea_copy_none'), 'warn', 'tea-session-inline-status');
@@ -2097,7 +2195,13 @@ async function copyPresentStudentsList() {
           : (st.status || 'P'));
     const guestNote = st.isMakeupGuest
       ? ` [${guestBadge}${st.homeClassId ? ' · ' + st.homeClassId : ''}]`
-      : '';
+      : (() => {
+          const mkInfo = getStudentMakeupCreditInfo_(st, p2Opened ? 'FINAL' : 'P1', p2Opened);
+          if (!mkInfo.isMakeup) return '';
+          return ' ' + (mkInfo.hostClassId
+            ? t('tea_roster_makeup_badge', { classId: mkInfo.hostClassId })
+            : t('tea_roster_makeup_badge_short'));
+        })();
     return `${idx + 1}. ${st.studentId} - ${st.fullName} (${finalSt})${guestNote}`;
   });
   const textOut = lines.join('\n');
@@ -2269,6 +2373,7 @@ async function teacherRevokeMakeupGuest(makeupId, studentId) {
   }, 1);
   if (res && res.ok) {
     teacherState = res;
+    updateTeacherLiveCountersFromRoster();
     renderTeacherMakeupGuests();
     showStatus(t('tea_makeup_revoke_done', { id: studentId || makeupId }), 'warn', 'tea-session-inline-status');
     return true;
@@ -2529,6 +2634,7 @@ async function submitTeacherManualMakeupModal() {
 
   if (res && res.ok) {
     teacherState = res;
+    updateTeacherLiveCountersFromRoster();
     renderTeacherMakeupGuests();
     closeAppModal(true);
     const dispD = typeof formatDisplayDateFromKey === 'function' ? formatDisplayDateFromKey(homeDate) : homeDate;
@@ -2713,12 +2819,16 @@ function getActivePresentMakeupGuests_(state) {
 function getTeacherPresentParticipantsPool_(opts = {}) {
   const includeGuests = opts.includeGuests !== false;
   const excludeLeftEarly = opts.excludeLeftEarly !== false;
+  const excludeMakeupElsewhere = opts.excludeMakeupElsewhere !== false;
   const list = (teacherState && teacherState.roster) || [];
   const p2Opened = Boolean(teacherState && teacherState.round2OpenedToday);
   const basePresent = typeof getFinalPresentStudentsPool === 'function'
     ? getFinalPresentStudentsPool(list, p2Opened)
     : list.filter(s => s.status === 'P' || s.status === 'L');
-  const combined = basePresent.slice();
+  const filteredBase = excludeMakeupElsewhere
+    ? basePresent.filter(s => !getStudentMakeupCreditInfo_(s, p2Opened ? 'FINAL' : 'P1', p2Opened).isMakeup)
+    : basePresent;
+  const combined = filteredBase.slice();
   const seen = new Set(combined.map(s => String(s.studentId || '').trim().toUpperCase()));
   if (includeGuests) {
     getActivePresentMakeupGuests_(teacherState).forEach(g => {
@@ -3983,11 +4093,21 @@ function updateTeacherLiveCountersFromRoster() {
     const st = getStudentStatusForRoundView(r, viewMode, p2Opened);
     return !st || st === '-';
   }).length;
+  const homePresentTotal = pCount + lCount;
+  const makeupOutCount = roster.filter(r => getStudentMakeupCreditInfo_(r, viewMode, p2Opened).isMakeup).length;
+  const homeInClassCount = Math.max(0, homePresentTotal - makeupOutCount);
+  const makeupInCount = selectedTeacherClassId
+    ? countActiveMakeupGuestsForView_(teacherState, viewMode, p2Opened)
+    : 0;
+  const totalInClass = homeInClassCount + makeupInCount;
 
   const countEl = document.getElementById('tea-live-count');
   const breakEl = document.getElementById('tea-live-breakdown');
+  const makeupMetaEl = document.getElementById('tea-live-makeup-meta');
   if (countEl) {
-    countEl.textContent = t('tea_live_count_fmt', { present: pCount + lCount, total: roster.length });
+    countEl.textContent = makeupInCount > 0
+      ? t('tea_live_count_with_guests_fmt', { present: homePresentTotal, total: roster.length, guests: makeupInCount })
+      : t('tea_live_count_fmt', { present: homePresentTotal, total: roster.length });
     const spotCountEl = document.getElementById('tea-pin-spot-count');
     if (spotCountEl) {
       spotCountEl.textContent = countEl.textContent;
@@ -3995,6 +4115,33 @@ function updateTeacherLiveCountersFromRoster() {
   }
   if (breakEl) {
     breakEl.textContent = `P: ${pCount} | L: ${lCount} | A: ${aCount} | E: ${eCount}`;
+  }
+  if (makeupMetaEl) {
+    if (selectedTeacherClassId && (makeupInCount > 0 || makeupOutCount > 0)) {
+      if (makeupInCount > 0 && makeupOutCount > 0) {
+        makeupMetaEl.textContent = t('tea_live_inclass_both_fmt', {
+          inClass: totalInClass,
+          home: homeInClassCount,
+          guests: makeupInCount,
+          makeupOut: makeupOutCount
+        });
+      } else if (makeupInCount > 0) {
+        makeupMetaEl.textContent = t('tea_live_inclass_guests_fmt', {
+          inClass: totalInClass,
+          home: homeInClassCount,
+          guests: makeupInCount
+        });
+      } else {
+        makeupMetaEl.textContent = t('tea_live_inclass_out_fmt', {
+          home: homeInClassCount,
+          makeupOut: makeupOutCount
+        });
+      }
+      makeupMetaEl.classList.remove('hidden');
+    } else {
+      makeupMetaEl.textContent = '';
+      makeupMetaEl.classList.add('hidden');
+    }
   }
 }
 
